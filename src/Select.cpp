@@ -184,12 +184,17 @@ json select_mosfet(const Shard<MosfetRow>& shard, const MosfetConstraints& c, Mo
             rej["technology"]++; continue;
         }
         if (c.channel && m.channel != *c.channel) { rej["channel_mismatch"]++; continue; }
+        // An unstated Vds (NaN: a retracted rating, Views.cpp unstate_retracted_ratings) does
+        // not meet a Vds floor; NaN < x is false, so it has its own bucket (ABT #2491).
         if (m.vds_rated < c.vds_min) { rej["vds_rated_low"]++; continue; }
+        if (!present(m.vds_rated)) { rej["vds_rated_unstated"]++; continue; }
         // An unstated Id (NaN: a dual whose dies state none) does not meet an Id floor — it
         // is not read as passing (NaN < x is false) nor as 0; it has its own bucket.
         if (!present(m.id_continuous)) { rej["id_continuous_unstated"]++; continue; }
         if (m.id_continuous < c.id_min) { rej["id_continuous_low"]++; continue; }
+        // An unstated Rds(on) cannot be shown to meet the required ceiling (NaN > x is false).
         if (m.rds_on > c.rds_on_max) { rej["rds_on_high"]++; continue; }
+        if (!present(m.rds_on)) { rej["rds_on_unstated"]++; continue; }
         // A row with no stated Qg (NaN) is not rejected by a Qg ceiling: the constraint is
         // vacuous for it, and the evidence tier below ranks it as incomplete.
         if (present(m.qg_total) && m.qg_total > c.qg_max) { rej["qg_total_high"]++; continue; }
@@ -1096,8 +1101,11 @@ json select_igbt(const Shard<IgbtRow>& shard, const IgbtConstraints& c, IgbtTieb
     std::vector<const IgbtRow*> passing;
     for (const auto& g : shard.rows) {
         if (!status_gate(g, c.exclude_discontinued, rej)) continue;
+        // An unstated Vces or Ic (NaN) does not meet its floor: own buckets, as the MOSFET's.
         if (g.vces_rated < c.vces_min) { rej["vces_low"]++; continue; }
+        if (!present(g.vces_rated)) { rej["vces_unstated"]++; continue; }
         if (g.ic_continuous < c.ic_min) { rej["ic_low"]++; continue; }
+        if (!present(g.ic_continuous)) { rej["ic_unstated"]++; continue; }
         // A Vce(sat) ceiling is vacuous for an unstated value (NaN), as it was for the 0 the
         // row used to hold — the BJT / varistor ceilings' rule (6857e89).
         if (c.vce_sat_max.has_value() && present(g.vce_sat) && g.vce_sat > *c.vce_sat_max) {
@@ -1161,8 +1169,11 @@ json select_bjt(const Shard<BjtRow>& shard, const BjtConstraints& c, BjtTiebreak
     for (const auto& b : shard.rows) {
         if (!status_gate(b, c.exclude_discontinued, rej)) continue;
         if (c.polarity && b.polarity != *c.polarity) { rej["polarity_mismatch"]++; continue; }
+        // An unstated Vceo or Ic (NaN) does not meet its floor: own buckets, as the MOSFET's.
         if (b.vceo_rated < c.vceo_min) { rej["vceo_low"]++; continue; }
+        if (!present(b.vceo_rated)) { rej["vceo_unstated"]++; continue; }
         if (b.ic_continuous < c.ic_min) { rej["ic_low"]++; continue; }
+        if (!present(b.ic_continuous)) { rej["ic_unstated"]++; continue; }
         // An unstated hFE (NaN) does not meet a gain floor — not read as passing (NaN < x is
         // false) nor as 0; it has its own bucket, as the MOSFET's unstated Id.
         if (c.hfe_min.has_value() && !present(b.hfe_min)) { rej["hfe_unstated"]++; continue; }
