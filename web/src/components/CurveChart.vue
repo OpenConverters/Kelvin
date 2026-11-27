@@ -130,8 +130,10 @@ function onMove(ev) {
       <span>{{ curve.title }}</span>
       <span class="axes-note mono">{{ curve.xLog ? 'log' : 'lin' }}·{{ curve.yLog ? 'log' : 'lin' }}</span>
     </figcaption>
+    <!-- The plot and its hover readout share one box: the readout floats over the plot, so
+         hovering never changes the figure's height (it used to push everything below down). -->
+    <div v-if="domain" class="plot">
     <svg
-      v-if="domain"
       ref="svgEl"
       :viewBox="`0 0 ${W} ${height}`"
       preserveAspectRatio="xMidYMid meet"
@@ -189,16 +191,16 @@ function onMove(ev) {
         />
       </g>
     </svg>
-    <p v-else class="curve-empty">No plottable points.</p>
-
-    <!-- readout -->
-    <div v-if="hover" class="readout mono">
+    <!-- readout: sits on the side of the plot away from the cursor, ignores the mouse -->
+    <div v-if="hover" class="readout mono" :class="hover.px > W / 2 ? 'at-left' : 'at-right'">
       <span class="readout-x">{{ curve.xLabel }} = {{ si(hover.rows[0].x, curve.xUnit) }}</span>
       <span v-for="r in hover.rows" :key="r.i" class="readout-row">
         <i class="dot" :style="{ background: r.color || 'var(--s1)' }" />
         <template v-if="r.name">{{ r.name }}: </template>{{ si(r.y, curve.yUnit) }}
       </span>
     </div>
+    </div>
+    <p v-else class="curve-empty">No plottable points.</p>
 
     <!-- legend (toggles) — only for ≥2 series -->
     <div v-if="curve.series.length > 1" class="legend">
@@ -237,14 +239,24 @@ svg { width: 100%; display: block; background: var(--bg-deep); border: 1px solid
 .mark { stroke: var(--bg-deep); stroke-width: 1.5; }
 .xhair { stroke: var(--k); stroke-width: 1; stroke-dasharray: 3 3; opacity: 0.8; }
 .curve-empty { color: var(--ink-dim); font-size: calc(12px + var(--fs-bump, 0px)); }
+.plot { position: relative; }
 .readout {
+  position: absolute;
+  top: 6px;
+  max-width: 60%;
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 4px 12px;
   font-size: calc(11px + var(--fs-bump, 0px));
   color: var(--ink);
-  padding: 4px 2px;
+  padding: 4px 8px;
+  background: color-mix(in srgb, var(--bg-deep) 88%, transparent);
+  border: 1px solid var(--line-soft);
+  border-radius: 4px;
+  pointer-events: none;
 }
+.readout.at-left { left: 64px; }
+.readout.at-right { right: 10px; }
 .readout-x { color: var(--ink-dim); }
 .readout-row { display: inline-flex; align-items: center; gap: 5px; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
