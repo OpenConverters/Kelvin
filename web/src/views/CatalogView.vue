@@ -4,7 +4,7 @@
 // included). Applied filters render as removable chips above the table.
 import { computed, reactive, ref, watch } from 'vue'
 import { browse } from '../engine.js'
-import { FAMILIES, familyByKey } from '../families.js'
+import { FAMILIES, familyByKey, filterColumn } from '../families.js'
 import { si } from '../units.js'
 import { store, togglePin } from '../store.js'
 import FilterRail from '../components/FilterRail.vue'
@@ -83,10 +83,14 @@ const chips = computed(() => {
   const fam = family.value
   if (filters.value.mpn.trim()) out.push({ kind: 'mpn', label: `MPN ~ "${filters.value.mpn.trim()}"` })
   for (const [f, r] of Object.entries(filters.value.num)) {
-    const col = fam.columns.find((c) => c.f === f)
+    const col = filterColumn(fam, f)
+    // plain columns (°C, %, ppm, mm) print the scaled number as is; si() would prefix the unit
+    const fmt = (v) => col?.plain
+      ? `${Number((v * (col.scale ?? 1)).toPrecision(4))}${col.unit ? ` ${col.unit}` : ''}`
+      : si(v * (col?.scale ?? 1), col?.unit ?? '')
     const parts = []
-    if (r.min != null) parts.push(`≥ ${si(r.min * (col?.scale ?? 1), col?.unit ?? '')}`)
-    if (r.max != null) parts.push(`≤ ${si(r.max * (col?.scale ?? 1), col?.unit ?? '')}`)
+    if (r.min != null) parts.push(`≥ ${fmt(r.min)}`)
+    if (r.max != null) parts.push(`≤ ${fmt(r.max)}`)
     out.push({ kind: 'num', field: f, label: `${col?.label ?? f} ${parts.join(' , ')}` })
   }
   for (const [f, vals] of Object.entries(filters.value.sel)) {

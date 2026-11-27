@@ -507,3 +507,58 @@ TEST_CASE("fetch_record: the full TAS record behind a browse row", "[browse]") {
     api::Engine web("", "", /*quiet=*/true);
     REQUIRE_THROWS_AS(web.fetch_record("mosfet", 0, 10), DataError);
 }
+
+// Size filters (user request 2026-11-27): every family filters, sorts and ranges on the body
+// size the row already carries (RowBase length_m/width_m/height_m). A part whose record states
+// no size is excluded by a size filter, never read as 0.
+namespace {
+template <class Row>
+void require_size_fields() {
+    const json names = browse::field_names<Row>().at("numeric");
+    for (const char* f : {"body_length", "body_width", "body_height"})
+        REQUIRE(std::find(names.begin(), names.end(), json(f)) != names.end());
+}
+}  // namespace
+
+TEST_CASE("browse: every family exposes body_length / body_width / body_height", "[browse][size]") {
+    require_size_fields<MosfetRow>();
+    require_size_fields<DiodeRow>();
+    require_size_fields<CapacitorRow>();
+    require_size_fields<ResistorRow>();
+    require_size_fields<ControllerRow>();
+    require_size_fields<IgbtRow>();
+    require_size_fields<BjtRow>();
+    require_size_fields<VaristorRow>();
+    require_size_fields<MagneticRow>();
+    require_size_fields<AnalogRow>();
+    require_size_fields<TimingRow>();
+    require_size_fields<ConnectorRow>();
+}
+
+TEST_CASE("browse: a body_length window keeps only parts whose stated length lies in it", "[browse][size]") {
+    auto shard = build_magnetic_shard(fixtures_dir() + "/magnetics.ndjson");
+    json all = browse::browse_rows(shard, json{{"withFacets", true}, {"limit", 0}});
+    const json& rl = all.at("ranges").at("body_length");
+    const uint64_t present = rl.at("present").get<uint64_t>();
+    REQUIRE(present > 0);
+    // The fixture must hold parts with no stated length, or the exclusion below is untested.
+    REQUIRE(present < all.at("total").get<uint64_t>());
+
+    // A window over the smallest tenth of the stated lengths: holds the shortest part, not the longest.
+    const double lo = rl.at("min").get<double>();
+    const double hi = lo + 0.1 * (rl.at("max").get<double>() - lo);
+    json r = browse::browse_rows(
+        shard, json{{"filters", {{"body_length", {{"min", lo}, {"max", hi}}}}}, {"limit", 10000}});
+    REQUIRE(r.at("total").get<uint64_t>() > 0);
+    REQUIRE(r.at("total").get<uint64_t>() < present);
+    for (const json& row : r.at("rows")) {
+        REQUIRE(row.at("lengthM").is_number());
+        const double v = row.at("lengthM").get<double>();
+        REQUIRE(v >= lo);
+        REQUIRE(v <= hi);
+    }
+    // Counter-check: a full-range filter returns exactly the parts that state a length.
+    json any = browse::browse_rows(
+        shard, json{{"filters", {{"body_length", {{"min", 0.0}, {"max", 1.0}}}}}, {"limit", 0}});
+    REQUIRE(any.at("total").get<uint64_t>() == present);
+}

@@ -442,6 +442,20 @@ FAMILIES.push(
   },
 )
 
+// Body-size filters, shared by every family (user request 2026-11-27). Browse.hpp exposes the
+// row's body size as body_length / body_width / body_height in metres; the rail shows mm.
+// A part whose record states no size is excluded by a size filter, never treated as 0.
+export const SIZE_FILTERS = [
+  { f: 'body_length', label: 'Length', unit: 'mm', scale: 1000, plain: true },
+  { f: 'body_width', label: 'Width', unit: 'mm', scale: 1000, plain: true },
+  { f: 'body_height', label: 'Height', unit: 'mm', scale: 1000, plain: true },
+]
+
+// The display metadata of a filterable field: a family column or a size filter.
+export function filterColumn(family, f) {
+  return family.columns.find((c) => c.f === f) ?? SIZE_FILTERS.find((c) => c.f === f) ?? null
+}
+
 export function familyByKey(key) {
   return FAMILIES.find((f) => f.key === key) ?? null
 }

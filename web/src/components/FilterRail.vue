@@ -3,6 +3,7 @@
 // lists with live counts (zero-count values grey out, never vanish) + MPN search.
 import { computed, reactive, ref, watch } from 'vue'
 import { parseSI, si } from '../units.js'
+import { SIZE_FILTERS, filterColumn } from '../families.js'
 
 const props = defineProps({
   family: { type: Object, required: true }, // families.js entry
@@ -23,7 +24,7 @@ function commitNum(f, side, raw) {
   let v = parseSI(raw)
   // scaled display columns (tol %, ppm): the user types display units, the shard
   // stores the raw fraction — divide back before filtering
-  const col = props.family.columns.find((c) => c.f === f)
+  const col = filterColumn(props.family, f)
   if (v != null && !Number.isNaN(v) && col?.scale) v = v / col.scale
   const next = JSON.parse(JSON.stringify(props.modelValue))
   next.num[f] = next.num[f] ?? {}
@@ -69,7 +70,7 @@ function facetValues(field) {
 const rangeHint = (f) => {
   const r = props.ranges?.[f]
   if (!r || r.present === 0) return ''
-  const col = props.family.columns.find((c) => c.f === f)
+  const col = filterColumn(props.family, f)
   const scale = col?.scale ?? 1
   const fmt = (v) => col?.plain
     ? `${Number((v * scale).toPrecision(3))}${col.unit ? ` ${col.unit}` : ''}`
@@ -78,6 +79,7 @@ const rangeHint = (f) => {
 }
 
 const numericFields = computed(() => props.family.columns.filter((c) => !c.str && !c.bool))
+const sizeFields = SIZE_FILTERS
 </script>
 
 <template>
@@ -95,6 +97,29 @@ const numericFields = computed(() => props.family.columns.filter((c) => !c.str &
     </label>
 
     <div v-for="c in numericFields" :key="c.f" class="num-filter">
+      <span class="f-label">{{ c.label }} <template v-if="c.unit">({{ c.unit }})</template></span>
+      <div class="minmax">
+        <input
+          v-model="text[`${c.f}.min`]"
+          :class="{ bad: invalid(c.f, 'min') }"
+          placeholder="min"
+          @change="commitNum(c.f, 'min', text[`${c.f}.min`])"
+          @keyup.enter="commitNum(c.f, 'min', text[`${c.f}.min`])"
+        />
+        <span class="dash">–</span>
+        <input
+          v-model="text[`${c.f}.max`]"
+          :class="{ bad: invalid(c.f, 'max') }"
+          placeholder="max"
+          @change="commitNum(c.f, 'max', text[`${c.f}.max`])"
+          @keyup.enter="commitNum(c.f, 'max', text[`${c.f}.max`])"
+        />
+      </div>
+      <span class="hint mono">{{ rangeHint(c.f) }}</span>
+    </div>
+
+    <p class="section-label size-label">Body size</p>
+    <div v-for="c in sizeFields" :key="c.f" class="num-filter">
       <span class="f-label">{{ c.label }} <template v-if="c.unit">({{ c.unit }})</template></span>
       <div class="minmax">
         <input
