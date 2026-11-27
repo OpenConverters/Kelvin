@@ -139,13 +139,36 @@ HONEST
 #     SPAs are going out with it.
 KELVIN_SRC_INDEX="$HERE/../src/Index.cpp"
 KIRCHHOFF_INDEX="${KIRCHHOFF_DIR:-$HERE/../../Kirchhoff}/deps/Kelvin/src/Index.cpp"
-LIVE_VER="$($SSH "$HOST" "od -An -tu4 -j8 -N4 $REMOTE/manifest.json >/dev/null 2>&1; \
-  for f in $REMOTE/*.kidx; do od -An -tu4 -j8 -N4 \"\$f\"; break; done" 2>/dev/null | tr -d ' ' || true)"
-python3 - "$SRC" "$KELVIN_SRC_INDEX" "$KIRCHHOFF_INDEX" "${LIVE_VER:-none}" \
+#
+#     2026-11-24: magnetic.kidx + magnetic.curves.kidx were rebuilt with a STALE kelvin-index
+#     binary (format v24) and copied to prod by hand, under v25 engines. Magnetics was broken
+#     on both sites and in the MCP for three days (ABT #2592). So, on top of the above:
+#       - every live shard is read (base AND curves), not just the first one listed;
+#       - curve shards being shipped are checked too;
+#       - shipping a format OLDER than what is live is refused with no override;
+#       - the engine version this checkout claims must not be behind origin/main.
+LIVE_VERS="$($SSH "$HOST" "for f in $REMOTE/*.kidx; do printf '%s ' \"\$(basename \"\$f\")\"; \
+  od -An -tu4 -j8 -N4 \"\$f\" | tr -d ' '; done" 2>/dev/null || true)"
+[[ -n "$LIVE_VERS" ]] || { echo "REFUSING: could not read the live shard formats on $HOST" >&2; exit 1; }
+MAIN_INDEX_VER="$(git -C "$HERE/.." fetch -q origin main 2>/dev/null; \
+  git -C "$HERE/.." show origin/main:src/Index.cpp 2>/dev/null \
+  | sed -n 's/.*kFormatVersion *= *\([0-9]*\).*/\1/p' | head -1)"
+[[ -n "$MAIN_INDEX_VER" ]] || { echo "REFUSING: could not read kFormatVersion on origin/main" >&2; exit 1; }
+python3 - "$SRC" "$KELVIN_SRC_INDEX" "$KIRCHHOFF_INDEX" "$LIVE_VERS" "$MAIN_INDEX_VER" \
          "${KELVIN_FORMAT_BUMP:-}" "${FAMILIES[@]}" <<'PY'
-import os, re, struct, sys
-src, kelvin_index, kirchhoff_index, live, acknowledged, families = (
-    sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6:])
+import json, os, re, struct, sys
+src, kelvin_index, kirchhoff_index, live_list, main_v, acknowledged, families = (
+    sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], int(sys.argv[5]), sys.argv[6],
+    sys.argv[7:])
+tok = live_list.split()
+live_by_file = {tok[i]: int(tok[i + 1]) for i in range(0, len(tok) - 1, 2)}
+live_set = set(live_by_file.values())
+if len(live_set) != 1:
+    # Prod is already mixed: say which files, so the odd one out is rebuilt, not shipped around.
+    sys.exit("REFUSING to deploy: the LIVE shards are not one format — "
+             + ", ".join(f"{k}=v{v}" for k, v in sorted(live_by_file.items()))
+             + ". Repair prod first (rebuild the odd shard with the current kelvin-index).")
+live = str(live_set.pop())
 
 def engine_version(path, label):
     if not os.path.exists(path):
@@ -158,11 +181,16 @@ def engine_version(path, label):
     return int(m.group(1))
 
 shard = {}
+manifest = json.load(open(os.path.join(src, "manifest.json")))["families"]
 for family in families:
-    p = os.path.join(src, f"{family}.kidx")
-    with open(p, "rb") as fh:
-        head = fh.read(12)
-    shard[family] = struct.unpack("<I", head[8:12])[0]
+    names = [f"{family}.kidx"]
+    curves = manifest.get(family, {}).get("curves")
+    if curves:
+        names.append(curves["shard"])
+    for name in names:
+        with open(os.path.join(src, name), "rb") as fh:
+            head = fh.read(12)
+        shard[name] = struct.unpack("<I", head[8:12])[0]
 versions = set(shard.values())
 if len(versions) != 1:
     sys.exit("REFUSING to deploy: the shards being shipped are not one format — "
@@ -177,7 +205,14 @@ if not (ship == kelvin_v == kirch_v):
              "and the reader is an exact-match check. Advance the lagging engine "
              "(Kirchhoff: deps/Kelvin submodule) and rebuild before shipping data.")
 
-if live not in ("none", "") and int(live) != ship and not acknowledged:
+if kelvin_v < main_v:
+    sys.exit(f"REFUSING to deploy: this checkout's engine reads v{kelvin_v} but origin/main is "
+             f"v{main_v}. The checkout (and so its kelvin-index) is stale; update it and rebuild.")
+if ship < int(live):
+    sys.exit(f"REFUSING to deploy: these shards are v{ship}, OLDER than the live v{live}. "
+             "Every live engine would reject them. They were built by a stale kelvin-index: "
+             "rebuild it from origin/main, then rebuild the shards. (No override exists.)")
+if int(live) != ship and not acknowledged:
     sys.exit(
         f"REFUSING to deploy: this is a FORMAT BUMP — live shards are v{live}, these are "
         f"v{ship}. Whichever artifact lands first, the other site is broken until its engine "

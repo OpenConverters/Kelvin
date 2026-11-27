@@ -116,5 +116,26 @@ if bad:
     sys.exit("REFUSING: " + "; ".join(bad))
 PY
 
+# STALE-BINARY GUARD (ABT #2592): on 2026-11-24 a kelvin-index left over from before the
+# v25 bump wrote v24 magnetic shards from a v25 checkout, and they went live. Every shard
+# (base and curves) must carry the format this checkout's src/Index.cpp declares.
+python3 - "$OUT" "$HERE/../src/Index.cpp" <<'PY'
+import json, os, re, struct, sys
+out, index_cpp = sys.argv[1], sys.argv[2]
+want = int(re.search(r'kFormatVersion\s*=\s*(\d+)', open(index_cpp).read()).group(1))
+fams = json.load(open(os.path.join(out, "manifest.json")))["families"]
+names = [e["shard"] for e in fams.values()] + [e["curves"]["shard"] for e in fams.values() if e.get("curves")]
+bad = []
+for p in sorted(os.path.join(out, n) for n in names):
+    with open(p, "rb") as fh:
+        v = struct.unpack("<I", fh.read(12)[8:12])[0]
+    if v != want:
+        bad.append(f"{os.path.basename(p)} is v{v}")
+if bad:
+    sys.exit(f"REFUSING: src/Index.cpp declares shard format v{want} but " + ", ".join(bad)
+             + f". $KELVIN_INDEX is stale: rebuild it (ninja -C build kelvin-index) and rerun.")
+print(f"shard format guard: every shard is v{want}")
+PY
+
 echo "Kelvin shards + NDJSON written to $OUT"
 ls -la "$OUT"
