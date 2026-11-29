@@ -1433,7 +1433,8 @@ TEST_CASE("a zener's guaranteed window is compared, not just its marked voltage"
     // The '-B' grade: same marking, 4.5x the window. A regression, sized in volts.
     const json loose = by_mpn("B_GRADE");
     CHECK(verdict_of(loose, "vz_tolerance_pct") == FAIL);
-    CHECK(verdict_of(loose, "vrrm") == PASS);  // the marking still agrees, and still says so
+    // owner 2026-11-29 (ABT #2625): a zener is graded on Vz alone; was "vrrm == PASS".
+    CHECK(verdict_of(loose, "vrrm") == "<absent>");
     CHECK(loose["status"] == "partial");
     CHECK(loose["grade"] == "major_review");
     CHECK(loose["penalty"].get<double>() > same["penalty"].get<double>());
@@ -1464,10 +1465,13 @@ TEST_CASE("a zener's guaranteed window is compared, not just its marked voltage"
     CHECK(verdict_of(tighter, "vz_tolerance_pct") == UNVERIFIED);
     // owner 2026-11-14 (both-unknown primary cap): was "no notes"; the one note now is the
     // unstated-Pd cap — still none about a dropped breakdown window.
+    // owner 2026-11-29 (ABT #2625, a nominal is not a window): was 1 note; the nominal-only
+    // original now also gets the "no guaranteed band" note.
     REQUIRE(tighter.contains("notes"));
-    CHECK(tighter["notes"].size() == 1);
+    CHECK(tighter["notes"].size() == 2);
     CHECK(tighter["notes"].dump().find("neither record states the power dissipation rating") !=
           std::string::npos);
+    CHECK(tighter["notes"].dump().find("the original states a nominal Vz of") != std::string::npos);
 }
 
 // The ratings of a P-channel and an N-channel MOSFET are both magnitudes, so nothing

@@ -1417,6 +1417,10 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // Two zeners whose Vz are stated at different test currents (owner 2026-11-21, C3):
     // zener_voltage UNVERIFIED, capped at minor_review.
     bool zener_iz_unverified = false;
+    // A zener original whose Vz the substitute is not verified against (any UNVERIFIED
+    // zener_voltage verdict; owner 2026-11-29, ABT #2625): Vz is the axis a zener match turns
+    // on, so it is capped at minor_review — never drop_in.
+    bool zener_vz_unverified = false;
     // Primary ratings the ORIGINAL does not state and the substitute does (owner 2026-11-13,
     // Y2; is_primary_rating): each candidate is capped at minor_review with a note.
     std::vector<std::string> orig_unstated_primary;
@@ -5279,11 +5283,16 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     //  * inside, but its guaranteed band reaches outside the original's: FAIL (caps at
     //    major_review) — the part is not guaranteed to regulate where the circuit was
     //    designed to.
-    //  * inside, substitute states no band against an original that does: UNVERIFIED. Not a
-    //    demotion: the ABT #488 decision treats an absent band as unknown, not a regression,
-    //    and its note (above) already names the window going unchecked.
+    //  * inside, substitute states no band against an original that does: UNVERIFIED (its
+    //    note, above, names the window going unchecked).
+    //  * inside, but the original states no band (a nominal only, or one edge): UNVERIFIED —
+    //    a nominal is not a window (owner 2026-11-29, ABT #2625).
     //  * no Vz on either side: UNVERIFIED, and with no Vz on the substitute the grade is
     //    capped as missing required data.
+    //  Every UNVERIFIED Vz caps the grade at minor_review (zener_vz_unverified; owner
+    //  2026-11-29, ABT #2625: "Zener: Vz rules, no vrrm"). The 'vrrm' rating row is not graded
+    //  for a zener (critical ratings below), so Vz is decided here alone and an unverified Vz
+    //  is never drop_in. (Replaces the ABT #488 reading that an absent band is not a demotion.)
     // web/src/crossref.js pre-filters the pool at exactly these edges (kZenerEdgeTol, kZenerPointTol).
     const bool zener = cat == "diode" && o_tech == "zener";
     bool zener_off_nominal = false;
@@ -5324,8 +5333,14 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                             : std::string();
         if (!wlo) {
             params.push_back({{"name", "zener_voltage"}, {"verdict", UNVERIFIED}});
+            zener_vz_unverified = true;
+            demote();
+            notes.push_back("the original's record states no zener voltage, so the substitute's "
+                            "could not be compared — confirm the original's Vz from its datasheet "
+                            "before this swap");
         } else if (!s_center) {
             params.push_back({{"name", "zener_voltage"}, {"verdict", UNVERIFIED}});
+            zener_vz_unverified = true;
             notes.push_back("substitute's record states no zener voltage — the original's is " +
                             o_window + "; confirm it from the datasheet before this swap");
             demote();
@@ -5339,6 +5354,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         } else if (iz_differs) {
             params.push_back({{"name", "zener_voltage"}, {"verdict", UNVERIFIED}});
             zener_iz_unverified = true;
+            zener_vz_unverified = true;
             demote();
             notes.push_back("zener voltages stated at different test currents (the original's "
                             "at " + ma(*o_iz) + ", the substitute's at " + ma(*s_iz) +
@@ -5354,7 +5370,21 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                             ", reaching outside the original's " + o_window +
                             " — not guaranteed to regulate where the circuit was designed to");
         } else if (o_band && !s_band) {
+            // The substitute states no guaranteed band: inside the window at its nominal, but
+            // nothing says it regulates there (owner 2026-11-29: a nominal is not a window).
             params.push_back({{"name", "zener_voltage"}, {"verdict", UNVERIFIED}});
+            zener_vz_unverified = true;
+            demote();
+        } else if (!o_band) {
+            // The original states only a nominal (or one edge): its "window" is a point, not a
+            // guaranteed band, so nothing can be verified against it (owner 2026-11-29, ABT #2625:
+            // DDZ33DSF states 32.3 V and no window). UNVERIFIED and capped.
+            params.push_back({{"name", "zener_voltage"}, {"verdict", UNVERIFIED}});
+            zener_vz_unverified = true;
+            demote();
+            notes.push_back("the original states a nominal Vz of " + volts(*oc) +
+                            " V and no guaranteed band, so the substitute's Vz is not verified "
+                            "against a window — confirm both Vz tolerances from the datasheets");
         } else {
             params.push_back({{"name", "zener_voltage"}, {"verdict", PASS}});
         }
@@ -5455,7 +5485,20 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         if (cat == "varistor" && std::string(r.key) == "energy_absorption" &&
             !varistor_energy_applies(str(original, "technology")))
             continue;
+        // A zener has no reverse-voltage rating: the diode extractor stores its breakdown
+        // NOMINAL (Vz) under vrrm_rated, so a 'vrrm' row on a zener compares the same Vz number
+        // a second time, as a rating. Its PASS granted drop_in while the zener_voltage row, the
+        // one that grades Vz, said UNVERIFIED (ABT #2625: BZT52C4V7 drop_in for BZT52H-A4V7-QX
+        // on a 'vrrm' pass of 4.7 V vs 4.7 V). Owner 2026-11-29, "Zener: Vz rules, no vrrm":
+        //  * zener ORIGINAL: no 'vrrm' row at all; the zener block above grades Vz and its
+        //    UNVERIFIED caps the grade (zener_vz_unverified);
+        //  * zener SUBSTITUTE for a non-zener original: its record states no Vrrm (the number in
+        //    the slot is its Vz), so the rating is read as unstated by the substitute — the
+        //    hard-rating rule below then makes it UNVERIFIED and caps the grade.
+        if (cat == "diode" && std::string(r.key) == "vrrm" && zener) continue;
         auto o = num(original, r.key), s = num(cand, r.key);
+        if (cat == "diode" && std::string(r.key) == "vrrm" && str(cand, "technology") == "zener")
+            s.reset();
         if (!o && !s) {
             both_unstated(r.key);  // owner 2026-11-14
             continue;
@@ -5468,19 +5511,6 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             penalty += opt.gate_weight * kVerdictFailPenalty;
             missing_required_data = true;
             current_basis_blind = true;
-            continue;
-        }
-        if (zener && std::string(r.key) == "vrrm") {
-            // A zener's vrrm is its Vz, and a Vz is matched, not "more is better": as a
-            // HigherBetter rating any Vz a hair below the original's (21.0 V inside a
-            // 20.64-21.71 V window) WARNED. The zener rule above has already rejected every
-            // Vz outside the original's window, so a stated pair here is a marking inside
-            // it. No over-dimensioning penalty and no direction either way.
-            params.push_back({{"name", r.key}, {"verdict", (o && s) ? PASS : UNVERIFIED}});
-            if (r.hard && !o && s) {
-                direction_blind = true;
-                blind_axes.push_back(param_label(r.key));
-            }
             continue;
         }
         auto v = score_directional(o, s, r.mode, r.warn_factor, r.gate_factor);
@@ -7739,7 +7769,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                     timebase_prog_order || current_rating_one_sided ||
                                     hard_rating_unverified ||
                                     cable_core_unverified || turns_ratio_unstated_both ||
-                                    zener_iz_unverified ||
+                                    zener_iz_unverified || zener_vz_unverified ||
                                     !orig_unstated_primary.empty() ||
                                     !both_unstated_primary.empty() || cand_no_physical_data ||
                                     ac_rating_unverified || varistor_surge_waveform_unstated ||

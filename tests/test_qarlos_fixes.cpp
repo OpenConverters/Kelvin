@@ -867,7 +867,8 @@ TEST_CASE("qarlos 2026-11-08: a zener's Vz must lie inside the original's window
     auto rl = kelvin::crossref::cross_reference(
         "diode", orig, json::array({with_status(zener("LOWER_INSIDE", 20.9, 20.7, 21.1, 0.5), "production")}));
     const json li = rl["candidates"][0];
-    CHECK(verdict_of(li, "vrrm") == "pass");
+    // owner 2026-11-29 (ABT #2625): a zener is graded on Vz alone; was "vrrm == pass".
+    CHECK(verdict_of(li, "vrrm").empty());
     CHECK(verdict_of(li, "zener_voltage") == "pass");
     CHECK(li["grade"] == "drop_in");
     CHECK(li["direction"] == "equivalent");
@@ -885,7 +886,9 @@ TEST_CASE("qarlos 2026-11-08: a zener's Vz must lie inside the original's window
     auto r3 = kelvin::crossref::cross_reference(
         "diode", zener("NOM", 9.1),
         json::array({with_status(zener("SAME", 9.1, 8.5, 9.6), "production"), zener("NEXT", 10.0, 9.4, 10.6)}));
-    CHECK(verdict_of(find_mpn(r3, "SAME"), "zener_voltage") == "pass");
+    // owner 2026-11-29 (ABT #2625, a nominal is not a window): was "pass".
+    CHECK(verdict_of(find_mpn(r3, "SAME"), "zener_voltage") == "unverified");
+    CHECK(find_mpn(r3, "SAME")["grade"] != "drop_in");
     CHECK(find_mpn(r3, "NEXT")["status"] == "no_substitute");
 
     // A substitute with no Vz at all is never passed nor left uncapped.
@@ -9804,3 +9807,70 @@ TEST_CASE("ABT #2624: a stated SMD <-> through-hole change is a mount FAIL for d
     }
 }
 
+// ABT #2625 (owner 2026-11-29, "Zener: Vz rules, no vrrm"): a zener's breakdown nominal is
+// stored as vrrm_rated, so the 'vrrm' rating row compared the same Vz again and its PASS granted
+// drop_in while zener_voltage was UNVERIFIED. For a zener original the 'vrrm' row is not graded;
+// every UNVERIFIED Vz caps the grade below drop_in, and a nominal-only Vz is UNVERIFIED (a
+// nominal is not a window). A zener SUBSTITUTE's vrrm slot holds its Vz, not a Vrrm, so it is
+// read as unstated against a non-zener original. Verbatim live records
+// (tests/fixtures/qarlos_2625_zener_vz.ndjson; the non-zener original is Taiwan Semiconductor
+// 1N5822 from tests/fixtures/qarlos_2624_diode_mount.ndjson).
+TEST_CASE("ABT #2625: a zener is graded on Vz alone and an unverified Vz is never drop_in",
+          "[qarlos][crossref][diode][zener][abt2625]") {
+    auto rows_of = [](const char* f) {
+        auto sh = kelvin::build_diode_shard(std::string(KELVIN_TEST_DIR) + "/fixtures/" + f);
+        return kelvin::browse::browse_rows(sh, json{{"limit", 10}})["rows"];
+    };
+    const json zrows = rows_of("qarlos_2625_zener_vz.ndjson");
+    const json mrows = rows_of("qarlos_2624_diode_mount.ndjson");
+    auto spec = [](const json& rows, const std::string& mpn, const std::string& mfr) {
+        for (const auto& x : rows)
+            if (x["mpn"] == mpn && x.value("manufacturer", "") == mfr) return diode_spec(x);
+        FAIL("fixture row missing: " << mpn << " / " << mfr);
+        return json();
+    };
+    auto one = [](const json& orig, const json& cand) {
+        const json r = kelvin::crossref::cross_reference("diode", orig, json::array({cand}));
+        REQUIRE(r["candidates"].size() == 1);
+        return r["candidates"][0];
+    };
+    // 1. The reported case: BZT52H-A4V7-QX states a 4.65-4.75 V band; the Taiwan Semiconductor
+    //    BZT52C4V7 / BZT52B4V7 state a 4.7 V nominal only, at the same 5 mA.
+    const json a4v7 = spec(zrows, "BZT52H-A4V7-QX", "Nexperia");
+    REQUIRE(a4v7["technology"] == "zener");
+    REQUIRE(a4v7["vz_min_V"].is_number());
+    REQUIRE(a4v7["vz_max_V"].is_number());
+    for (const char* mpn : {"BZT52C4V7", "BZT52B4V7"}) {
+        const json cand = spec(zrows, mpn, "Taiwan Semiconductor");
+        REQUIRE(cand["vz_min_V"].is_null());
+        REQUIRE(cand["vrrm"] == a4v7["vrrm"]);  // premise: the Vz number sits in the vrrm slot
+        const json c = one(a4v7, cand);
+        INFO(mpn);
+        CHECK(verdict_of(c, "zener_voltage") == "unverified");
+        CHECK(verdict_of(c, "vrrm") == "");  // no Vz-as-Vrrm row
+        CHECK(c["grade"] != "drop_in");
+        CHECK(c["status"] != "recommended");
+    }
+    // 2. DDZ33DSF states a 32.3 V nominal and no window; Vishay PLZ33D-G3/H states a
+    //    31.49-33.11 V band around the same 32.3 V, at the same 5 mA. Nothing guarantees the
+    //    original's window, so Vz is UNVERIFIED and the grade is not drop_in.
+    const json ddz = spec(zrows, "DDZ33DSF", "Diodes Inc.");
+    REQUIRE(ddz["vz_min_V"].is_null());
+    REQUIRE(ddz["vz_max_V"].is_null());
+    const json plz = one(ddz, spec(zrows, "PLZ33D-G3/H", "Vishay"));
+    CHECK(verdict_of(plz, "zener_voltage") == "unverified");
+    CHECK(verdict_of(plz, "vrrm") == "");
+    CHECK(plz["grade"] != "drop_in");
+    // 3. A zener offered for a non-zener original (Taiwan Semiconductor 1N5822, a 40 V
+    //    schottky): onsemi MMSZ43T1G's 43 V in the vrrm slot is its Vz, not a reverse rating, so
+    //    the original's Vrrm is UNVERIFIED, never a PASS on the Vz number.
+    const json sch = spec(mrows, "1N5822", "Taiwan Semiconductor");
+    REQUIRE(sch["technology"] != "zener");
+    REQUIRE(sch["vrrm"].is_number());
+    const json mmsz = spec(zrows, "MMSZ43T1G", "onsemi");
+    REQUIRE(mmsz["technology"] == "zener");
+    REQUIRE(mmsz["vrrm"].get<double>() > sch["vrrm"].get<double>());
+    const json z = one(sch, mmsz);
+    CHECK(verdict_of(z, "vrrm") == "unverified");
+    CHECK(z["grade"] != "drop_in");
+}
