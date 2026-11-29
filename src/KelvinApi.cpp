@@ -620,6 +620,7 @@ json Engine::select(const std::string& category, const json& req, const json& op
         // kirchhoff_fill defaults (0.2 deviation, req.tolerance-or-0.05 tolerance).
         if (auto v = opt_num(options, "maxValueDeviation")) c.max_value_deviation = *v;
         if (auto v = opt_num(options, "maxTolerance")) c.max_tolerance = *v;
+        c.exclude_discontinued = opt_bool(options, "excludeDiscontinued", true);
         const Shard<ResistorRow>& sh = resistor_shard();
         std::optional<FileRecordFetcher> fetch;
         if (include_env) fetch.emplace(ndjson_path(Family::Resistor), sh.meta.source_size);
@@ -735,6 +736,7 @@ json Engine::select(const std::string& category, const json& req, const json& op
     // for discrete-switch designs); absent -> nullopt = don't-care (kirchhoff_fill).
     if (options.contains("integratedFet") && options.at("integratedFet").is_boolean())
         c.integrated_fet = options.at("integratedFet").get<bool>();
+    c.exclude_discontinued = opt_bool(options, "excludeDiscontinued", true);
     const Shard<ControllerRow>& sh = controller_shard();
     std::optional<FileRecordFetcher> fetch;
     if (include_env) fetch.emplace(ndjson_path(Family::Controller), sh.meta.source_size);

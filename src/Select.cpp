@@ -955,6 +955,7 @@ json select_controller(const Shard<ControllerRow>& shard, const ControllerConstr
     rej["unreadable_row"] = shard.meta.unreadable_row_count;
     std::vector<const ControllerRow*> passing;
     for (const auto& ctrl : shard.rows) {
+        if (!status_gate(ctrl, c.exclude_discontinued, rej)) continue;
         // Before the topology list is consulted at all — a category that does not regulate
         // this design's output rail is not made suitable by listing its switching stage.
         const bool category_requested = c.category.has_value() && ctrl.category == *c.category;
@@ -1009,7 +1010,11 @@ json select_controller(const Shard<ControllerRow>& shard, const ControllerConstr
                                                                                                 : 0;
         return std::make_tuple(real_ctrl, has_vref, topo_specific);
     };
+    // A record stating no lifecycle status is one UNVERIFIED item: it ranks after the parts
+    // stating one (owner 2026-11-15, every family; ABT #2507), ahead of the structural rank.
+    auto unv = [&](const ControllerRow* r) { return status_unverified(*r, c.exclude_discontinued) ? 1 : 0; };
     std::sort(passing.begin(), passing.end(), [&](const ControllerRow* a, const ControllerRow* b) {
+        if (unv(a) != unv(b)) return unv(a) < unv(b);
         auto ra = rank(a), rb = rank(b);
         if (ra != rb) return ra > rb;       // higher tuple first
         return a->lineno < b->lineno;       // tie: earlier file order (Python first-maximal)
@@ -1035,6 +1040,7 @@ json select_controller(const Shard<ControllerRow>& shard, const ControllerConstr
         cd["evidence"] = {{"vrefPresent", x->has_vref()},
                           {"category", x->category},
                           {"integratedDriver", x->integrated_driver}};
+        if (status_unverified(*x, c.exclude_discontinued)) mark_status_unverified(cd);
         cands.push_back(std::move(cd));
     }
     result["candidates"] = std::move(cands);
@@ -1048,6 +1054,7 @@ json select_resistor(const Shard<ResistorRow>& shard, const ResistorConstraints&
     rej["unreadable_row"] = shard.meta.unreadable_row_count;
     std::vector<const ResistorRow*> passing;
     for (const auto& r : shard.rows) {
+        if (!status_gate(r, c.exclude_discontinued, rej)) continue;
         // A row whose record states no tolerance (NaN) cannot be shown to meet the limit,
         // so it is rejected under its own reason, never passed as if it were tight.
         if (std::isnan(r.tolerance)) { rej["tolerance_unknown"]++; continue; }
@@ -1066,9 +1073,12 @@ json select_resistor(const Shard<ResistorRow>& shard, const ResistorConstraints&
         return std::fabs(r->resistance - c.target_ohms) / c.target_ohms;
     };
     // Python keeps the best by (tolerance, dev), first wins ties -> ascending (tolerance,dev,lineno).
+    // A record stating no lifecycle status is one UNVERIFIED item: it ranks after the parts
+    // stating one (owner 2026-11-15, every family; ABT #2507).
+    auto unv = [&](const ResistorRow* r) { return status_unverified(*r, c.exclude_discontinued) ? 1 : 0; };
     std::sort(passing.begin(), passing.end(), [&](const ResistorRow* a, const ResistorRow* b) {
-        return std::make_tuple(a->tolerance, dev_of(a), a->lineno) <
-               std::make_tuple(b->tolerance, dev_of(b), b->lineno);
+        return std::make_tuple(unv(a), a->tolerance, dev_of(a), a->lineno) <
+               std::make_tuple(unv(b), b->tolerance, dev_of(b), b->lineno);
     });
 
     json result;
@@ -1086,6 +1096,7 @@ json select_resistor(const Shard<ResistorRow>& shard, const ResistorConstraints&
         cd["margins"] = json::object();
         cd["deviation"] = (r->resistance - c.target_ohms) / c.target_ohms;  // signed
         cd["sortKey"] = {{"tolerance", r->tolerance}, {"absDeviation", dev_of(r)}};
+        if (status_unverified(*r, c.exclude_discontinued)) mark_status_unverified(cd);
         cands.push_back(std::move(cd));
     }
     result["candidates"] = std::move(cands);

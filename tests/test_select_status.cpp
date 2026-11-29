@@ -6,6 +6,12 @@
 //   2 XK1R9F10QB (nrnd) 3 BSC012N10NS5 (production, 100 V, 1.2 mOhm) 4 IPI030N10N3 G (obsolete)
 //  select_status_all/bjts.ndjson: 1 BD675 (no status, 45 V, hFE >= 750) 2 BC847BHZGT116 (nrnd)
 //   3 BCW66KH (obsolete) 4 PMBT6429 (production, 45 V, hFE >= 500)
+//  select_status_all/resistors.ndjson (prod catalogue 2026-11-29, ABT #2507): 1 CRT1206-PW-1000ELF
+//   (no status, 100 Ohm 0.01 %) 2 1624322-2 (obsolete, 100 Ohm 0.1 %) 3 RS73F1JTTP1000B (production,
+//   100 Ohm 0.1 %) 4 MCR100JZHF97R6 (nrnd, 97.6 Ohm 1 %)
+//  select_status_all/controllers.ndjson (prod catalogue 2026-11-29, ABT #2507): 1 MAX17501 (no
+//   status, buck, states Vref) 2 MAX17401 (obsolete) 3 LM5148-Q1 (production, buck, states Vref)
+//   4 ADP2127 (nrnd)
 #include <algorithm>
 #include <fstream>
 #include <cmath>
@@ -277,4 +283,54 @@ TEST_CASE("unstated IGBT Vce(sat) and resistor power rating are NaN, never 0",
         if (row.at("mpn") == "RC1206FR-102RL") CHECK(row.at("power_rating").is_null());
     CHECK(eng.browse("resistor", json{{"filters", {{"power_rating", {{"min", 0.0}}}}}})
               .at("total") == 1);
+}
+
+// ABT #2507: the resistor and controller selectors took no part in the lifecycle rule — a part
+// stating no status ranked first (CRT1206-PW-1000ELF on 100 Ohm in Heaviside's golden) and a
+// stated obsolete / nrnd part was offered. Same rule as every other family now.
+TEST_CASE("select resistor: no stated status is kept UNVERIFIED and ranks after a stated one",
+          "[select][status][resistor]") {
+    api::Engine eng(dir("select_status_all"), "", true);
+    const json req = {{"resistance", 100.0}, {"tolerance", 0.01}};
+    // Premise: with status no requirement the tightest tolerance leads — the no-status part.
+    json all = eng.select("resistor", req,
+                          {{"includeEnvelope", false}, {"excludeDiscontinued", false},
+                           {"maxValueDeviation", 0.05}});
+    REQUIRE(mpns(all) == std::vector<std::string>{"CRT1206-PW-1000ELF", "1624322-2",
+                                                  "RS73F1JTTP1000B", "MCR100JZHF97R6"});
+    CHECK_FALSE(cand(all, "CRT1206-PW-1000ELF").contains("unverified"));
+
+    json r = eng.select("resistor", req, {{"includeEnvelope", false}, {"maxValueDeviation", 0.05}});
+    CHECK(mpns(r) == std::vector<std::string>{"RS73F1JTTP1000B", "CRT1206-PW-1000ELF"});
+    CHECK(rej_of(r, "discontinued") == 2);  // obsolete 1624322-2, nrnd MCR100JZHF97R6
+    const json& ns = cand(r, "CRT1206-PW-1000ELF");
+    CHECK(contains(ns.at("unverified"), "status"));
+    CHECK(note_has(ns, "status not stated"));
+    CHECK(ns.at("sortKey").at("statusUnverified") == true);
+    CHECK_FALSE(cand(r, "RS73F1JTTP1000B").contains("unverified"));
+}
+
+TEST_CASE("select controller: no stated status is kept UNVERIFIED and ranks after a stated one",
+          "[select][status][controller]") {
+    api::Engine eng(dir("select_status_all"), "", true);
+    const json opts = {{"includeEnvelope", false}, {"topology", "buck"},
+                       {"inputVoltage", 12.0}, {"switchingFrequency", 500e3}};
+    // Premise: with status no requirement the two Vref-stating buck controllers lead, in file
+    // order — the no-status MAX17501 first.
+    json o_all = opts;
+    o_all["excludeDiscontinued"] = false;
+    json all = eng.select("controller", json::object(), o_all);
+    REQUIRE(mpns(all).size() == 4);
+    REQUIRE(mpns(all)[0] == "MAX17501");
+    REQUIRE(mpns(all)[1] == "LM5148-Q1");
+    CHECK_FALSE(cand(all, "MAX17501").contains("unverified"));
+
+    json r = eng.select("controller", json::object(), opts);
+    CHECK(mpns(r) == std::vector<std::string>{"LM5148-Q1", "MAX17501"});
+    CHECK(rej_of(r, "discontinued") == 2);  // obsolete MAX17401, nrnd ADP2127
+    const json& ns = cand(r, "MAX17501");
+    CHECK(contains(ns.at("unverified"), "status"));
+    CHECK(note_has(ns, "status not stated"));
+    CHECK(ns.at("sortKey").at("statusUnverified") == true);
+    CHECK_FALSE(cand(r, "LM5148-Q1").contains("unverified"));
 }

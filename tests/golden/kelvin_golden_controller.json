@@ -52,10 +52,12 @@
     "rejections": {
      "category_does_not_regulate_this_rail": 116,
      "category_mismatch": 832,
-     "topology": 1185
+     "discontinued": 1,
+     "topology": 1184
     },
     "total": 2133
-   }
+   },
+   "ownerDecision": "re-pinned 2026-11-29 by owner decision (ABT #2507): the controller selector now applies the lifecycle rule (owner 2026-11-15) \u2014 a stated non-production status is rejected as 'discontinued', an unstated one ranks after the parts stating production. Kelvin's own output, checked against the fixture."
   },
   {
    "constraints": {
@@ -144,9 +146,10 @@
     "vin_nom": 100.0
    },
    "expect": {
-    "alternatives": 1662,
+    "alternatives": 1661,
     "chosen": "LM5148-Q1"
-   }
+   },
+   "ownerDecision": "re-pinned 2026-11-29 by owner decision (ABT #2507): the controller selector now applies the lifecycle rule (owner 2026-11-15) \u2014 a stated non-production status is rejected as 'discontinued', an unstated one ranks after the parts stating production. Kelvin's own output, checked against the fixture."
   },
   {
    "constraints": {
@@ -157,9 +160,10 @@
     "vin_nom": 100.0
    },
    "expect": {
-    "alternatives": 1103,
+    "alternatives": 1102,
     "chosen": "LM5148-Q1"
-   }
+   },
+   "ownerDecision": "re-pinned 2026-11-29 by owner decision (ABT #2507): the controller selector now applies the lifecycle rule (owner 2026-11-15) \u2014 a stated non-production status is rejected as 'discontinued', an unstated one ranks after the parts stating production. Kelvin's own output, checked against the fixture."
   },
   {
    "constraints": {
@@ -186,11 +190,13 @@
     "error": "SelectionError",
     "rejections": {
      "category_does_not_regulate_this_rail": 116,
-     "category_mismatch": 1662,
+     "category_mismatch": 1661,
+     "discontinued": 1,
      "topology": 355
     },
     "total": 2133
-   }
+   },
+   "ownerDecision": "re-pinned 2026-11-29 by owner decision (ABT #2507): the controller selector now applies the lifecycle rule (owner 2026-11-15) \u2014 a stated non-production status is rejected as 'discontinued', an unstated one ranks after the parts stating production. Kelvin's own output, checked against the fixture."
   },
   {
    "constraints": {
@@ -270,10 +276,12 @@
     "rejections": {
      "category_does_not_regulate_this_rail": 49,
      "category_mismatch": 669,
-     "topology": 1415
+     "discontinued": 1,
+     "topology": 1414
     },
     "total": 2133
-   }
+   },
+   "ownerDecision": "re-pinned 2026-11-29 by owner decision (ABT #2507): the controller selector now applies the lifecycle rule (owner 2026-11-15) \u2014 a stated non-production status is rejected as 'discontinued', an unstated one ranks after the parts stating production. Kelvin's own output, checked against the fixture."
   },
   {
    "constraints": {
@@ -327,10 +335,12 @@
     "rejections": {
      "category_does_not_regulate_this_rail": 49,
      "category_mismatch": 662,
-     "topology": 1422
+     "discontinued": 1,
+     "topology": 1421
     },
     "total": 2133
-   }
+   },
+   "ownerDecision": "re-pinned 2026-11-29 by owner decision (ABT #2507): the controller selector now applies the lifecycle rule (owner 2026-11-15) \u2014 a stated non-production status is rejected as 'discontinued', an unstated one ranks after the parts stating production. Kelvin's own output, checked against the fixture."
   },
   {
    "constraints": {
@@ -397,10 +407,12 @@
     "rejections": {
      "category_does_not_regulate_this_rail": 116,
      "category_mismatch": 601,
-     "topology": 1416
+     "discontinued": 1,
+     "topology": 1415
     },
     "total": 2133
-   }
+   },
+   "ownerDecision": "re-pinned 2026-11-29 by owner decision (ABT #2507): the controller selector now applies the lifecycle rule (owner 2026-11-15) \u2014 a stated non-production status is rejected as 'discontinued', an unstated one ranks after the parts stating production. Kelvin's own output, checked against the fixture."
   },
   {
    "constraints": {
@@ -415,10 +427,12 @@
     "rejections": {
      "category_does_not_regulate_this_rail": 49,
      "category_mismatch": 601,
-     "topology": 1483
+     "discontinued": 1,
+     "topology": 1482
     },
     "total": 2133
-   }
+   },
+   "ownerDecision": "re-pinned 2026-11-29 by owner decision (ABT #2507): the controller selector now applies the lifecycle rule (owner 2026-11-15) \u2014 a stated non-production status is rejected as 'discontinued', an unstated one ranks after the parts stating production. Kelvin's own output, checked against the fixture."
   }
  ],
  "family": "controller",

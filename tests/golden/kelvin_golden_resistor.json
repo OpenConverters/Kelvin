@@ -8,9 +8,10 @@
    },
    "expect": {
     "alternatives": 25,
-    "chosen": "560112110065",
-    "deviation": 0.0
-   }
+    "chosen": "RC0402FR-07121RP",
+    "deviation": 0.008333333333333333
+   },
+   "ownerDecision": "re-pinned 2026-11-29 by owner decision (ABT #2507): the resistor selector now applies the lifecycle rule (owner 2026-11-15) \u2014 a stated non-production status is rejected as 'discontinued', an unstated one ranks after the parts stating production. Kelvin's own output, checked against the fixture."
   },
   {
    "constraints": {
@@ -20,9 +21,10 @@
    },
    "expect": {
     "alternatives": 24,
-    "chosen": "560112110245",
+    "chosen": "RC0402FR-7D4K7L",
     "deviation": 0.0
-   }
+   },
+   "ownerDecision": "re-pinned 2026-11-29 by owner decision (ABT #2507): the resistor selector now applies the lifecycle rule (owner 2026-11-15) \u2014 a stated non-production status is rejected as 'discontinued', an unstated one ranks after the parts stating production. Kelvin's own output, checked against the fixture."
   },
   {
    "constraints": {
@@ -32,9 +34,10 @@
    },
    "expect": {
     "alternatives": 31,
-    "chosen": "560112110031",
-    "deviation": 0.0
-   }
+    "chosen": "NT0603BRD0757K6L",
+    "deviation": 0.02857142857142857
+   },
+   "ownerDecision": "re-pinned 2026-11-29 by owner decision (ABT #2507): the resistor selector now applies the lifecycle rule (owner 2026-11-15) \u2014 a stated non-production status is rejected as 'discontinued', an unstated one ranks after the parts stating production. Kelvin's own output, checked against the fixture."
   },
   {
    "constraints": {
@@ -44,9 +47,10 @@
    },
    "expect": {
     "alternatives": 29,
-    "chosen": "560112110188",
-    "deviation": 0.0
-   }
+    "chosen": "NT0603BRD071K11L",
+    "deviation": -0.017699115044247787
+   },
+   "ownerDecision": "re-pinned 2026-11-29 by owner decision (ABT #2507): the resistor selector now applies the lifecycle rule (owner 2026-11-15) \u2014 a stated non-production status is rejected as 'discontinued', an unstated one ranks after the parts stating production. Kelvin's own output, checked against the fixture."
   },
   {
    "constraints": {
@@ -56,9 +60,10 @@
    },
    "expect": {
     "alternatives": 30,
-    "chosen": "560112110087",
+    "chosen": "RC0201FR-7D2K2L",
     "deviation": 0.0
-   }
+   },
+   "ownerDecision": "re-pinned 2026-11-29 by owner decision (ABT #2507): the resistor selector now applies the lifecycle rule (owner 2026-11-15) \u2014 a stated non-production status is rejected as 'discontinued', an unstated one ranks after the parts stating production. Kelvin's own output, checked against the fixture."
   },
   {
    "constraints": {
@@ -68,9 +73,10 @@
    },
    "expect": {
     "alternatives": 33,
-    "chosen": "560112110095",
+    "chosen": "RC0402FR-7D1K5L",
     "deviation": 0.0
-   }
+   },
+   "ownerDecision": "re-pinned 2026-11-29 by owner decision (ABT #2507): the resistor selector now applies the lifecycle rule (owner 2026-11-15) \u2014 a stated non-production status is rejected as 'discontinued', an unstated one ranks after the parts stating production. Kelvin's own output, checked against the fixture."
   },
   {
    "constraints": {
@@ -80,9 +86,10 @@
    },
    "expect": {
     "alternatives": 8,
-    "chosen": "560112110050",
+    "chosen": "RC0603FR-7W75RL",
     "deviation": 0.0
-   }
+   },
+   "ownerDecision": "re-pinned 2026-11-29 by owner decision (ABT #2507): the resistor selector now applies the lifecycle rule (owner 2026-11-15) \u2014 a stated non-production status is rejected as 'discontinued', an unstated one ranks after the parts stating production. Kelvin's own output, checked against the fixture."
   },
   {
    "constraints": {
@@ -92,9 +99,10 @@
    },
    "expect": {
     "alternatives": 17,
-    "chosen": "560112110057",
+    "chosen": "RC1206FR-102RL",
     "deviation": 0.0
-   }
+   },
+   "ownerDecision": "re-pinned 2026-11-29 by owner decision (ABT #2507): the resistor selector now applies the lifecycle rule (owner 2026-11-15) \u2014 a stated non-production status is rejected as 'discontinued', an unstated one ranks after the parts stating production. Kelvin's own output, checked against the fixture."
   },
   {
    "constraints": {
@@ -104,9 +112,10 @@
    },
    "expect": {
     "alternatives": 25,
-    "chosen": "560112110145",
-    "deviation": 0.0
-   }
+    "chosen": "AC2010FK-071K8L",
+    "deviation": -0.01098901098901099
+   },
+   "ownerDecision": "re-pinned 2026-11-29 by owner decision (ABT #2507): the resistor selector now applies the lifecycle rule (owner 2026-11-15) \u2014 a stated non-production status is rejected as 'discontinued', an unstated one ranks after the parts stating production. Kelvin's own output, checked against the fixture."
   },
   {
    "constraints": {
@@ -128,9 +137,10 @@
    },
    "expect": {
     "alternatives": 22,
-    "chosen": "560112110155",
+    "chosen": "RC0603FR-0732K4L",
     "deviation": 0.0
-   }
+   },
+   "ownerDecision": "re-pinned 2026-11-29 by owner decision (ABT #2507): the resistor selector now applies the lifecycle rule (owner 2026-11-15) \u2014 a stated non-production status is rejected as 'discontinued', an unstated one ranks after the parts stating production. Kelvin's own output, checked against the fixture."
   },
   {
    "constraints": {
@@ -140,9 +150,10 @@
    },
    "expect": {
     "alternatives": 24,
-    "chosen": "560112116054",
-    "deviation": 0.0
-   }
+    "chosen": "AC1210FR-0743R2L",
+    "deviation": -0.08085106382978717
+   },
+   "ownerDecision": "re-pinned 2026-11-29 by owner decision (ABT #2507): the resistor selector now applies the lifecycle rule (owner 2026-11-15) \u2014 a stated non-production status is rejected as 'discontinued', an unstated one ranks after the parts stating production. Kelvin's own output, checked against the fixture."
   },
   {
    "constraints": {
@@ -152,9 +163,10 @@
    },
    "expect": {
     "alternatives": 25,
-    "chosen": "560112116094",
-    "deviation": 0.0
-   }
+    "chosen": "RC2512FK-071K54L",
+    "deviation": -0.0375
+   },
+   "ownerDecision": "re-pinned 2026-11-29 by owner decision (ABT #2507): the resistor selector now applies the lifecycle rule (owner 2026-11-15) \u2014 a stated non-production status is rejected as 'discontinued', an unstated one ranks after the parts stating production. Kelvin's own output, checked against the fixture."
   },
   {
    "constraints": {
@@ -164,9 +176,10 @@
    },
    "expect": {
     "alternatives": 8,
-    "chosen": "560112110255",
-    "deviation": 0.0
-   }
+    "chosen": "RC0805FR-07560KP",
+    "deviation": -0.09531502423263329
+   },
+   "ownerDecision": "re-pinned 2026-11-29 by owner decision (ABT #2507): the resistor selector now applies the lifecycle rule (owner 2026-11-15) \u2014 a stated non-production status is rejected as 'discontinued', an unstated one ranks after the parts stating production. Kelvin's own output, checked against the fixture."
   },
   {
    "constraints": {
@@ -176,9 +189,10 @@
    },
    "expect": {
     "alternatives": 32,
-    "chosen": "560112110160",
-    "deviation": 0.0
-   }
+    "chosen": "AE1206BR-0739KL",
+    "deviation": -0.00510204081632653
+   },
+   "ownerDecision": "re-pinned 2026-11-29 by owner decision (ABT #2507): the resistor selector now applies the lifecycle rule (owner 2026-11-15) \u2014 a stated non-production status is rejected as 'discontinued', an unstated one ranks after the parts stating production. Kelvin's own output, checked against the fixture."
   },
   {
    "constraints": {
@@ -188,9 +202,10 @@
    },
    "expect": {
     "alternatives": 20,
-    "chosen": "560112110022",
+    "chosen": "RC0402FR-7D100RL",
     "deviation": 0.0
-   }
+   },
+   "ownerDecision": "re-pinned 2026-11-29 by owner decision (ABT #2507): the resistor selector now applies the lifecycle rule (owner 2026-11-15) \u2014 a stated non-production status is rejected as 'discontinued', an unstated one ranks after the parts stating production. Kelvin's own output, checked against the fixture."
   },
   {
    "constraints": {

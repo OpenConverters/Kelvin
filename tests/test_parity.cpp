@@ -214,6 +214,11 @@ TEST_CASE("parity: capacitor", "[parity][capacitor]") {
     }
 }
 
+// Resistor cases 0-8 and 10-15 were re-pinned on 2026-11-29 by owner decision (ABT #2507): the
+// resistor selector now applies the lifecycle rule every other family has (owner 2026-11-15), and
+// the golden had chosen 560112110xxx parts whose fixture records state no status. Each new winner
+// is the best part stating production (same alternatives count: status-less parts are kept, they
+// rank after). Kelvin's own output, read against the fixture; each case carries "ownerDecision".
 TEST_CASE("parity: resistor", "[parity][resistor]") {
     auto golden = load_json(golden_dir() + "/kelvin_golden_resistor.json");
     auto shard = build_resistor_shard(fixtures_dir() + "/resistors.ndjson");
@@ -257,6 +262,10 @@ TEST_CASE("parity: resistor", "[parity][resistor]") {
 // runs Heaviside's `select_controller`, which now delegates to Kelvin, so regenerating this
 // family records Kelvin's own output as the thing Kelvin must reproduce (ABT #697). Each of the
 // twelve was read and checked against the fixture's categories before being written.
+// Controller cases 3, 10, 11, 13, 19, 23, 28 and 29 were re-pinned on 2026-11-29 by owner decision
+// (ABT #2507), the same rule: the fixture's one preview part (LM72880-Q1) is now 'discontinued',
+// so one row moves into that bucket (totals conserved, winners unchanged). Each carries
+// "ownerDecision".
 TEST_CASE("parity: controller", "[parity][controller]") {
     auto golden = load_json(golden_dir() + "/kelvin_golden_controller.json");
     auto shard = build_controller_shard(fixtures_dir() + "/controllers.ndjson");

@@ -274,6 +274,9 @@ struct ControllerConstraints {
     double vin_nom = 0, fsw_khz = 0;
     std::optional<bool> integrated_fet;  // absent = don't care
     std::optional<std::string> category;  // absent = any
+    // Lifecycle (owner 2026-11-15, every family; ABT #2507): a stated non-production status
+    // drops the part, an unstated one is one UNVERIFIED item that ranks after the stated ones.
+    bool exclude_discontinued = true;
     void validate() const {}  // Python ControllerConstraints has no __post_init__
 };
 
@@ -281,6 +284,8 @@ struct ResistorConstraints {
     double target_ohms = 0;
     double max_tolerance = 0.01;
     double max_value_deviation = 0.05;
+    // Lifecycle (owner 2026-11-15, every family; ABT #2507) — as ControllerConstraints.
+    bool exclude_discontinued = true;
     void validate() const {
         if (!(target_ohms > 0))
             throw InvalidOptions("ResistorConstraints.target_ohms must be positive");
