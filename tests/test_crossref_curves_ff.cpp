@@ -102,6 +102,7 @@ json diode_spec(const json& r) {
     s["junction_capacitance"] = nz(r["junction_capacitance"]);
     s["junction_capacitance_vr"] = raw_or_null(r, "junction_capacitance_vr");
     s["vf_test_current"] = nz(r["vf_test_current"]);
+    s["surge_current"] = nz(r["surge_current"]);  // v26 (ABT #2609), as crossref.js passes it
     for (const char* k : {"vf_curve", "ir_curve", "cj_curve"}) s[k] = raw(r[k]);
     s["clamping_waveform"] = r.value("clamping_waveform", "");
     s["peak_pulse_power_waveform"] = r.value("peak_pulse_power_waveform", "");

@@ -547,6 +547,13 @@ struct DiodeRow : RowBase {
     // specified AT. NaN = not stated; never a "typical" 5 mA. Two zeners' Vz are compared as
     // stated only on a common test current (owner 2026-11-21, C3). v25, no version bump.
     double vz_test_current = kNaN();
+    // v26 (owner 2026-11-29, ABT #2609): electrical.surgeCurrent (A), the non-repetitive peak
+    // forward surge current I_FSM — what survives power-up inrush, hot-plug into a bulk
+    // capacitor or a fault. Not carried, onsemi NSR1020MW2T1G (5 A) came back an 'upgrade' for
+    // Central CMSH1-20M (30 A). 12,929 of 50,987 diode records state it; SAS states no waveform
+    // or duration for it (no basis field exists), so two stated values are compared as stated.
+    // NaN = not stated; never 0 and never a "typical" value.
+    double surge_current = kNaN();
     bool is_production = false;
     bool no_thermal() const { return !present(rth_ja) || !present(tj_max); }
 };

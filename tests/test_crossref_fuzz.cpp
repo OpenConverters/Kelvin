@@ -75,6 +75,8 @@ json spec_for(const std::string& cat, const json& row) {
         // owner A11 (2026-11-21): synced with crossref.js — tonight's diode fields
         o["tvs_polarity"] = s("tvs_polarity").empty() ? json(nullptr) : json(s("tvs_polarity"));
         o["vz_test_current"] = num("vz_test_current");
+        // v26 (owner 2026-11-29, ABT #2609): synced with crossref.js — the surge current I_FSM
+        o["surge_current"] = num("surge_current");
     } else if (cat == "capacitor") {
         o["value_si"] = num("capacitance"); o["voltage"] = num("v_rated");
         o["esr"] = num("esr"); o["technology"] = s("technology");

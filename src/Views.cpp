@@ -1203,6 +1203,9 @@ std::optional<DiodeRow> extract_diode(const json& env) {
     // The zener test current Vz is specified at (SAS electrical.zenerTestCurrent, A), as
     // stated; a non-positive number is no current and stays unstated (owner 2026-11-21, C3).
     if (auto iz = get_num(*elec, "zenerTestCurrent"); pos(iz)) r.vz_test_current = *iz;
+    // The non-repetitive surge current I_FSM (SAS electrical.surgeCurrent, A; v26, owner
+    // 2026-11-29, ABT #2609), as stated; a non-positive number is no rating and stays unstated.
+    if (auto v = get_num(*elec, "surgeCurrent"); pos(v)) r.surge_current = *v;
     // Verbatim; "" = not stated (the ranker reads that as an UNKNOWN grade, never commercial).
     r.qualification = get_str(*part, "qualification").value_or("");
     auto status = get_str(*mi, "status");

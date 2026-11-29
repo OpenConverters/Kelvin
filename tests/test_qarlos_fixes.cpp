@@ -3980,6 +3980,7 @@ json diode_spec(const json& r) {
     s["tj_max"] = raw_(r["tj_max"]);
     s["junction_capacitance_vr"] = raw_(r["junction_capacitance_vr"]);
     s["vf_test_current"] = nz_(r["vf_test_current"]);
+    s["surge_current"] = nz_(r["surge_current"]);  // v26 (ABT #2609), as crossref.js passes it
     return s;
 }
 std::string fixture_(const char* f) {

@@ -176,7 +176,11 @@ constexpr char kCurveMagic[8] = {'K', 'E', 'L', 'V', 'C', 'R', 'V', '\1'};
 // must be rebuilt and both engines (Kelvin, Kirchhoff's deps/Kelvin) redeployed together.
 // v25 also carries an analog switch's / multiplexer's arrangement (AnalogRow.configuration:
 // switchConfiguration / multiplexerConfiguration; Qarlos r32-33), before v25 shipped.
-constexpr uint32_t kFormatVersion = 25;
+// v26 carries a diode's non-repetitive surge current I_FSM (DiodeRow.surge_current; SAS diode.json
+// electrical.surgeCurrent; owner 2026-11-29, ABT #2609), which the ranker grades higher-is-better.
+// Every v25 shard must be rebuilt and both engines (Kelvin, Kirchhoff's deps/Kelvin) redeployed
+// together.
+constexpr uint32_t kFormatVersion = 26;
 
 // Identity of the code that produces rows, so a cached shard can be recognised as
 // having been built by a DIFFERENT extractor than the one running now (ABT #426).
@@ -474,6 +478,7 @@ void row_io(Ar& ar, DiodeRow& r) {
     ar.str(r.price_quotes);            // v22 (owner 2026-11-14, price)
     ar.str(r.tvs_polarity);            // v25 (Qarlos r32: electrical.polarity)
     ar.dbl(r.vz_test_current);         // v25 (owner 2026-11-21, C3: electrical.zenerTestCurrent)
+    ar.dbl(r.surge_current);           // v26 (owner 2026-11-29, ABT #2609: electrical.surgeCurrent)
     ar.boolean(r.is_production);
 }
 

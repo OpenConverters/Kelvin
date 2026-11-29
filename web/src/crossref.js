@@ -414,6 +414,9 @@ export const XREF = [
       tvs_polarity: r.tvs_polarity || null,
       // v25 (owner 2026-11-21, C3): the zener test current Vz is stated at (A); null unstated.
       vz_test_current: nz(r.vz_test_current),
+      // v26 (owner 2026-11-29, ABT #2609): the non-repetitive surge current I_FSM (A), graded
+      // higher-is-better; null when unstated (UNVERIFIED in the ranker, never 0).
+      surge_current: nz(r.surge_current),
       // v20 (Qarlos 2026-11-09): the junction temperature maximum, which the substitute must
       // reach (lower = FAIL), and the qualification the record states ('' = not stated =
       // UNKNOWN grade to the ranker, never "commercial").
@@ -429,6 +432,7 @@ export const XREF = [
       { key: 'peak_pulse_power', label: 'Ppk', row: 'peak_pulse_power', unit: 'W' },
       { key: 'peak_pulse_current', label: 'Ipp', row: 'peak_pulse_current', unit: 'A' },
       { key: 'junction_capacitance', label: 'Cj', row: 'junction_capacitance', unit: 'F' },
+      { key: 'surge_current', label: 'IFSM', row: 'surge_current', unit: 'A' },
     ],
   },
   {

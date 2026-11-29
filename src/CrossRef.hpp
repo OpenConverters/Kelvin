@@ -248,6 +248,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "standoff_band") return {"electrical.standoffVoltage"};
         if (name == "power_dissipation") return {"electrical.powerDissipation"};
         if (name == "tj_max") return {"thermal.junctionTemperatureMax"};
+        if (name == "surge_current") return {"electrical.surgeCurrent"};
         if (name == "junction_capacitance") return {"electrical.junctionCapacitance"};
         // The measured curves (owner curve rule 2026-11-14), each read from its own curve.
         if (name == "vf_vs_if") return {"curves.forwardVoltageVsCurrent"};
@@ -4633,6 +4634,39 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                 degc(*o_tj) +
                                 " degC; the substitute's record states none — confirm it from "
                                 "the datasheet");
+            }
+        }
+        // A diode's non-repetitive surge current I_FSM (surge_current in kDiode; owner
+        // 2026-11-29, ABT #2609). A WARN / FAIL is already counted worse and penalised by the
+        // table loop; name both currents and the size of the drop. One the original states and
+        // the substitute's record does not is UNVERIFIED and noted, no demotion and no cap.
+        if (cat == "diode") {
+            const auto o_i = num(original, "surge_current"), s_i = num(cand, "surge_current");
+            const std::string v = verdict_of("surge_current");
+            if ((v == WARN || v == FAIL) && o_i && s_i) {
+                const double ratio = *o_i / *s_i;
+                char gap[48];
+                if (ratio >= 2.0)
+                    std::snprintf(gap, sizeof gap, "%.3gx lower", ratio);
+                else
+                    std::snprintf(gap, sizeof gap, "%s",
+                                  signed_pct(100.0 * (*s_i / *o_i - 1.0)).c_str());
+                char b[200];
+                std::snprintf(b, sizeof b,
+                              "non-repetitive surge current (IFSM) %g A against the original's "
+                              "%g A (%s)",
+                              *s_i, *o_i, gap);
+                notes.push_back(std::string(b) +
+                                " — less margin for power-up inrush, hot-plug into a bulk "
+                                "capacitor and fault current; check them against the "
+                                "substitute's rating");
+            } else if (v == UNVERIFIED && o_i && !s_i) {
+                char b[160];
+                std::snprintf(b, sizeof b,
+                              "the original's non-repetitive surge current (IFSM) is %g A; the "
+                              "substitute's record states none",
+                              *o_i);
+                notes.push_back(std::string(b) + " — confirm it from the datasheet");
             }
         }
     }

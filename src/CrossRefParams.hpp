@@ -849,6 +849,12 @@ inline const std::vector<ParamSpec>& params_for(const std::string& category) {
         // 0): the design's thermal margin was computed against it. Lower = FAIL, absent =
         // UNVERIFIED (CrossRef.hpp names both temperatures, or the gap, in a note).
         {"tj_max", D::Higher, 0.0, 0.0, false, false, nullptr},
+        // Non-repetitive peak forward surge current I_FSM (owner 2026-11-29, ABT #2609: Central
+        // CMSH1-20M, 30 A, took onsemi NSR1020MW2T1G, 5 A, as an 'upgrade'). The current rating
+        // band (If(AV), Pd): equal or higher passes, down to 90 % warns, lower FAILs, counted as a
+        // regression. SAS states no waveform / duration for it, so two stated values are compared
+        // as stated. One side unstated -> UNVERIFIED and noted (CrossRef.hpp), no demotion, no cap.
+        {"surge_current", D::Higher, 0.9, std::nullopt, false, false, nullptr},
     };
     static const std::vector<ParamSpec> kResistor = {
         {"power_rating", D::Higher, 0.9, std::nullopt, false, false, nullptr},
@@ -1187,6 +1193,7 @@ inline std::string param_label(const std::string& key) {
         {"configuration", "switch / multiplexer configuration"},
         {"bias_r1", "built-in base resistor R1"},
         {"bias_r2", "built-in base-emitter resistor R2"},
+        {"surge_current", "non-repetitive surge current (IFSM)"},
     };
     for (const auto& [k, label] : kLabels)
         if (k == key) return label;

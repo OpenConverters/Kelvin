@@ -121,6 +121,7 @@ inline const FieldTable<DiodeRow>& fields<DiodeRow>() {
          {"number_of_elements", &DiodeRow::number_of_elements},
          {"vf_test_current", &DiodeRow::vf_test_current},
          {"vz_test_current", &DiodeRow::vz_test_current},
+         {"surge_current", &DiodeRow::surge_current},
          {"body_length", &DiodeRow::length_m},
          {"body_width", &DiodeRow::width_m},
          {"body_height", &DiodeRow::height_m}},
