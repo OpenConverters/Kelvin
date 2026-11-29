@@ -238,3 +238,54 @@ TEST_CASE("ABT #2609: a diode's surge current (IFSM) is carried and graded, lowe
     CHECK(verdict_of(back["candidates"][0], "surge_current") == "unverified");
 }
 
+
+// ABT #2606, owner decision 2026-11-29. KEMET C192T473K1X5CP is a MIL-PRF-39014 BX part
+// (dielectricCode 'BX', 47 nF 100 V). BX maps to X7R's temperature band (+/-15 %,
+// -55..125 degC): Vishay FA14X7R2A473KNU00 (X7R) passes the dielectric check, FA18X7S2A473KRU00
+// (X7S, +/-22 %) fails it exactly as X7R -> X7S does. Both were 'unverified' with a "could not
+// be compared" note and the same penalty. Every EIA class-2 substitute of a BX original is
+// also noted that BX limits the change under rated DC voltage (+15/-25 %), which no EIA code
+// states.
+TEST_CASE("ABT #2606: a BX original compares as X7R's band; X7S fails, every substitute "
+          "gets the DC-bias note",
+          "[qarlos-2606][crossref][capacitor]") {
+    // The codes themselves.
+    CHECK(kelvin::crossref::dielectric_regression("BX", "X7R").empty());
+    CHECK(kelvin::crossref::dielectric_regression("X7R", "BX").empty());
+    CHECK_FALSE(kelvin::crossref::dielectric_regression("BX", "X7S").empty());
+    CHECK_FALSE(kelvin::crossref::class1_tc("BX").has_value());
+
+    const auto& rows = capacitor_rows();
+    REQUIRE(rows.size() == 3);
+    // Premise: the rows carry the codes the records state.
+    CHECK(rows.at("C192T473K1X5CP").value("dielectric_code", "") == "BX");
+    CHECK(rows.at("FA14X7R2A473KNU00").value("dielectric_code", "") == "X7R");
+    CHECK(rows.at("FA18X7S2A473KRU00").value("dielectric_code", "") == "X7S");
+
+    json cands = json::array();
+    for (const char* m : {"FA14X7R2A473KNU00", "FA18X7S2A473KRU00"})
+        cands.push_back(capacitor_spec(rows.at(m)));
+    const json r = kelvin::crossref::cross_reference(
+        "capacitor", capacitor_spec(rows.at("C192T473K1X5CP")), cands);
+
+    const json* x7r = cand(r, "FA14X7R2A473KNU00");
+    const json* x7s = cand(r, "FA18X7S2A473KRU00");
+    REQUIRE((x7r && x7s));
+    for (const json* c : {x7r, x7s}) {
+        INFO(c->value("mpn", "") << " " << notes_of(*c));
+        CHECK_FALSE(has_note(*c, "could not be compared"));
+        CHECK(has_note(*c, "BX also limits the capacitance change under rated DC voltage"));
+    }
+    {
+        INFO("X7R " << notes_of(*x7r));
+        CHECK(verdict_of(*x7r, "dielectric_code") == "pass");
+        CHECK(verdict_of(*x7r, "dielectric_envelope") == "");
+    }
+    {
+        INFO("X7S " << notes_of(*x7s));
+        CHECK(verdict_of(*x7s, "dielectric_code") == "fail");
+        CHECK(verdict_of(*x7s, "dielectric_envelope") == "fail");
+        CHECK(has_note(*x7s, "+/-22% vs +/-15%"));
+        CHECK(x7s->value("penalty", 0.0) > x7r->value("penalty", 0.0));
+    }
+}

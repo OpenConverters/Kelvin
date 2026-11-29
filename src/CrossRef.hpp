@@ -6769,6 +6769,22 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                 "— confirm the substitute's dielectric from its datasheet");
             }
         }
+        // A BX original (MIL-PRF-39014 / -55681) compares to an EIA class-2 code on its
+        // temperature band only (owner decision 2026-11-29, ABT #2606). BX also limits the
+        // capacitance change under rated DC voltage to +15/-25 %, which no EIA code
+        // specifies, so every EIA class-2 substitute (X7R included) is noted: the equivalence
+        // is never claimed in full. A note, no verdict and no penalty.
+        {
+            const std::string ok = dielectric_key(str(original, "dielectric_code")),
+                              sk = dielectric_key(str(cand, "dielectric_code"));
+            const auto se = dielectric_envelope(sk);
+            if (ok == "BX" && sk != "BX" && se && !se->class1)
+                notes.push_back("the original's MIL characteristic BX also limits the capacitance "
+                                "change under rated DC voltage to +15/-25 %, which the EIA code " +
+                                sk +
+                                " does not specify — confirm the substitute's capacitance at the "
+                                "circuit's DC bias from its datasheet");
+        }
     }
 
     // ── operating temperature range ─────────────────────────────────────────

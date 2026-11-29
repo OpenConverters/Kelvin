@@ -192,8 +192,10 @@ inline std::string dielectric_key(const std::string& code_raw) {
 //   - JIS two letters <coefficient><tolerance>: C 0, P -150, R -220, S -330, T -470,
 //     U -750 with G/H/J/K as above (CG, CH, UJ, ...);
 //   - the IEC "N750" / "P100" form: the coefficient only, tolerance not stated.
-// Anything else (SL, the MIL class-2 BX/BR, vendor codes such as R7 or R85) is NOT decoded —
-// it is never mapped to its nearest neighbour.
+// Anything else (SL, the MIL class-2 BX/BR, vendor codes such as R7 or R85) is NOT decoded as
+// a class-1 coefficient — it is never mapped to its nearest neighbour. (The MIL class-2 "BX"
+// is decoded as a class-2 temperature band in dielectric_envelope, by owner decision
+// 2026-11-29, ABT #2606; "BR" is not.)
 struct Class1Tc {
     double nominal_ppm = 0;
     std::optional<double> tol_ppm;  // nullopt: the code states no tolerance
@@ -298,6 +300,14 @@ inline std::optional<DielectricEnvelope> dielectric_envelope(const std::string& 
         return DielectricEnvelope{-55, tc->temp_max_c,
                                   (std::fabs(tc->nominal_ppm) + tc->tol_ppm.value_or(0.0)) * 0.01,
                                   true};
+
+    // MIL-PRF-39014 / MIL-PRF-55681 characteristic "BX": +/-15 % over -55..125 degC with no
+    // voltage applied, the same temperature band as EIA X7R (owner decision 2026-11-29, ABT
+    // #2606), so an X7R substitute passes and X7S (+/-22 %) fails, exactly as X7R -> X7S does.
+    // BX also limits the change under rated DC voltage (+15/-25 %), which no EIA code states;
+    // that half is not decoded here and CrossRef.hpp notes it for every EIA class-2 substitute
+    // of a BX original. "BR" (+15/-40 % under voltage) is not decoded.
+    if (c == "BX") return DielectricEnvelope{-55, 125, 15.0, false, 15.0, 15.0};
 
     // Class 2: <low temp><high temp><max change>.
     static const struct { char k; double v; } kLow[] = {
