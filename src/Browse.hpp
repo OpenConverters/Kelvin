@@ -900,6 +900,8 @@ json browse_rows(const Shard<Row>& shard, const json& query) {
         // A leaded body's lead pitch (m), its land datum; absent when unstated (v19).
         if (!std::isnan(r.lead_pitch_m)) o["leadPitchM"] = r.lead_pitch_m;
         if (r.provenance_retracted) o["provenanceRetracted"] = true;  // ABT #2035
+        // v26 (ABT #2608): every provenance entry is 'inferredNotVerified'.
+        if (r.provenance_inferred_only) o["provenanceInferredOnly"] = true;
         // v22 (owner 2026-11-13, S1): the fields resting only on retracted provenance.
         if (!r.retracted_fields.empty()) {
             o["provenanceRetractedFields"] = r.retracted_fields;

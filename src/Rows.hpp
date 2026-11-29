@@ -344,6 +344,12 @@ struct RowBase {
     // the record states no provenance at all — that is a different gap, not a retraction
     // (ABT #2035).
     bool provenance_retracted = false;
+    // v26 (owner 2026-11-29, ABT #2608) — the record states provenance and EVERY entry,
+    // retracted or not, has verification "inferredNotVerified": nothing in it was read from the
+    // part's own datasheet (BSC025N10NS6's one entry is a series page). The cross-reference gives
+    // such a substitute a caveat note and no clean drop_in. False when the record states no
+    // provenance at all — that gap is not this one.
+    bool provenance_inferred_only = false;
     // v22 (owner 2026-11-13, S1) — the datasheetInfo fields that rest ONLY on retracted
     // provenance while other fields have a live source (retracted_only_fields, Views.hpp):
     // "electrical.reverseVoltage", "mechanical.case", ... Empty for a record with no retracted

@@ -1245,6 +1245,18 @@ bool all_provenance_retracted(const json& env) {
     return true;
 }
 
+bool all_provenance_inferred_not_verified(const json& env) {
+    const json* mi = find_manufacturer_info(env, 0);
+    const json* di = mi ? obj_get(*mi, "datasheetInfo") : nullptr;
+    const json* pv = di ? obj_get(*di, "provenance") : nullptr;
+    if (!pv || !pv->is_array() || pv->empty()) return false;
+    for (const json& e : *pv) {
+        const json* v = e.is_object() ? obj_get(e, "verification") : nullptr;
+        if (!v || !v->is_string() || v->get<std::string>() != "inferredNotVerified") return false;
+    }
+    return true;
+}
+
 std::string all_provenance_retraction_reason(const json& env) {
     if (!all_provenance_retracted(env)) return "";
     const json* mi = find_manufacturer_info(env, 0);

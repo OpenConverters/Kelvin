@@ -2406,6 +2406,7 @@ json res_record_spec(const char* raw) {
               {"is_production", row->is_production},
               {"lifecycle_status", row->status.empty() ? json(nullptr) : json(row->status)},
               {"provenance_retracted", row->provenance_retracted},
+              {"provenance_inferred_only", row->provenance_inferred_only},
               {"value_si", pos_or_null(row->resistance)},
               {"power_rating", pos_or_null(row->power_rating)},
               {"tolerance_pct", (!std::isnan(row->tolerance) && row->tolerance > 0)
@@ -3670,6 +3671,7 @@ json mag_spec_xref(const kelvin::MagneticRow& r) {
                 {"lead_pitch_m", nz(r.lead_pitch_m)}, {"is_production", r.is_production},
                 {"lifecycle_status", r.status.empty() ? json(nullptr) : json(r.status)},
                 {"provenance_retracted", r.provenance_retracted},
+                {"provenance_inferred_only", r.provenance_inferred_only},
                 {"value_si", nz(r.inductance)},
                 {"saturation_current", nz(r.saturation_current)},
                 {"saturation_points", row["saturation_points"]},
@@ -3924,7 +3926,8 @@ json base_spec(const json& r) {
                 {"lead_pitch_m", r.contains("leadPitchM") ? nz_(r["leadPitchM"]) : json(nullptr)},
                 {"is_production", r["is_production"]},
                 {"lifecycle_status", r.at("lifecycleStatus")},
-                {"provenance_retracted", r.value("provenanceRetracted", false)}};
+                {"provenance_retracted", r.value("provenanceRetracted", false)},
+                {"provenance_inferred_only", r.value("provenanceInferredOnly", false)}};
 }
 // XREF mosfet spec (web/src/crossref.js).
 json mosfet_spec(const json& r) {
@@ -4599,6 +4602,7 @@ json spec_of(const char* line) {
                 {"is_production", r.is_production},
                 {"lifecycle_status", r.status.empty() ? json(nullptr) : json(r.status)},
                 {"provenance_retracted", r.provenance_retracted},
+                {"provenance_inferred_only", r.provenance_inferred_only},
                 {"box_axes_ambiguous", r.box_axes_ambiguous},
                 {"family", r.family},
                 {"positions", nz(r.positions)},
@@ -5321,6 +5325,7 @@ json spec(const char* line) {
                 {"lead_pitch_m", nz(r->lead_pitch_m)}, {"is_production", r->is_production},
                 {"lifecycle_status", r->status.empty() ? json(nullptr) : json(r->status)},
                 {"provenance_retracted", r->provenance_retracted},
+                {"provenance_inferred_only", r->provenance_inferred_only},
                 {"box_axes_ambiguous", r->box_axes_ambiguous},
                 {"subtype", r->device_type}, {"technology", r->technology},
                 {"device_type", r->device_type}, {"frequency", nz(r->frequency)},
@@ -6176,6 +6181,7 @@ json spec(const json& rec, const std::string& mpn) {
                 {"lead_pitch_m", nz(r->lead_pitch_m)}, {"is_production", r->is_production},
                 {"lifecycle_status", r->status.empty() ? json(nullptr) : json(r->status)},
                 {"provenance_retracted", r->provenance_retracted},
+                {"provenance_inferred_only", r->provenance_inferred_only},
                 {"box_axes_ambiguous", r->box_axes_ambiguous},
                 {"subtype", r->device_type}, {"technology", r->technology},
                 {"device_type", r->device_type}, {"frequency", nz(r->frequency)},

@@ -31,6 +31,10 @@ bool all_provenance_retracted(const json& env);
 // (in record order); "" when not every entry is retracted or none states a reason. Qarlos r26
 // 31990757: the Vishay RGF1K's reason reached neither the ranker spec nor any note.
 std::string all_provenance_retraction_reason(const json& env);
+// True when the record states provenance and EVERY entry, retracted or not, has verification
+// "inferredNotVerified" (owner 2026-11-29, ABT #2608). Family-agnostic; the index builder stamps
+// it on every row (RowBase.provenance_inferred_only).
+bool all_provenance_inferred_not_verified(const json& env);
 
 // The datasheetInfo fields of a record that rest ONLY on retracted provenance (owner
 // 2026-11-13, S1). A field is covered by a provenance entry when the entry names no `fields`

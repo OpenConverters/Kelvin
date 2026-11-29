@@ -7363,6 +7363,22 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                         "its data is verified; confirm the part from its datasheet before "
                         "relying on any verdict here");
     }
+    // ── inferred-only provenance (owner 2026-11-29, ABT #2608) ───────────────
+    // Every provenance entry of the substitute's record, retracted or not, is
+    // 'inferredNotVerified': its ratings were inferred (BSC025N10NS6: a series page, a distributor
+    // link for a different part), never read from its own datasheet. It was graded on the same
+    // footing as datasheet-verified candidates. Now: a 'provenance' row reading UNVERIFIED, a
+    // caveat note, demoted, and capped below drop_in (primary_unverified at the grade site). The
+    // compared verdicts stay as they are — the owner asked for the caveat and the cap, not for
+    // blanking every comparison the way a retraction does.
+    const bool cand_inferred_only = flag(cand, "provenance_inferred_only");
+    if (cand_inferred_only) {
+        params.push_back({{"name", "provenance"}, {"verdict", UNVERIFIED}});
+        demote();
+        notes.push_back("every source the substitute's record cites is marked 'inferred, not "
+                        "verified' — none of its ratings was read from its own datasheet; "
+                        "confirm them from the datasheet before relying on this match");
+    }
     // The ORIGINAL's whole-record retraction was stated only as the original_unverified flag
     // and the site's banner: a consumer of the candidate (the MCP tool, the harness) got no
     // caveat and no reason (Qarlos r26 31990757, Vishay RGF1K). Named here, with the reason
@@ -7651,6 +7667,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     //     package, dimension or mount) while the original states
     //     some (owner 2026-11-14; kNoPhysicalDataPenalty)    primary    note, small penalty,
     //                                                                    cap minor_review
+    //   every provenance entry of the substitute's record
+    //     'inferredNotVerified' (owner 2026-11-29, ABT
+    //     #2608; cand_inferred_only)                         record     note, cap minor_review
     //   a primary RATING real for the original's technology
     //     (both_unknown_cap_applies) stated by NEITHER record
     //     (owner 2026-11-14; both_unstated_primary)           primary    note, cap minor_review
@@ -7700,7 +7719,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                     zener_iz_unverified ||
                                     !orig_unstated_primary.empty() ||
                                     !both_unstated_primary.empty() || cand_no_physical_data ||
-                                    ac_rating_unverified || varistor_surge_waveform_unstated;
+                                    ac_rating_unverified || varistor_surge_waveform_unstated ||
+                                    cand_inferred_only;
     out["grade"] = grade_for(status, tier, any_warn, any_fail, primary_unverified,
                              missing_required_data || connector_identity_gaps_major ||
                                  timebase_tech_major,

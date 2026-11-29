@@ -64,6 +64,8 @@ json spec_for(const std::string& cat, const json& row) {
     if (!s("caseCode").empty()) o["case_code"] = s("caseCode");
     if (!s("mount").empty()) o["mount"] = s("mount");
     o["lifecycle_status"] = row.at("lifecycleStatus");
+    // v26 (ABT #2608), as crossref.js base() projects it
+    o["provenance_inferred_only"] = row.value("provenanceInferredOnly", false);
 
     if (cat == "mosfet") {
         o["vds"] = num("vds_rated"); o["id"] = num("id_continuous");
@@ -602,4 +604,101 @@ TEST_CASE("bjt: an obsolete substitute fails lifecycle and is never minor_review
         CHECK(param_verdict(c, "lifecycle") == "");
     }
 }
+
+// ── ABT #2608: a substitute whose every provenance entry is 'inferredNotVerified' ────────────
+// Real TAS rows, verbatim from the live catalogue (tests/fixtures/qarlos_2608_mosfet_inferred_only.ndjson):
+//   SQJ114ELP    (Vishay)   the original Qarlos probed; partNamed / valuesReadFromSource entries
+//   BSC025N10NS6 (Infineon) one entry, manufacturerParametric, verification inferredNotVerified
+//   BSC060N10NS6 (Infineon) the same
+//   BSC070N10NS5 (Infineon) partNamed / valuesReadFromSource / digitizedFromGraph entries
+// Owner 2026-11-29: such a candidate gets a caveat note and no clean drop_in; every entry counts,
+// retracted or not.
+TEST_CASE("provenance: every entry 'inferredNotVerified' is stamped on the row, retracted or not",
+          "[crossref][provenance][abt2608]") {
+    auto shard = build_mosfet_shard(fixtures() + "/qarlos_2608_mosfet_inferred_only.ndjson");
+    REQUIRE(shard.rows.size() == 4);
+    auto row = [&](const char* mpn) -> const MosfetRow& {
+        for (const auto& r : shard.rows)
+            if (r.mpn == mpn) return r;
+        FAIL("row " << mpn << " missing");
+        return shard.rows.front();
+    };
+    CHECK(row("BSC025N10NS6").provenance_inferred_only);
+    CHECK(row("BSC060N10NS6").provenance_inferred_only);
+    CHECK_FALSE(row("BSC070N10NS5").provenance_inferred_only);
+    CHECK_FALSE(row("SQJ114ELP").provenance_inferred_only);
+    // The flag survives the v26 shard round trip.
+    const auto back = deserialize_mosfet_shard(serialize_shard(shard));
+    for (size_t i = 0; i < shard.rows.size(); ++i)
+        CHECK(back.rows[i].provenance_inferred_only == shard.rows[i].provenance_inferred_only);
+    // Every entry counts, retracted or not (owner 2026-11-29); no provenance is not this gap.
+    auto env = [](const json& pv) {
+        json di = {{"part", {{"partNumber", "X1"}}}};
+        if (!pv.is_null()) di["provenance"] = pv;
+        return json{{"semiconductor", {{"mosfet", {{"manufacturerInfo",
+                    {{"name", "X"}, {"reference", "X1"}, {"datasheetInfo", di}}}}}}}};
+    };
+    const json inf = {{"source", "manufacturerParametric"}, {"verification", "inferredNotVerified"}};
+    json inf_retracted = inf;
+    inf_retracted["retracted"] = true;
+    const json read = {{"source", "manufacturerDatasheet"}, {"verification", "valuesReadFromSource"}};
+    const json none = {{"source", "manufacturerParametric"}};
+    CHECK(all_provenance_inferred_not_verified(env(json::array({inf, inf_retracted}))));
+    CHECK_FALSE(all_provenance_inferred_not_verified(env(json::array({inf, read}))));
+    CHECK_FALSE(all_provenance_inferred_not_verified(env(json::array({inf, none}))));
+    CHECK_FALSE(all_provenance_inferred_not_verified(env(json::array())));
+    CHECK_FALSE(all_provenance_inferred_not_verified(env(json(nullptr))));
+}
+
+TEST_CASE("crossref: an inferred-only substitute gets a caveat and no clean drop_in (ABT #2608)",
+          "[crossref][provenance][abt2608]") {
+    auto shard = build_mosfet_shard(fixtures() + "/qarlos_2608_mosfet_inferred_only.ndjson");
+    const json orig = spec_by_mpn("mosfet", shard, "SQJ114ELP");
+    const json inferred25 = spec_by_mpn("mosfet", shard, "BSC025N10NS6");
+    const json inferred60 = spec_by_mpn("mosfet", shard, "BSC060N10NS6");
+    const json verified = spec_by_mpn("mosfet", shard, "BSC070N10NS5");
+    // Premise: the flag reaches the spec as crossref.js projects the browse row.
+    REQUIRE(inferred25.at("provenance_inferred_only") == true);
+    REQUIRE(inferred60.at("provenance_inferred_only") == true);
+    REQUIRE(verified.at("provenance_inferred_only") == false);
+    Options opt;
+    opt.max_results = 10;
+    const json r = cross_reference("mosfet", orig, json::array({inferred25, inferred60, verified}), opt);
+    auto has_caveat = [](const json& c) {
+        for (const auto& n : c.value("notes", json::array()))
+            if (n.get<std::string>().find("inferred, not verified") != std::string::npos)
+                return true;
+        return false;
+    };
+    for (const char* m : {"BSC025N10NS6", "BSC060N10NS6"}) {
+        const json& c = cand_by_mpn(r, m);
+        INFO(c.dump());
+        CHECK(param_verdict(c, "provenance") == "unverified");
+        CHECK(c.value("grade", std::string()) != "drop_in");
+        CHECK(c.value("status", std::string()) != "recommended");
+        CHECK(has_caveat(c));
+    }
+    {
+        const json& c = cand_by_mpn(r, "BSC070N10NS5");
+        INFO(c.dump());
+        CHECK(param_verdict(c, "provenance") == "");
+        CHECK_FALSE(has_caveat(c));
+    }
+    // The cap itself: the inferred-only record as a candidate for an exact copy of itself. The
+    // copy with the flag cleared is a clean drop_in (premise); with the flag it is not.
+    json same = inferred25;
+    same["_key"] = "COPY";
+    same["mpn"] = "COPY";
+    same["provenance_inferred_only"] = false;
+    const json clean = cand_by_mpn(cross_reference("mosfet", inferred25, json::array({same}), opt), "COPY");
+    INFO(clean.dump());
+    REQUIRE(clean.value("grade", std::string()) == "drop_in");
+    same["provenance_inferred_only"] = true;
+    const json capped = cand_by_mpn(cross_reference("mosfet", inferred25, json::array({same}), opt), "COPY");
+    INFO(capped.dump());
+    CHECK(capped.value("grade", std::string()) == "minor_review");
+    CHECK(param_verdict(capped, "provenance") == "unverified");
+    CHECK(has_caveat(capped));
+}
+
 

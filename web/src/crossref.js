@@ -872,6 +872,10 @@ export function base(r) {
     // Every provenance entry of the record is retracted: the ranker treats its data as
     // unverified (ABT #2035).
     provenance_retracted: r.provenanceRetracted === true,
+    // v26 (owner 2026-11-29, ABT #2608): every provenance entry of the record is
+    // 'inferredNotVerified' — nothing in it was read from the part's datasheet. The ranker gives
+    // such a substitute a caveat note and caps it below drop_in.
+    provenance_inferred_only: r.provenanceInferredOnly === true,
     // v22 (owner 2026-11-13): the datasheet fields resting ONLY on retracted provenance while
     // other fields have a live source ("electrical.reverseVoltage", ...). The ranker reads a
     // comparison drawn from one of them as UNVERIFIED and names the retraction.

@@ -41,7 +41,8 @@ json base(const json& r) {
                 {"lead_pitch_m", r.contains("leadPitchM") ? nz(r["leadPitchM"]) : json(nullptr)},
                 {"is_production", r["is_production"]},
                 {"lifecycle_status", r.at("lifecycleStatus")},
-                {"provenance_retracted", r.value("provenanceRetracted", false)}};
+                {"provenance_retracted", r.value("provenanceRetracted", false)},
+                {"provenance_inferred_only", r.value("provenanceInferredOnly", false)}};
 }
 json opt_str(const json& r, const char* k) {
     const std::string s = r.value(k, "");

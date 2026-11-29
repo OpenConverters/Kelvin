@@ -54,6 +54,7 @@ json spec_of(const kelvin::MagneticRow& r, bool bead = false) {
            {"lead_pitch_m", nz(r.lead_pitch_m)}, {"is_production", r.is_production},
            {"lifecycle_status", r.status.empty() ? json(nullptr) : json(r.status)},
            {"provenance_retracted", r.provenance_retracted},
+           {"provenance_inferred_only", r.provenance_inferred_only},
            {"rated_current", nz(r.rated_current)}, {"dcr", nz(r.dcr)}, {"srf", nz(r.srf)},
            {"temp_min_C", raw(r.temp_min_c)}, {"temp_max_C", raw(r.temp_max_c)},
            {"device_type", r.device_type},

@@ -54,6 +54,7 @@ json base(const json& r) {
     s["is_production"] = raw(r, "is_production");
     s["lifecycle_status"] = raw(r, "lifecycleStatus");
     s["provenance_retracted"] = r.value("provenanceRetracted", false);
+    s["provenance_inferred_only"] = r.value("provenanceInferredOnly", false);
     s["retracted_fields"] = r.contains("provenanceRetractedFields") &&
                                     r["provenanceRetractedFields"].is_array()
                                 ? r["provenanceRetractedFields"]

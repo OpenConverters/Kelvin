@@ -180,6 +180,9 @@ constexpr char kCurveMagic[8] = {'K', 'E', 'L', 'V', 'C', 'R', 'V', '\1'};
 // electrical.surgeCurrent; owner 2026-11-29, ABT #2609), which the ranker grades higher-is-better.
 // Every v25 shard must be rebuilt and both engines (Kelvin, Kirchhoff's deps/Kelvin) redeployed
 // together.
+// v26 also carries, on EVERY family's row, whether all of the record's provenance is
+// 'inferredNotVerified' (RowBase.provenance_inferred_only; owner 2026-11-29, ABT #2608), before
+// v26 shipped.
 constexpr uint32_t kFormatVersion = 26;
 
 // Identity of the code that produces rows, so a cached shard can be recognised as
@@ -413,6 +416,7 @@ void io_base(Ar& ar, RowBase& r) {
     ar.strvec(r.retracted_fields);       // v22 (owner 2026-11-13, S1)
     ar.str(r.retraction_reason);         // v22
     ar.str(r.status);                    // v24 (owner 2026-11-15, every family)
+    ar.boolean(r.provenance_inferred_only);  // v26 (owner 2026-11-29, ABT #2608)
 }
 
 template <class Ar>
@@ -1143,6 +1147,7 @@ void parse_region(const std::string& path, const std::string& content, size_t be
                 row->src_offset = static_cast<uint64_t>(i);
                 row->src_length = static_cast<uint32_t>(raw_len);
                 row->provenance_retracted = all_provenance_retracted(env);
+                row->provenance_inferred_only = all_provenance_inferred_not_verified(env);
                 FieldRetraction fr = retracted_only_fields(env);
                 row->retracted_fields = std::move(fr.fields);
                 row->retraction_reason = std::move(fr.reason);
