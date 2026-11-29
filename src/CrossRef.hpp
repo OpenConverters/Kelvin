@@ -2950,6 +2950,36 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         }
     }
 
+    // ── BJT hFE basis (ABT #2615, the owner 2026-11-15 Vce(sat) rule) ────────
+    // hFE falls off with the collector current at both ends. The same rule: two hFE(min) figures
+    // are compared when both records state the same test current (electrical.dcCurrentGainIc)
+    // or neither states one; otherwise the hfe_min row is UNVERIFIED, with an hfe_basis row and
+    // a note, and no penalty (NSVPZTA92T1G -> CZTA92 failed a 1 mA figure against one at an
+    // unstated current, Qarlos seed 95939696).
+    bool hfe_basis_unverified = false;
+    if (cat == "bjt") {
+        const auto ov = num(original, "hfe_min"), sv = num(cand, "hfe_min");
+        const auto oi = num(original, "hfe_ic"), si = num(cand, "hfe_ic");
+        const bool same_basis =
+            (!oi && !si) ||
+            (oi && si && std::fabs(*oi - *si) <= 1e-9 * std::max(std::fabs(*oi), std::fabs(*si)));
+        if (ov && sv && !same_basis) {
+            hfe_basis_unverified = true;
+            params.push_back({{"name", "hfe_basis"}, {"verdict", UNVERIFIED}});
+            char si_o[48] = "no stated collector current", si_s[48] = "no stated collector current";
+            if (oi) std::snprintf(si_o, sizeof si_o, "%g A", *oi);
+            if (si) std::snprintf(si_s, sizeof si_s, "%g A", *si);
+            char buf[400];
+            std::snprintf(buf, sizeof buf,
+                          "DC current gain not on a common basis (original hFE >= %g at %s, "
+                          "substitute hFE >= %g at %s) — hFE varies with the collector current; "
+                          "confirm the substitute's gain at the original's current from its "
+                          "datasheet",
+                          *ov, si_o, *sv, si_s);
+            notes.push_back(buf);
+        }
+    }
+
     // ── varistor surge / clamping basis (Qarlos r32/r33) ─────────────────────
     // A varistor's peak surge current is a rating AT an impulse (RAS surgeWaveform) and its
     // clamping voltage a point on the V-I curve AT a test current (RAS clampingCurrent). Two
@@ -3222,7 +3252,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                  varistor_clamp_basis_unverified) ||
                                 (cat == "mosfet" && spec.key == "coss" && coss_basis_unverified) ||
                                 (cat == "diode" && spec.key == "vf" && vf_basis_unverified) ||
-                                (spec.key == "vce_sat" && vce_sat_basis_unverified);
+                                (spec.key == "vce_sat" && vce_sat_basis_unverified) ||
+                                (spec.key == "hfe_min" && hfe_basis_unverified);
         const bool work_v_basis = spec.key == "max_voltage_V" && work_v.applies;
         // A diode's breakdown grade is DERIVED, (Vz max - Vz min) / (Vz max + Vz min), from two
         // window figures the datasheet states to 0.1 V. Two 5 % TVS grades therefore come out

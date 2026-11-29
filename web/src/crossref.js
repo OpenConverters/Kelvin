@@ -613,7 +613,7 @@ export const XREF = [
     // shard without the field throws on the unknown filter instead of silently ungating.
     sameBool: ['prebiased'],
     spec: (r) => ({ ...base(r), vceo: nz(r.vceo_rated), ic: nz(r.ic_continuous),
-      hfe_min: nz(r.hfe_min), transition_frequency: nz(r.transition_frequency),
+      hfe_min: nz(r.hfe_min), hfe_ic: nz(r.hfe_ic), transition_frequency: nz(r.transition_frequency),
       power_dissipation: nz(r.power_dissipation), polarity: r.polarity || null,
       vce_sat: nz(r.vce_sat), vce_sat_ic: nz(r.vce_sat_ic),
       // Raw, NOT through nz(): 0 degC would be a stated value. Absent -> null.

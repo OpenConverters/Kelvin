@@ -113,7 +113,7 @@ json spec_for(const std::string& cat, const json& row) {
     } else if (cat == "bjt") {
         // web/src/crossref.js XREF bjt (owner 2026-11-15)
         o["vceo"] = num("vceo_rated"); o["ic"] = num("ic_continuous");
-        o["hfe_min"] = num("hfe_min"); o["transition_frequency"] = num("transition_frequency");
+        o["hfe_min"] = num("hfe_min"); o["hfe_ic"] = num("hfe_ic"); o["transition_frequency"] = num("transition_frequency");
         o["power_dissipation"] = num("power_dissipation");
         o["vce_sat"] = num("vce_sat"); o["vce_sat_ic"] = num("vce_sat_ic");
         o["tj_max"] = num("tj_max");
@@ -310,6 +310,34 @@ TEST_CASE("igbt: Vce(sat) is compared only on a common collector current",
         INFO(c.dump());
         CHECK(param_verdict(c, "vce_sat") == "unverified");
         CHECK(param_verdict(c, "vce_sat_basis") == "unverified");
+    }
+}
+
+TEST_CASE("bjt: hFE is compared only on a common collector current (ABT #2615)",
+          "[crossref][5fam][bjt][hfe_basis]") {
+    // Verbatim prod records (2026-11-29). Original NSVPZTA92T1G: hFE >= 40, no stated current.
+    //   CZTA92     hFE >= 25 at 1 mA   -> only one side states a current: UNVERIFIED + hfe_basis
+    //              (it was a FAIL, 25 < 0.7 x 40: Qarlos seed 95939696)
+    //   MJE15035G  hFE >= 100, no Ic   -> neither states one: compared (higher: pass)
+    auto shard = build_bjt_shard(fixtures() + "/bjts_hfe_basis.ndjson");
+    json orig = spec_by_mpn("bjt", shard, "NSVPZTA92T1G");
+    REQUIRE(orig.at("hfe_min") == 40.0);
+    REQUIRE(orig.at("hfe_ic").is_null());
+    json pool = json::array({spec_by_mpn("bjt", shard, "CZTA92"), spec_by_mpn("bjt", shard, "MJE15035G")});
+    REQUIRE(pool[0].at("hfe_ic") == 0.001);
+    Options opt; opt.max_results = 10;
+    json r = cross_reference("bjt", orig, pool, opt);
+    {
+        const json& c = cand_by_mpn(r, "CZTA92");
+        INFO(c.dump());
+        CHECK(param_verdict(c, "hfe_min") == "unverified");
+        CHECK(param_verdict(c, "hfe_basis") == "unverified");
+    }
+    {
+        const json& c = cand_by_mpn(r, "MJE15035G");
+        INFO(c.dump());
+        CHECK(param_verdict(c, "hfe_min") == "pass");
+        CHECK(param_verdict(c, "hfe_basis") == "");
     }
 }
 
