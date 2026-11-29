@@ -108,6 +108,11 @@ struct MosfetConstraints {
     // SAS designRequirements.channel (nChannel / pChannel). Absent = either channel; when
     // set, a part of the other channel — or one whose record names none — is refused.
     std::optional<std::string> channel;
+    // A multi-die part (part.dieConfiguration dual / complementary / array: separate switches in
+    // one package) does not fill a one-switch slot (owner 2026-11-29, ABT #2508): it is rejected
+    // as "multi_die" unless the request sets allowMultiDie, and is then offered labelled with its
+    // configuration (owner 2026-11-13 V3). Kelvin option, not a SAS designRequirements field.
+    bool allow_multi_die = false;
     bool exclude_discontinued = true;
     std::optional<double> op_i_rms, op_vds, op_duty, op_fsw;
     std::optional<LossOperatingPoint> loss_op;  // LowestOperatingPointLoss's operating point

@@ -184,6 +184,14 @@ json select_mosfet(const Shard<MosfetRow>& shard, const MosfetConstraints& c, Mo
             rej["technology"]++; continue;
         }
         if (c.channel && m.channel != *c.channel) { rej["channel_mismatch"]++; continue; }
+        // A STATED multi-die configuration is separate switches in one package: it does not fill
+        // a one-switch slot unless the request sets allowMultiDie (owner 2026-11-29, ABT #2508).
+        // An unstated configuration is one die by the schema and passes.
+        if (!c.allow_multi_die && (m.die_configuration == "dual" ||
+                                   m.die_configuration == "complementary" ||
+                                   m.die_configuration == "array")) {
+            rej["multi_die"]++; continue;
+        }
         // An unstated Vds (NaN: a retracted rating, Views.cpp unstate_retracted_ratings) does
         // not meet a Vds floor; NaN < x is false, so it has its own bucket (ABT #2491).
         if (m.vds_rated < c.vds_min) { rej["vds_rated_low"]++; continue; }

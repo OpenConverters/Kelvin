@@ -6903,6 +6903,7 @@ TEST_CASE("owner 2026-11-13 V1: a dual whose dies state no Id is read with Id un
     kelvin::MosfetConstraints c;
     c.vds_min = 20; c.id_min = 1; c.rds_on_max = 1; c.qg_max = 1;
     c.exclude_discontinued = false;
+    c.allow_multi_die = true;  // duals are reachable only when allowed (owner 2026-11-29, ABT #2508)
     const json sel = kelvin::select_mosfet(sh, c, kelvin::MosfetTiebreaker::LowestRdsOn, 50);
     for (const auto& cd : sel["candidates"]) {
         CHECK(cd["mpn"] != "CSD88584Q5DC");
@@ -6983,6 +6984,7 @@ TEST_CASE("owner 2026-11-13 V3: a recommended dual MOSFET carries its die config
     kelvin::MosfetConstraints c;
     c.vds_min = 30; c.id_min = 1; c.rds_on_max = 1; c.qg_max = 1;
     c.exclude_discontinued = false;
+    c.allow_multi_die = true;  // duals are reachable only when allowed (owner 2026-11-29, ABT #2508)
     const json sel = kelvin::select_mosfet(sh, c, kelvin::MosfetTiebreaker::LowestRdsOn, 50);
     auto cand = [&](const std::string& mpn) {
         for (const auto& cd : sel["candidates"])

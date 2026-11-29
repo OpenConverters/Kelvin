@@ -334,3 +334,27 @@ TEST_CASE("select controller: no stated status is kept UNVERIFIED and ranks afte
     CHECK(ns.at("sortKey").at("statusUnverified") == true);
     CHECK_FALSE(cand(r, "LM5148-Q1").contains("unverified"));
 }
+
+// ABT #2508 (owner 2026-11-29): a STATED multi-die MOSFET (dual / complementary / array) is
+// separate switches in one package and does not fill a one-switch slot unless the request sets
+// allowMultiDie (then it is offered, labelled — owner 2026-11-13 V3). select_dies/mosfets.ndjson (prod catalogue 2026-11-29, verbatim):
+// 1 AON7810 (dual, independent, 30 V, 14 mOhm per die) 2 AON7410 (single, 30 V, 20 mOhm).
+TEST_CASE("select mosfet: a multi-die part is rejected unless the request asks for it",
+          "[select][mosfet][dies]") {
+    api::Engine eng(dir("select_dies"), "", true);
+    const json req = {{"ratedDrainSourceVoltage", 30.0},
+                      {"ratedContinuousDrainCurrent", 2.0},
+                      {"maximumOnResistance", 0.05}};
+    const json base = {{"includeEnvelope", false}, {"tiebreaker", "lowest_rds_on"}};
+    // Premise: with multi-die parts allowed, AON7810 passes every other gate and has the lower
+    // Rds(on), so without the die rule it leads a one-switch selection.
+    json o_allow = base;
+    o_allow["allowMultiDie"] = true;
+    json d = eng.select("mosfet", req, o_allow);
+    REQUIRE(mpns(d) == std::vector<std::string>{"AON7810", "AON7410"});
+    CHECK(rej_of(d, "multi_die") == 0);
+
+    json r = eng.select("mosfet", req, base);
+    CHECK(mpns(r) == std::vector<std::string>{"AON7410"});
+    CHECK(rej_of(r, "multi_die") == 1);
+}

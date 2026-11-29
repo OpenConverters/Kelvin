@@ -342,6 +342,8 @@ TEST_CASE("mosfet board area and price: resolved land, stated unit cost, no inve
 //   IGLD60R190D1     Infineon GaN, 600 V / 5 A — Vds over-rated (13.9x)
 //   NTMFD5C680NLT1G  onsemi dual, 60 V / 20 A — Id over-rated, no thermal data, datasheet unusable
 //   AO4286           AOS, 100 V / 4 A, 68 mohm — not over-rated
+// allowMultiDie (owner 2026-11-29, ABT #2508): this fixture's dual stays a candidate only when the
+// request allows multi-die parts; set here so the test keeps its premise (owner-approved).
 TEST_CASE("mosfet over-rating: a flag under the loss and margin rankings, a tier elsewhere",
           "[mosfet_overrating]") {
     namespace fs = std::filesystem;
@@ -368,7 +370,7 @@ TEST_CASE("mosfet over-rating: a flag under the loss and margin rankings, a tier
     const json op = {{"position", "buckHighSide"}, {"inputVoltage", 36}, {"outputVoltage", 12},
                      {"outputCurrent", 2}, {"switchingFrequency", 80e3},
                      {"gateDriveVoltage", 10}, {"gateDriveCurrent", 1}};
-    json r = eng.select("mosfet", req, {{"lossOperatingPoint", op}, {"includeEnvelope", false}});
+    json r = eng.select("mosfet", req, {{"lossOperatingPoint", op}, {"includeEnvelope", false}, {"allowMultiDie", true}});
     REQUIRE(r.at("candidates").size() == 4);
     const std::vector<std::string> by_loss = mpns(r);
     // Owner 2026-11-14 (size and voltage, a): a board area that cannot be determined counts one
@@ -400,17 +402,17 @@ TEST_CASE("mosfet over-rating: a flag under the loss and margin rankings, a tier
           std::string::npos);
 
     // lowest_rds_on keeps the tier: AO4286 (not over-rated) first, the incomplete record last.
-    r = eng.select("mosfet", req, {{"tiebreaker", "lowest_rds_on"}, {"includeEnvelope", false}});
+    r = eng.select("mosfet", req, {{"tiebreaker", "lowest_rds_on"}, {"includeEnvelope", false}, {"allowMultiDie", true}});
     CHECK(mpns(r) == std::vector<std::string>{"AO4286", "CSD19537Q3", "IGLD60R190D1",
                                               "NTMFD5C680NLT1G"});
     CHECK(note_of(r, "CSD19537Q3").find("ranked after closer-rated parts") != std::string::npos);
 
     // Vds / Id margin rankings: no tier — the highest rating is what was asked for.
-    r = eng.select("mosfet", req, {{"tiebreaker", "highest_vds_margin"}, {"includeEnvelope", false}});
+    r = eng.select("mosfet", req, {{"tiebreaker", "highest_vds_margin"}, {"includeEnvelope", false}, {"allowMultiDie", true}});
     CHECK(mpns(r).front() == "IGLD60R190D1");
     CHECK(note_of(r, "IGLD60R190D1").find("flagged only: this ranking does not demote it") !=
           std::string::npos);
-    r = eng.select("mosfet", req, {{"tiebreaker", "highest_id_margin"}, {"includeEnvelope", false}});
+    r = eng.select("mosfet", req, {{"tiebreaker", "highest_id_margin"}, {"includeEnvelope", false}, {"allowMultiDie", true}});
     CHECK(mpns(r).front() == "CSD19537Q3");
     fs::remove_all(dir);
 }
@@ -423,6 +425,8 @@ TEST_CASE("mosfet over-rating: a flag under the loss and margin rankings, a tier
 // verbatim), case "SO-8FL Dual / DFN-8" (an onsemi name, no registered outline), no drawn size.
 // Every loss term is computed and its loss (0.062 W) is below AO4286's (SO8, drawn 4.9 x 3.9 mm)
 // and IGLD60R190D1's (drawn 13 x 7.6 mm); only the size item ranks it after both.
+// allowMultiDie (owner 2026-11-29, ABT #2508): this fixture's dual stays a candidate only when the
+// request allows multi-die parts; set here so the test keeps its premise (owner-approved).
 TEST_CASE("mosfet op loss: a board area that cannot be determined is one more UNVERIFIED item",
           "[mosfet_loss][op_size]") {
     namespace fs = std::filesystem;
@@ -437,7 +441,7 @@ TEST_CASE("mosfet op loss: a board area that cannot be determined is one more UN
     const json op = {{"position", "buckHighSide"}, {"inputVoltage", 36}, {"outputVoltage", 12},
                      {"outputCurrent", 2}, {"switchingFrequency", 80e3},
                      {"gateDriveVoltage", 10}, {"gateDriveCurrent", 1}};
-    json r = eng.select("mosfet", req, {{"lossOperatingPoint", op}, {"includeEnvelope", false}});
+    json r = eng.select("mosfet", req, {{"lossOperatingPoint", op}, {"includeEnvelope", false}, {"allowMultiDie", true}});
     auto index_of = [&](const std::string& mpn) -> size_t {
         for (size_t k = 0; k < r.at("candidates").size(); ++k)
             if (r.at("candidates")[k].at("mpn") == mpn) return k;
@@ -461,7 +465,7 @@ TEST_CASE("mosfet op loss: a board area that cannot be determined is one more UN
     CHECK(index_of("NTMFD016N06CT1G") > index_of("AO4286"));
     CHECK(index_of("NTMFD016N06CT1G") > index_of("IGLD60R190D1"));
     // A legacy ranking has no such key.
-    json legacy = eng.select("mosfet", req, {{"tiebreaker", "lowest_rds_on"}, {"includeEnvelope", false}});
+    json legacy = eng.select("mosfet", req, {{"tiebreaker", "lowest_rds_on"}, {"includeEnvelope", false}, {"allowMultiDie", true}});
     CHECK_FALSE(legacy.at("candidates")[0].at("sortKey").contains("unverifiedItems"));
     fs::remove_all(dir);
 }

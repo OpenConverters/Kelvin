@@ -76,7 +76,10 @@ json mos_opts() {
              {{"position", "buckHighSide"}, {"inputVoltage", 36}, {"outputVoltage", 12},
               {"outputCurrent", 2}, {"switchingFrequency", 80e3}, {"gateDriveVoltage", 10},
               {"gateDriveCurrent", 1}}},
-            {"includeEnvelope", false}};
+            {"includeEnvelope", false},
+            // the fixture's dual (NTMFD5C680NLT1G) is a candidate only when multi-die parts are
+            // allowed (owner 2026-11-29, ABT #2508); kept so inline vs split covers its curves
+            {"allowMultiDie", true}};
 }
 
 // web/src/crossref.js capacitor spec (as tests/test_capacitor_curves.cpp builds it), with the
