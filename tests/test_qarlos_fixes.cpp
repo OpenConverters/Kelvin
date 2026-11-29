@@ -9752,3 +9752,55 @@ TEST_CASE("owner 2026-11-21: TP5.0SMDJ / TP8.0SMDJ polarity decodes",
     CHECK(verdict_of(r3["candidates"][0], "polarity") == "unverified");
     CHECK(has_note(r3["candidates"][0], "contradicts"));
 }
+
+// ABT #2624 (owner 2026-11-29, "SMD<->THT is a FAIL"): a STATED SMD <-> through-hole change is a
+// mount FAIL in every family, diodes and MOSFETs included; an unstated mount on either side stays
+// UNVERIFIED. Diodes were off the mount gate altogether (series-specific package strings), which
+// also discarded the mount the record STATES, so an smt original and a tht substitute compared as
+// the same mount. Verbatim live records (tests/fixtures/qarlos_2624_diode_mount.ndjson): Vishay
+// SS34 (smt, DO-214AA), Vishay SK34 (smt, DO-214AA), Vishay 1N5822 (tht, DO-201AD) and Taiwan
+// Semiconductor 1N5822 (no assemblyType on record), all 40 V / 3 A schottkys.
+TEST_CASE("ABT #2624: a stated SMD <-> through-hole change is a mount FAIL for diodes",
+          "[qarlos][crossref][diode][abt2624]") {
+    auto sh = kelvin::build_diode_shard(std::string(KELVIN_TEST_DIR) +
+                                        "/fixtures/qarlos_2624_diode_mount.ndjson");
+    const json rows = kelvin::browse::browse_rows(sh, json{{"limit", 10}})["rows"];
+    auto spec = [&](const std::string& mpn, const std::string& mfr) {
+        for (const auto& x : rows)
+            if (x["mpn"] == mpn && x.value("manufacturer", "") == mfr) return diode_spec(x);
+        FAIL("fixture row missing: " << mpn << " / " << mfr);
+        return json();
+    };
+    const json ss34 = spec("SS34", "Vishay"), sk34 = spec("SK34", "Vishay"),
+               n5822_tht = spec("1N5822", "Vishay"),
+               n5822_unstated = spec("1N5822", "Taiwan Semiconductor");
+    // Premise: the mounts are the records' own statements.
+    REQUIRE(ss34["mount"] == "smt");
+    REQUIRE(sk34["mount"] == "smt");
+    REQUIRE(n5822_tht["mount"] == "tht");
+    REQUIRE(n5822_unstated["mount"] == "");
+    // One candidate per call: two records share the MPN 1N5822, and a spec carries no maker.
+    auto one = [](const json& orig, const json& cand) {
+        const json r = kelvin::crossref::cross_reference("diode", orig, json::array({cand}));
+        REQUIRE(r["candidates"].size() == 1);
+        return r["candidates"][0];
+    };
+    // SMD original: the stated through-hole part is a mount FAIL (no substitute); the stated
+    // same-mount part is not, and the unstated one is UNVERIFIED.
+    const json tht = one(ss34, n5822_tht);
+    CHECK(verdict_of(tht, "mounting") == "fail");
+    CHECK(tht["status"] == "no_substitute");
+    const json same = one(ss34, sk34);
+    CHECK(verdict_of(same, "mounting") != "fail");
+    CHECK(same["status"] != "no_substitute");
+    CHECK(verdict_of(one(ss34, n5822_unstated), "mounting") == "unverified");
+    // Through-hole original: the stated SMD parts are a mount FAIL the other way round.
+    const json r2 =
+        kelvin::crossref::cross_reference("diode", n5822_tht, json::array({ss34, sk34}));
+    REQUIRE(r2["candidates"].size() == 2);
+    for (const auto& c : r2["candidates"]) {
+        CHECK(verdict_of(c, "mounting") == "fail");
+        CHECK(c["status"] == "no_substitute");
+    }
+}
+

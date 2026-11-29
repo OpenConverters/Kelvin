@@ -5785,7 +5785,14 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // (Qarlos 2026-11-09, seed 22146231). Rule: for these two categories the gate runs on the
     // EXPLICIT mounts alone — package strings are never classified — with the shared outcome:
     // both stated and different rejects, one stated and the other not caps the grade.
-    const bool explicit_mount_only = cat == "magnetic" || cat == "chipBead";
+    // Diodes and MOSFETs are off the generic gate for the same reason (mount_gate_applies:
+    // series-specific package strings), and that skip discarded their STATED mount too: an
+    // smt diode and a tht one compared as the same mount, so a through-hole substitute never
+    // graded below a same-mount SMD one on its mount (ABT #2624). Owner 2026-11-29: "SMD<->THT
+    // is a FAIL" — a STATED SMD <-> through-hole change is a mount FAIL in every family; an
+    // unstated mount on either side stays UNVERIFIED. So they take the explicit-mount rule too.
+    const bool explicit_mount_only =
+        cat == "magnetic" || cat == "chipBead" || cat == "diode" || cat == "mosfet";
     const std::string o_mpkg = explicit_mount_only ? std::string() : o_pkg;
     const std::string s_mpkg = explicit_mount_only ? std::string() : s_pkg;
     // Name what each side's class was read from — its EXPLICIT assembly type when the
