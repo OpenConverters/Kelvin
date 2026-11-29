@@ -7274,12 +7274,33 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // `lifecycle_status` key (or one that is neither a string nor null) is a caller error and
     // throws: falling back to `is_production` cannot tell "not stated" from a stated
     // non-production status, and the no-fallback rule forbids guessing which (ABT #2432).
+    //
+    // Owner 2026-11-29 (ABT #2616): a STATED "obsolete" is a FAIL, not a WARN — a discontinued
+    // part cannot be bought for a new build, so it must never grade drop_in or minor_review
+    // (BU426A / BUV47, obsolete, were minor_review for PBHV8540X under the same note as the
+    // NRND TTC014). The note names the stated status, so a reader is told the part is
+    // discontinued, NRND, or preview/prototype rather than a generic "not production". The
+    // other stated non-production values (nrnd, preview, prototype: PEAS manufacturerInfo.status)
+    // keep the WARN. "obsolete" is the only discontinued value the schema's enum carries.
     if (opt.check_lifecycle) {
-        auto warn_not_production = [&] {
+        auto warn_not_production = [&](const std::string& stated) {
             params.push_back({{"name", "lifecycle"}, {"verdict", WARN}});
             demote();
             penalty += opt.gate_weight * kVerdictWarnPenalty;
-            notes.push_back("substitute is not marked production status");
+            notes.push_back(stated == "nrnd"
+                                ? std::string("substitute is NRND (not recommended for new "
+                                              "designs) — still made, but its manufacturer "
+                                              "advises against new designs with it")
+                                : "substitute's stated status is '" + stated +
+                                      "', not production — confirm it can be ordered in "
+                                      "volume before this swap");
+        };
+        auto fail_obsolete = [&] {
+            params.push_back({{"name", "lifecycle"}, {"verdict", FAIL}});
+            demote();
+            penalty += opt.gate_weight * kVerdictFailPenalty;
+            notes.push_back("substitute is obsolete (discontinued by its manufacturer) — it "
+                            "cannot be relied on for a new build");
         };
         auto ls = cand.find("lifecycle_status");
         if (ls == cand.end())
@@ -7296,8 +7317,10 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             penalty += opt.gate_weight * kVerdictWarnPenalty;
             notes.push_back("status not stated: the substitute's record names no lifecycle "
                             "status, so it cannot be shown to be in production");
+        } else if (st == "obsolete") {
+            fail_obsolete();
         } else if (st != "production") {
-            warn_not_production();
+            warn_not_production(st);
         }
     }
 

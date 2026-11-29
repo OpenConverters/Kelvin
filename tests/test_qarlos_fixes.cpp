@@ -4671,9 +4671,11 @@ TEST_CASE("connector identity 2026-11-12: FPC actuator type (familyFpcFfc.actuat
     const json one = rank_one(k545500833, k512960833);
     CHECK(verdict_of(one, "actuator_type") == "unverified");
     CHECK(one["status"] != "no_substitute");
-    // Partial only because the substitute is not marked production (lifecycle), not for
+    // Partial only because the substitute's record states it obsolete (lifecycle), not for
     // this axis: a one-sided variant identity does not cap (interface_standard's treatment).
-    CHECK(has_note(one, "substitute is not marked production status"));
+    // Owner 2026-11-29 (ABT #2616): a stated obsolete is a lifecycle FAIL, named in the note.
+    CHECK(verdict_of(one, "lifecycle") == "fail");
+    CHECK(has_note(one, "obsolete"));
     CHECK(has_note(one, "FPC actuator type (familyFpcFfc.actuatorType) not established "
                         "(original: slide, substitute: not stated)"));
     // CAT-M5833-M2934 -> CAT-M5833-C8684 (TE): neither states it.
@@ -5790,11 +5792,13 @@ TEST_CASE("qarlos r14-r16 J2: a TVS standoff above 1.5x the original's is a FAIL
 
     // Boundary at 1.4x / 1.6x on the same real candidate.
     json x14 = sp(k1_5KE10CA_E3_54), x16 = sp(k1_5KE10CA_E3_54);
+    // Status obsolete -> nrnd (owner 2026-11-29, ABT #2616): an obsolete substitute is now a
+    // lifecycle FAIL, which would force major_review and hide the standoff boundary this guards.
     x14["mpn"] = "SO-1.4x";
-    x14["lifecycle_status"] = "obsolete";
+    x14["lifecycle_status"] = "nrnd";
     x14["vrrm"] = 6.5 * 1.4;
     x16["mpn"] = "SO-1.6x";
-    x16["lifecycle_status"] = "obsolete";
+    x16["lifecycle_status"] = "nrnd";
     x16["vrrm"] = 6.5 * 1.6;
     const json rb = rank("diode", orig, json::array({x14, x16}));
     CHECK(verdict_of(by_mpn(rb, "SO-1.4x"), "standoff_band") == "warn");
@@ -6115,7 +6119,11 @@ TEST_CASE("dec 2026-11-13 I4: a one-sided positions gap counts toward the identi
                                 {{"family", "fpcFfc"}, {"positions", 10.0}, {"polarity", "female"},
                                  {"rows", 1.0}, {"pitch_mm", 0.5}, {"rated_current_A", 0.5},
                                  {"rated_voltage_V", 50.0}, {"mounting", "smt"},
-                                 {"orientation", "rightAngle"}}), "obsolete");
+                                 {"orientation", "rightAngle"}}),
+                                  // Status obsolete -> nrnd (owner 2026-11-29, ABT #2616): an
+                                  // obsolete substitute is now a lifecycle FAIL (major_review),
+                                  // which would hide the identity-gap cap this guards.
+                                  "nrnd");
     REQUIRE(orig["positions"].is_null());
     REQUIRE(orig["polarity"].is_null());
     REQUIRE(orig["rows"].is_null());

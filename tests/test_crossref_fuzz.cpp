@@ -549,3 +549,57 @@ TEST_CASE("bjt: a spec that does not say whether it is pre-biased is unverified,
     CHECK(c.value("grade", std::string()) != "drop_in");
 }
 
+// ── ABT #2616: an obsolete substitute FAILS lifecycle; NRND warns and says so ───────────────
+// Real TAS rows, verbatim from the live catalogue (tests/fixtures/qarlos_2616_bjt_lifecycle.ndjson):
+//   PBHV8540X  (Nexperia, production)  the original Qarlos probed
+//   BU426A     (Bourns, obsolete)      was lifecycle 'warn', grade minor_review
+//   BUV47      (Bourns, obsolete)      same
+//   TTC014     (Toshiba, nrnd)         'warn' with the same generic note as the obsolete parts
+//   MJB5742T4G (onsemi, production)    no lifecycle row
+// Owner 2026-11-29: a stated 'obsolete' is a FAIL (never minor_review / drop_in) and its note
+// names the status; NRND keeps the WARN, its note names NRND.
+TEST_CASE("bjt: an obsolete substitute fails lifecycle and is never minor_review (ABT #2616)",
+          "[crossref][5fam][bjt][lifecycle][abt2616]") {
+    auto shard = build_bjt_shard(fixtures() + "/qarlos_2616_bjt_lifecycle.ndjson");
+    REQUIRE(shard.rows.size() == 5);
+    const json orig = spec_by_mpn("bjt", shard, "PBHV8540X");
+    // Premise: the statuses reach the spec as the records state them.
+    REQUIRE(orig.at("lifecycle_status") == "production");
+    json pool = json::array();
+    for (const char* m : {"BU426A", "BUV47", "TTC014", "MJB5742T4G"})
+        pool.push_back(spec_by_mpn("bjt", shard, m));
+    REQUIRE(pool[0].at("lifecycle_status") == "obsolete");
+    REQUIRE(pool[1].at("lifecycle_status") == "obsolete");
+    REQUIRE(pool[2].at("lifecycle_status") == "nrnd");
+    REQUIRE(pool[3].at("lifecycle_status") == "production");
+    Options opt;
+    opt.max_results = 10;
+    const json r = cross_reference("bjt", orig, pool, opt);
+    auto note_names = [](const json& c, const char* word) {
+        for (const auto& n : c.value("notes", json::array()))
+            if (n.get<std::string>().find(word) != std::string::npos) return true;
+        return false;
+    };
+    for (const char* m : {"BU426A", "BUV47"}) {
+        const json& c = cand_by_mpn(r, m);
+        INFO(c.dump());
+        CHECK(param_verdict(c, "lifecycle") == "fail");
+        const std::string g = c.value("grade", std::string());
+        CHECK(g != "drop_in");
+        CHECK(g != "minor_review");
+        CHECK(note_names(c, "obsolete"));
+    }
+    {
+        const json& c = cand_by_mpn(r, "TTC014");
+        INFO(c.dump());
+        CHECK(param_verdict(c, "lifecycle") == "warn");
+        CHECK(note_names(c, "NRND"));
+        CHECK_FALSE(note_names(c, "obsolete"));
+    }
+    {
+        const json& c = cand_by_mpn(r, "MJB5742T4G");
+        INFO(c.dump());
+        CHECK(param_verdict(c, "lifecycle") == "");
+    }
+}
+

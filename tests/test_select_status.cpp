@@ -124,7 +124,7 @@ TEST_CASE("select magnetic best_fit: production, then status not stated, then a 
 // 'status not stated' (UNVERIFIED), not "not marked production"; a stated non-production status
 // keeps the WARN. The browse rows of select_status_all/mosfets.ndjson carry lifecycleStatus and
 // the spec blocks are built from them as web/src/crossref.js base() does.
-TEST_CASE("crossref lifecycle: status not stated is UNVERIFIED, a stated nrnd / obsolete warns",
+TEST_CASE("crossref lifecycle: status not stated is UNVERIFIED, a stated nrnd warns, a stated obsolete fails",
           "[crossref][status]") {
     api::Engine eng(dir("select_status_all"), "", true);
     const json rows = eng.browse("mosfet", json{{"limit", 10}}).at("rows");
@@ -161,11 +161,12 @@ TEST_CASE("crossref lifecycle: status not stated is UNVERIFIED, a stated nrnd / 
     CHECK(lifecycle(ns) == "unverified");
     CHECK(note_has(ns, "status not stated"));
     CHECK_FALSE(note_has(ns, "not marked production"));
-    for (const char* stated : {"XK1R9F10QB", "IPI030N10N3 G"}) {
-        INFO(stated);
-        CHECK(lifecycle(sub(stated)) == "warn");
-        CHECK(note_has(sub(stated), "substitute is not marked production status"));
-    }
+    // Owner 2026-11-29 (ABT #2616): a stated nrnd keeps the WARN and its note names NRND; a
+    // stated obsolete is a FAIL and its note names it.
+    CHECK(lifecycle(sub("XK1R9F10QB")) == "warn");
+    CHECK(note_has(sub("XK1R9F10QB"), "NRND"));
+    CHECK(lifecycle(sub("IPI030N10N3 G")) == "fail");
+    CHECK(note_has(sub("IPI030N10N3 G"), "obsolete"));
     CHECK(lifecycle(sub("BSC012N10NS5")) == "");
     // Equal on everything else: the production part ranks ahead of the status-less one.
     CHECK(r.at("candidates")[0].at("mpn") == "BSC012N10NS5");
