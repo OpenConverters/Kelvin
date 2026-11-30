@@ -2584,7 +2584,32 @@ std::optional<MagneticRow> extract_magnetic(const json& env) {
     // overrides (no record states both).
     if (const json* mech = obj_get(*di, "mechanical"))
         if (auto m = get_str(*mech, "mounting")) r.mount = *m;
-    fill_dimensions(r, *di, *part);
+    // An AXIAL body lies on the board: its stated length is the long land axis and its
+    // diameter is its width and its height — the resistor (ABT #2032) and axial-capacitor
+    // rule. #2032 fixed it per extractor through a flag, and this extractor never passed it:
+    // MAS magnetic records state no shapeType or mount for an axial choke, so
+    // B82144B1685J000 (diameter 6.5, length 9.2 mm) reached the ranker as a 6.5 x 6.5 mm
+    // land standing 9.2 mm tall (ABT #2651). The record's evidence is WHICH axis it names:
+    // an upright magnetic body states its `height` (survey 2026-11-30, live magnetics: KEMET
+    // SCF / SBCP, Abracon AIAP, Würth 744x), while the records stating a diameter and a
+    // `length` with no height are axial parts — 600 TDK leaded chokes (B82144 / B78108 /
+    // B78148 / B82141 / B8211x-B8213x / B82145 / B82500, datasheet path /inductor/lead/) and
+    // 17 KEMET BEAD-L / B-0x wire beads — plus 4 KEMET ESD-SR / SNG cable ring cores. Rule: a
+    // stated diameter and length, no height, and a length at least the diameter (an elongated
+    // body: the 617 axial parts). The ring cores (ESD-SR-S47M 53 mm across, 19 mm long) are
+    // shorter than they are wide, rest on their face, and keep the upright fold.
+    bool magnetic_axial = false;
+    if (const json* mech = obj_get(*di, "mechanical")) {
+        const json* nested = obj_get(*mech, "dimensions");
+        auto stated = [&](const char* k) {
+            std::optional<double> v = nested ? resolve_field(*nested, k) : std::nullopt;
+            if (!pos(v)) v = resolve_field(*mech, k);
+            return pos(v) ? v : std::nullopt;
+        };
+        const auto dia = stated("diameter"), len = stated("length"), hgt = stated("height");
+        magnetic_axial = dia && len && !hgt && *len >= *dia;
+    }
+    fill_dimensions(r, *di, *part, /*lies_flat=*/magnetic_axial);
     // Distributor unit costs (owner 2026-11-14): only a stated positive value with a currency,
     // the MOSFET extractor's rule.
     if (const json* dis = obj_get(*mag, "distributorsInfo"); dis && dis->is_array()) {
