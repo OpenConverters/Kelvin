@@ -76,6 +76,9 @@ export const XREF = [
       // v22 (W4): every wiring configuration's turnsRatios; the best-matching pair is credited.
       turns_ratio_configs: Array.isArray(r.turns_ratio_configs) && r.turns_ratio_configs.length
         ? r.turns_ratio_configs : null,
+      // v26 (ABT #2665 follow-up): MAS part.shielded as 'yes' / 'no'; '' (unstated) -> null,
+      // never 'no'. A shielded original against an unshielded substitute warns.
+      shielded: r.shielded || null,
       ...magneticCurves(r) }),
     params: [
       { key: 'value', label: 'L', row: 'inductance', unit: 'H' },
@@ -85,6 +88,7 @@ export const XREF = [
       { key: 'dcr', label: 'DCR', row: 'dcr', unit: 'Ω' },
       { key: 'srf', label: 'SRF', row: 'srf', unit: 'Hz' },
       { key: 'temp_max_C', label: 'T max', row: 'temp_max_c', unit: '°C' },
+      { key: 'shielded', label: 'shielded', row: 'shielded', str: true },
     ],
   },
   {

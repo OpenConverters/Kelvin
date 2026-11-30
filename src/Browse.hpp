@@ -296,7 +296,8 @@ inline const FieldTable<MagneticRow>& fields<MagneticRow>() {
          {"body_length", &MagneticRow::length_m},
          {"body_width", &MagneticRow::width_m},
          {"body_height", &MagneticRow::height_m}},
-        {{"device_type", &MagneticRow::device_type}, {"family", &MagneticRow::family}},
+        {{"device_type", &MagneticRow::device_type}, {"family", &MagneticRow::family},
+         {"shielded", &MagneticRow::shielded}},  // v26: "yes" / "no" / "" unstated
         {{"is_production", &MagneticRow::is_production}},
         {}};
     return t;

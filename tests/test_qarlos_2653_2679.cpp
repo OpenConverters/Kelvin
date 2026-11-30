@@ -484,3 +484,73 @@ TEST_CASE("IGBT and BJT Tj max: a lower or unstated rating is named in a note",
                               "substitute's record states none"));
     }
 }
+
+// ── Magnetic shielding (ABT #2665 follow-up) ─────────────────────────────────
+namespace {
+// web/src/crossref.js XREF magnetic spec(), the fields this case reads.
+json magnetic_spec(const json& r) {
+    json s = base(r);
+    s["value_si"] = num_at(r, "inductance");
+    s["saturation_current"] = num_at(r, "saturation_current");
+    s["device_type"] = r.value("device_type", "");
+    s["saturation_points"] = r.contains("saturation_points") && r["saturation_points"].is_array() &&
+                                     !r["saturation_points"].empty()
+                                 ? r["saturation_points"]
+                                 : json(nullptr);
+    s["rated_current"] = num_at(r, "rated_current");
+    s["dcr"] = num_at(r, "dcr");
+    s["srf"] = num_at(r, "srf");
+    s["temp_min_C"] = raw(r, "temp_min_c");
+    s["temp_max_C"] = raw(r, "temp_max_c");
+    s["tolerance_minus_pct"] = raw(r, "inductance_tol_minus_pct");
+    s["tolerance_plus_pct"] = raw(r, "inductance_tol_plus_pct");
+    s["shielded"] = str_or_null(r, "shielded");
+    return s;
+}
+}  // namespace
+
+// MAS states shielding as part.shielded (a boolean); the row now carries it tri-state and the
+// ranker grades it. Bourns SRR4018-1R0M (shielded: true) against Bourns SDE6603-1R0M (shielded:
+// false) and TDK VLS4012ET-1R0M (no part.shielded), all 1 uH inductors.
+TEST_CASE("Magnetic shielding: a shielded original against an unshielded substitute warns",
+          "[magnetic-shielded][crossref][magnetic]") {
+    const json rows =
+        rows_by_mpn(kelvin::build_magnetic_shard(fixture("qarlos_shielded_magnetic.ndjson")));
+    REQUIRE(rows.size() == 4);
+    // The row carries the record's statement, and unstated is not "no".
+    REQUIRE(rows.at("SRR4018-1R0M").value("shielded", "") == "yes");
+    REQUIRE(rows.at("SDE6603-1R0M").value("shielded", "") == "no");
+    REQUIRE(rows.at("VLS4012ET-1R0M").value("shielded", "") == "");
+
+    const json r = kelvin::crossref::cross_reference(
+        "magnetic", magnetic_spec(rows.at("SRR4018-1R0M")),
+        json::array({magnetic_spec(rows.at("SDE6603-1R0M")),
+                     magnetic_spec(rows.at("VLS4012ET-1R0M"))}));
+    const json* open = cand(r, "SDE6603-1R0M");
+    REQUIRE(open != nullptr);
+    {
+        INFO(open->dump(1));
+        CHECK(verdict_of(*open, "shielded") == "warn");
+        CHECK(has_note(*open, "the original is a SHIELDED magnetic and the substitute's record "
+                              "states it is unshielded"));
+        CHECK(open->value("grade", "") != "drop_in");
+    }
+    const json* unstated = cand(r, "VLS4012ET-1R0M");
+    REQUIRE(unstated != nullptr);
+    {
+        INFO(unstated->dump(1));
+        CHECK(verdict_of(*unstated, "shielded") == "");
+        CHECK_FALSE(has_note(*unstated, "SHIELDED"));
+    }
+    // The mirror: a shielded substitute for an unshielded original passes the row. The
+    // original is rated below the substitute (Taiyo Yuden LSQPA251818T1R0M, 1.0 A against
+    // SRR4018-1R0M's 1.4 A / 1.2 A) so the substitute reaches the shielding comparison.
+    REQUIRE(rows.at("LSQPA251818T1R0M").value("shielded", "") == "no");
+    const json back = kelvin::crossref::cross_reference(
+        "magnetic", magnetic_spec(rows.at("LSQPA251818T1R0M")),
+        json::array({magnetic_spec(rows.at("SRR4018-1R0M"))}));
+    REQUIRE(back["candidates"].size() == 1);
+    INFO(back.dump(1));
+    CHECK(verdict_of(back["candidates"][0], "shielded") == "pass");
+    CHECK_FALSE(has_note(back["candidates"][0], "SHIELDED"));
+}

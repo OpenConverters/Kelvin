@@ -322,6 +322,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "impedance_100mhz" || name == "impedance_peak" || name == "impedance_peak_freq")
             return {"electrical.impedancePoints"};
         if (name == "temp_min_C" || name == "temp_max_C") return kOpTemp;
+        if (name == "shielded") return {"part.shielded"};
         return {};
     }
     if (cat == "connector") {
@@ -4145,6 +4146,32 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                     "capacitance spec", Interp::LogLog);
         curve_param("esl_curve", "esl_curve", "ESL", "H", "frequency", "Hz", kEslSpec,
                     "ESR spec", Interp::LogLog, &useful_band.esl);
+    }
+
+    // ── shielding (owner 2026-11-30, ABT #2665 follow-up) ────────────────────
+    // MAS part.shielded, carried tri-state ("yes" / "no"; absent or anything else = unstated).
+    // A shielded original against an unshielded substitute is a WARN: the open magnetic path
+    // radiates a stray field the original's layout never had to tolerate — EMI on nearby
+    // traces, coupling into neighbouring magnetics, flux into a metal can or shield. Demoted with
+    // the warn penalty and a note. Substitute shielded where the original is not, or both the
+    // same: PASS. Either side unstated: no row, no cap.
+    if (cat == "magnetic") {
+        const std::string o_sh = str(original, "shielded"), s_sh = str(cand, "shielded");
+        auto stated = [](const std::string& v) { return v == "yes" || v == "no"; };
+        if (stated(o_sh) && stated(s_sh)) {
+            if (o_sh == "yes" && s_sh == "no") {
+                params.push_back({{"name", "shielded"}, {"verdict", WARN}});
+                demote();
+                penalty += opt.gate_weight * kVerdictWarnPenalty;
+                notes.push_back(
+                    "the original is a SHIELDED magnetic and the substitute's record states it is "
+                    "unshielded — its open magnetic path radiates a stray field: EMI into nearby "
+                    "traces and coupling into neighbouring magnetics or metal; check the layout "
+                    "clearances before this swap");
+            } else {
+                params.push_back({{"name", "shielded"}, {"verdict", PASS}});
+            }
+        }
     }
 
     // ── inductance tolerance (owner 2026-11-21, C1) ──────────────────────────

@@ -885,6 +885,10 @@ struct MagneticRow : RowBase {
     double number_turns = kNaN();
     std::string device_type;              // electrical[0].subtype (inductor/transformer/…): annotated, never gated
     std::string family;                   // manufacturerInfo.family or part.family (series, for context)
+    // v26 (ABT #2665 follow-up): MAS part.shielded as the record states it, tri-state like
+    // AnalogRow.rail_to_rail_input: "yes" / "no" for a stated boolean, "" when unstated (never
+    // "no"). The cross-reference warns when a shielded original meets an unshielded substitute.
+    std::string shielded;
     // v20: the operating-temperature range (PEAS thermal.operatingTemperature, degC), which the
     // cross-reference compares: a 200 degC original took 125 degC parts with no caveat (Qarlos
     // 2026-11-09, seed 20680025). NaN = not stated, never a typical range.

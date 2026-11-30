@@ -2825,6 +2825,12 @@ std::optional<MagneticRow> extract_magnetic(const json& env) {
     std::string fam = get_str(*mi, "family").value_or("");
     if (fam.empty()) fam = get_str(*part, "family").value_or("");
     r.family = fam;
+    // Shielding (v26, ABT #2665 follow-up): MAS part.shielded, a boolean. Tri-state: a stated
+    // boolean becomes "yes" / "no", anything else stays "" (unstated is never "no"). Nothing is
+    // read from an assemblyType "Shielded" (names_mount keeps that out of the mount, and a TAS
+    // data fix moves it into part.shielded) or from a part number.
+    if (const json* sh = obj_get(*part, "shielded"); sh && sh->is_boolean())
+        r.shielded = sh->get<bool>() ? "yes" : "no";
     // Operating-temperature range (v20): PEAS datasheetInfoThermal thermal.operatingTemperature,
     // the only temperature key the magnetic catalogue uses (survey of magnetics.ndjson,
     // 2026-11-09: 80,794 of 97,191 records state it, 74,954 with a minimum). Straight from the

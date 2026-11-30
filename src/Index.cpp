@@ -187,6 +187,8 @@ constexpr char kCurveMagic[8] = {'K', 'E', 'L', 'V', 'C', 'R', 'V', '\1'};
 // (AnalogRow.snr_db / snr_frequency; AAS electrical.dynamics; ABT #2660), before v26 shipped.
 // v26 also carries a capacitor's rated endurance (CapacitorRow.lifetime_endurance; CAS
 // lifetime.lifetimeEndurance; ABT #2676), before v26 shipped.
+// v26 also carries a magnetic's stated shielding (MagneticRow.shielded, MAS part.shielded,
+// "yes" / "no" / "" unstated; ABT #2665 follow-up), before v26 shipped.
 constexpr uint32_t kFormatVersion = 26;
 
 // Identity of the code that produces rows, so a cached shard can be recognised as
@@ -634,6 +636,7 @@ void row_io(Ar& ar, MagneticRow& r) {
     ar.dbl(r.dm_impedance_peak_freq);      // v22
     ar.dbl(r.cable_max_diameter);          // v22 (cable cores, owner 2026-11-14)
     ar.dbl(r.number_turns);                // v22
+    ar.str(r.shielded);                    // v26 (part.shielded, tri-state)
     ar.boolean(r.is_production);
 }
 
