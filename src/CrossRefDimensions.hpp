@@ -920,6 +920,20 @@ inline std::string normalize_mount(const std::string& assembly_type) {
     return "";
 }
 
+// Whether a mechanical.assemblyType string names a board attach at all (ABT #2665): a value of
+// the PEAS connectionType enum (pin / screw / smt / flyingLead / tht / pcbPad / chassis, compared
+// case-insensitively because MAS states the field as free text: "SMT", "THT", "Chassis"), or a
+// spelling normalize_mount classifies ("SMD"). Anything else is not a mount and is not read as
+// one: 732 magnetic records state assemblyType "Shielded" — a shielding fact filed in the mount
+// field — and XT34054-NT's mount became "Shielded". The extractor leaves such a mount unstated;
+// it does not reinterpret the string as anything else.
+inline bool names_mount(const std::string& assembly_type) {
+    if (!normalize_mount(assembly_type).empty()) return true;
+    std::string a = assembly_type;
+    for (auto& c : a) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return a == "pin" || a == "flyinglead" || a == "pcbpad";
+}
+
 // One part's mount class, "smd" / "leaded" / "" (unknown): its EXPLICIT assembly type when
 // the record states one, else what its package/case string classifies as. Each side is
 // classified on its own, so a record that states "tht" and one that states only a "1210"

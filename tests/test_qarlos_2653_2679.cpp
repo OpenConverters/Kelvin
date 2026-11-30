@@ -244,3 +244,29 @@ TEST_CASE("ABT #2656: a crystal whose load capacitance is stated on one side onl
     CHECK_FALSE(has_note(same["candidates"][0], "load capacitance"));
 }
 
+// ── ABT #2665: a non-mount assemblyType ("Shielded") is not read as the mount ──
+// Vanguard XT34054-NT states mechanical.assemblyType "Shielded" — a shielding fact filed in the
+// mount field (732 magnetic records do). The extractor stored it as the mount, and the ranker
+// then reported a mount "not classifiable as SMD or through-hole". Only a board attach (the PEAS
+// connectionType enum, case-insensitive, or a spelling normalize_mount classifies) is a mount;
+// anything else leaves the mount unstated and is not reinterpreted. Vanguard XT710680 ("SMT")
+// and HFBM075100S ("Chassis") keep theirs; Bourns SDR0503-332J states none.
+TEST_CASE("ABT #2665: assemblyType 'Shielded' is not extracted as a mount",
+          "[qarlos-2665][extract][magnetic]") {
+    using kelvin::crossref::names_mount;
+    CHECK_FALSE(names_mount("Shielded"));
+    CHECK_FALSE(names_mount("Unshielded"));
+    CHECK_FALSE(names_mount(""));
+    for (const char* m : {"smt", "SMT", "tht", "THT", "SMD", "chassis", "Chassis", "pin", "screw",
+                          "flyingLead", "pcbPad"})
+        CHECK(names_mount(m));
+
+    const json rows =
+        rows_by_mpn(kelvin::build_magnetic_shard(fixture("qarlos_2665_magnetic_mount.ndjson")));
+    REQUIRE(rows.size() == 4);
+    CHECK(rows.at("XT34054-NT").value("mount", "") == "");
+    CHECK(rows.at("SDR0503-332J").value("mount", "") == "");
+    CHECK(rows.at("XT710680").value("mount", "") == "SMT");
+    CHECK(rows.at("HFBM075100S").value("mount", "") == "Chassis");
+}
+

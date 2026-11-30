@@ -523,8 +523,11 @@ void fill_dimensions(RowBase& r, const json& di, const json& part, bool lies_fla
     // part is.
     const json* mech = obj_get(di, "mechanical");
     if (mech) {
-        if (auto a = get_str(*mech, "assemblyType")) r.mount = *a;
-        else if (auto a = get_str(*mech, "mountingStyle")) r.mount = *a;
+        // assemblyType is kept only when it names a board attach (crossref::names_mount, ABT
+        // #2665): "Shielded" there is not a mount, and is not read as one.
+        if (auto a = get_str(*mech, "assemblyType")) {
+            if (crossref::names_mount(*a)) r.mount = *a;
+        } else if (auto a = get_str(*mech, "mountingStyle")) r.mount = *a;
         else if (const json* shape = obj_get(*mech, "shape")) {
             if (auto a = get_str(*shape, "assembly")) r.mount = *a;
         }
