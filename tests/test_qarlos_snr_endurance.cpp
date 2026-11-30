@@ -373,6 +373,8 @@ TEST_CASE("ABT #2676: a capacitor's rated endurance is carried and graded, short
     CHECK(verdict_of(*none, "endurance_h") == "unverified");
     CHECK(has_note(*none, "the original's rated endurance is 7000 h; the substitute's record "
                           "states none"));
+    // ... and the direction cannot claim a life comparison it never made (owner 2026-11-30).
+    CHECK(none->value("direction", "") == "unknown");
 }
 
 // The basis rule (ABT #2676): neither record stating a rated temperature is a common basis, so

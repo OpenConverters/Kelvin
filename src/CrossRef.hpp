@@ -3247,6 +3247,10 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // A capacitor's rated endurance on the rated (upper category) temperature (ABT #2676).
     const bool endurance_basis_unverified =
         cat == "capacitor" && basis_differs("endurance_h", "temp_max_C");
+    // The original states a rated endurance and the substitute's record does not: no demotion
+    // and no cap, but 'upgrade' / 'equivalent' would claim a life comparison that was never
+    // made, so the direction reads 'unknown' (owner 2026-11-30, KEMET PEH536SCG3680M3).
+    bool capacitor_life_unweighed = false;
     // ── PARAM_SPECS verdicts (the shared Heaviside table) ────────────────────
     for (const ParamSpec& spec : params_for(cat)) {
         // The supply current (current_consumption, v22) is a supply parameter like the range:
@@ -4862,6 +4866,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                             " — it reaches end of life sooner at the same voltage and hot-spot "
                             "temperature; check the design's life target against it");
         } else if (v == UNVERIFIED && o_h && !s_h) {
+            capacitor_life_unweighed = true;
             std::snprintf(b, sizeof b,
                           "the original's rated endurance is %g h; the substitute's record states "
                           "none",
@@ -8073,7 +8078,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     out["direction"] = (cand_retracted || ((direction_blind || field_retraction_blind || orig_retracted_blind || isat_basis_blind || surge_blind ||
                                             current_basis_blind || !magnetic_unweighed.empty() ||
                                             magnetic_rated_absent || timing_accuracy_unweighed ||
-                                            crystal_cl_unverified) &&
+                                            crystal_cl_unverified || capacitor_life_unweighed) &&
                                            (dir == "upgrade" || dir == "equivalent")) ||
                             // Isat stated by neither record (owner, 2026-11-13): 'upgrade' and
                             // 'equivalent' would both claim the comparison the match turns on, so
