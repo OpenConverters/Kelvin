@@ -1239,6 +1239,23 @@ inline const std::map<std::string, std::string>& chip_vendor_metric_to_imperial(
 // written without it ("6.3x8"): KEMET A758EK477M0ECAE018 "6.3x8mm" was called a different case
 // from Nichicon RS80E471MCNASQ "6.3x8", the same 6.3 x 8 mm radial can (Qarlos r19 seed
 // 28325242). Only a pure "AxB[xC] mm" string loses its unit; anything else is untouched.
+// A can case string that is PURELY a diameter x length in millimetres: "35x35", "Ø35x30",
+// "ø16 x 25", "10x20mm" (ABT #2677). Returns {diameter, length} in mm, in the order written
+// (the CAS / vendor convention for a cylindrical can: diameter first). The diameter sign is
+// matched as its UTF-8 bytes (U+00D8 'Ø' = C3 98, U+00F8 'ø' = C3 B8). Anything else in the
+// string (a series, a lead code, a third size) and nothing is read.
+struct CanCase {
+    double diameter_mm;
+    double length_mm;
+};
+inline std::optional<CanCase> can_diameter_length_case(const std::string& s) {
+    static const std::regex can(
+        "^\\s*(?:\\xC3\\x98|\\xC3\\xB8)?\\s*(\\d+(?:\\.\\d+)?)\\s*[xX]\\s*(\\d+(?:\\.\\d+)?)\\s*(?:mm)?\\s*$");
+    std::smatch m;
+    if (!std::regex_match(s, m, can)) return std::nullopt;
+    return CanCase{std::stod(m[1].str()), std::stod(m[2].str())};
+}
+
 inline std::string strip_mm_unit(const std::string& s) {
     static const std::regex sized_mm(
         R"(^\s*(\d+(?:\.\d+)?(?:\s*[xX]\s*\d+(?:\.\d+)?){1,2})\s*mm\s*$)", std::regex::icase);

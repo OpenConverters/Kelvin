@@ -6240,11 +6240,33 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                     contradicted_side = "original";
             }
             const bool same_timing_body = o_body && s_body && *o_body == *s_body;
+            // ABT #2677 (owner 2026-11-30): two cans whose case strings are both a pure
+            // diameter x length ("35x35" / "Ø35x30") with the SAME diameter, and whose records
+            // both state that diameter (the can fold puts it in both land axes), differ only
+            // in the can's length, which is its height above the board — not its land. The
+            // strings must not call it a different land pattern (Vishay MAL225923681E3
+            // "Ø35x30" against CDE 381EL681M250A032 "35x35": "35 x 35 mm against 35 x 35 mm
+            // — different land pattern"). What decides the land is then the lead-pitch rule
+            // below: with a pitch on record for neither, the fit is UNVERIFIED, never 'fits'.
+            bool same_can_diameter = false;
+            if (cat == "capacitor") {
+                const auto oc_can = can_diameter_length_case(oc), sc_can = can_diameter_length_case(sc);
+                auto states_diameter = [](const json& p, double d_mm) {
+                    constexpr double kCanDiameterTolMm = 0.05;
+                    const auto l = num(p, "length_m"), w = num(p, "width_m");
+                    return l && w && std::fabs(*l * 1e3 - d_mm) <= kCanDiameterTolMm &&
+                           std::fabs(*w * 1e3 - d_mm) <= kCanDiameterTolMm;
+                };
+                same_can_diameter = oc_can && sc_can &&
+                                    oc_can->diameter_mm == sc_can->diameter_mm &&
+                                    states_diameter(original, oc_can->diameter_mm) &&
+                                    states_diameter(cand, sc_can->diameter_mm);
+            }
             if (magnetic_case ? magnetic_case_codes_differ(oc, sc)
                               : (!oc.empty() && !sc.empty() &&
                                  case_ids.first != case_ids.second &&
                                  (!generic_side || !contradicted_side.empty()) &&
-                                 !same_timing_body)) {
+                                 !same_timing_body && !same_can_diameter)) {
                 out["footprint"] = "different_case";
                 params.push_back({{"name", "footprint"}, {"verdict", WARN}});
                 demote();

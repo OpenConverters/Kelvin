@@ -119,6 +119,38 @@ json diode_spec(const json& r) {
     return s;
 }
 
+// web/src/crossref.js XREF capacitor spec().
+json capacitor_spec(const json& r) {
+    json s = base(r);
+    s["value_si"] = num_at(r, "capacitance");
+    s["voltage"] = num_at(r, "v_rated");
+    s["esr"] = num_at(r, "esr");
+    s["ripple_current"] = num_at(r, "ripple_current_rms");
+    s["technology"] = r.value("technology", "");
+    s["dielectric_code"] = r.value("dielectric_code", "");
+    s["family"] = r.value("family", "");
+    s["voltage_ac"] = num_at(r, "v_rated_ac");
+    s["esr_frequency"] = num_at(r, "esr_frequency");
+    s["temp_min_C"] = raw(r, "temp_min_c");
+    s["temp_max_C"] = raw(r, "temp_max_c");
+    s["ripple_current_frequency"] = num_at(r, "ripple_current_frequency");
+    s["ripple_current_temperature"] = raw(r, "ripple_current_temperature");
+    s["safety_class"] = str_or_null(r, "safety_class");
+    for (const char* k : {"esr_curve", "impedance_curve", "capacitance_frequency_curve",
+                          "esl_curve", "capacitance_bias_curve", "ripple_f_curve",
+                          "ripple_t_curve"})
+        s[k] = raw(r, k);
+    s["esr_from_curve"] = r.value("esr_from_curve", false);
+    s["capacitance_min"] = num_at(r, "capacitance_min");
+    s["capacitance_max"] = num_at(r, "capacitance_max");
+    s["lead_form"] = str_or_null(r, "lead_form");
+    s["qualified_spec"] = str_or_null(r, "qualified_spec");
+    s["qualified_grade"] = str_or_null(r, "qualified_grade");
+    s["qualified_failure_rate"] = raw(r, "qualified_failure_rate");
+    s["height_max"] = num_at(r, "height_max");
+    return s;
+}
+
 // mpn -> browse row, from a shard written to disk and read back.
 template <class Build, class Read>
 std::map<std::string, json> rows_of(const std::string& fixture, Build build, Read read) {
@@ -260,4 +292,43 @@ TEST_CASE("ABT #2667: a one-size-larger body the 2x area rule fails is a differe
     CHECK(c2520->value("footprint", "") == "one_size_larger");
     CHECK(verdict_of(*c2520, "footprint") == "warn");
     CHECK(has_note(*c2520, "about one case size larger"));
+}
+
+// ABT #2677: two snap-in electrolytics of the same 35 mm diameter, '35x35' against 'Ø35x30',
+// were "different package/case ... different land pattern" with "35 x 35 mm against 35 x 35 mm"
+// in the same note: the case strings differ only in the can LENGTH. When both case strings are
+// pure diameter x length forms with the same diameter and both records state that diameter,
+// the case strings no longer call it a different land; neither record states the lead pitch,
+// so the existing lead-pitch rule leaves the fit UNVERIFIED (never 'fits'). Verbatim records:
+// tests/fixtures/qarlos_2677_capacitor_snapin.ndjson.
+TEST_CASE("ABT #2677: same-diameter snap-in cans are not a different land pattern",
+          "[qarlos][crossref][capacitor][footprint][abt2677]") {
+    const auto rows = rows_of("qarlos_2677_capacitor_snapin.ndjson",
+                              [](const std::string& p) { return kelvin::build_capacitor_shard(p); },
+                              [](const std::string& p) { return kelvin::read_capacitor_shard(p); });
+    // Premise: neither record states a lead pitch; both state a 35 mm diameter.
+    CHECK(row(rows, "381EL681M250A032").value("caseCode", "") == "35x35");
+    CHECK(row(rows, "MAL225923681E3").value("caseCode", "") == "\xC3\x98" "35x30");
+    for (const char* m : {"381EL681M250A032", "MAL225923681E3"}) {
+        INFO(m);
+        CHECK(num_at(row(rows, m), "leadPitchM").is_null());
+        CHECK(near(row(rows, m)["lengthM"], 0.035));
+        CHECK(near(row(rows, m)["widthM"], 0.035));
+    }
+    const json orig = capacitor_spec(row(rows, "381EL681M250A032"));
+    const json r = kelvin::crossref::cross_reference(
+        "capacitor", orig,
+        json::array({capacitor_spec(row(rows, "MAL225923681E3")),
+                     capacitor_spec(row(rows, "MAL225933681E3"))}));
+    const json* c = cand(r, "MAL225923681E3");
+    REQUIRE(c != nullptr);
+    INFO(notes_of(*c));
+    CHECK(c->value("footprint", "") == "unknown");
+    CHECK(verdict_of(*c, "footprint") == "unverified");
+    CHECK(has_note(*c, "the lead pitch"));
+    CHECK_FALSE(has_note(*c, "different land pattern"));
+    // Control: the 30 mm can is still a different case.
+    const json* c30 = cand(r, "MAL225933681E3");
+    REQUIRE(c30 != nullptr);
+    CHECK(c30->value("footprint", "") == "different_case");
 }
