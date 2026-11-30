@@ -227,3 +227,37 @@ TEST_CASE("ABT #2682: a diode in DPAK-3 is sized from the DPAK outline and hits 
     CHECK(verdict_of(*to220, "footprint") == "fail");
     CHECK(to220->value("grade", "") == "major_review");
 }
+
+// ABT #2667: a 3225 substitute for a 2016 original is 2.5x the area, so the 2x-area rule fails
+// it — and then its tier must not still read 'one_size_larger' beside an 'about one case size
+// larger — verify board fit' note. When the area rule fires on a one-size-larger tier the
+// label is the existing 'different_case' and that note is dropped; the grade stays
+// major_review. A 2520 (1.56x) keeps 'one_size_larger'. Verbatim records:
+// tests/fixtures/qarlos_2667_magnetic_two_sizes.ndjson.
+TEST_CASE("ABT #2667: a one-size-larger body the 2x area rule fails is a different case",
+          "[qarlos][crossref][magnetic][footprint][abt2667]") {
+    const auto rows = rows_of("qarlos_2667_magnetic_two_sizes.ndjson",
+                              [](const std::string& p) { return kelvin::build_magnetic_shard(p); },
+                              [](const std::string& p) { return kelvin::read_magnetic_shard(p); });
+    const json orig = magnetic_spec(row(rows, "LQM2MPZ4R7MG0L"));
+    json cands = json::array();
+    for (const char* m : {"BCL322515RT-4R7M-D", "TFM322512ALVA4R7MTAA", "TFM252012ALVA4R7MTAA"})
+        cands.push_back(magnetic_spec(row(rows, m)));
+    const json r = kelvin::crossref::cross_reference("magnetic", orig, cands);
+    for (const char* mpn : {"BCL322515RT-4R7M-D", "TFM322512ALVA4R7MTAA"}) {
+        const json* c = cand(r, mpn);
+        REQUIRE(c != nullptr);
+        INFO(mpn << " " << notes_of(*c));
+        CHECK(c->value("footprint", "") == "different_case");
+        CHECK(verdict_of(*c, "footprint") == "fail");
+        CHECK(c->value("grade", "") == "major_review");
+        CHECK(has_note(*c, "footprint area 2.5x larger"));
+        CHECK_FALSE(has_note(*c, "about one case size larger"));
+    }
+    const json* c2520 = cand(r, "TFM252012ALVA4R7MTAA");
+    REQUIRE(c2520 != nullptr);
+    INFO(notes_of(*c2520));
+    CHECK(c2520->value("footprint", "") == "one_size_larger");
+    CHECK(verdict_of(*c2520, "footprint") == "warn");
+    CHECK(has_note(*c2520, "about one case size larger"));
+}

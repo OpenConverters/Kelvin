@@ -6528,6 +6528,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         // against, so it belongs to the "original states no package dimensions"
         // branch below — which is where it went before a land-less drawing could
         // reach here at all.
+        // Where the "about one case size larger" note sits in `notes`, so the area rule below
+        // can withdraw it by position (never by matching its text) when it fails the land.
+        std::optional<size_t> one_size_larger_note;
         if (o_dims && has_any_land(*o_dims) && !out.contains("footprint")) {
             // A same-code spread scores as the fit it is: the strict_case Fits term (0 at the
             // same size, rising only for an undersize body), not the one-size-larger rung.
@@ -6571,6 +6574,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                 "before substituting");
             } else if (tier == FootprintTier::OneSizeLarger) {
                 demote();
+                one_size_larger_note = notes.size();
                 notes.push_back("about one case size larger (" + land_mm(*s_dims) + " vs " +
                                 land_mm(*o_dims) + ") — verify board fit");
             } else if (tier == FootprintTier::Smaller) {
@@ -6753,6 +6757,20 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                 if (p.value("name", "") == "footprint" && p.value("verdict", "") == WARN &&
                     ratio >= kFootprintAreaFailRatio * (1.0 - 1e-9)) {
                     p["verdict"] = FAIL;
+                    // ABT #2667 (owner 2026-11-30): a body 2x the area or more is not "one case
+                    // size larger" (BCL322515RT-4R7M-D, a 3225, against the 2016
+                    // LQM2MPZ4R7MG0L read 'one_size_larger' beside this FAIL). It takes the
+                    // existing 'different_case' label, as the crossed land above does, and
+                    // the "about one case size larger — verify board fit" note is withdrawn.
+                    // The grade stays the FAIL's major_review.
+                    if (out.value("footprint", "") == "one_size_larger") {
+                        out["footprint"] = "different_case";
+                        if (one_size_larger_note) {
+                            notes.erase(notes.begin() +
+                                        static_cast<std::ptrdiff_t>(*one_size_larger_note));
+                            one_size_larger_note.reset();
+                        }
+                    }
                     char ab[96];
                     std::snprintf(ab, sizeof ab, "%.3g", ratio);
                     notes.push_back("footprint area " + std::string(ab) + "x " +
