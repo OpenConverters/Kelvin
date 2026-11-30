@@ -79,6 +79,46 @@ json magnetic_spec(const json& r) {
     return s;
 }
 
+json str_or_null(const json& r, const char* k) {
+    const std::string v = r.contains(k) && r[k].is_string() ? r[k].get<std::string>() : "";
+    return v.empty() ? json(nullptr) : json(v);
+}
+
+// web/src/crossref.js XREF diode spec().
+json diode_spec(const json& r) {
+    json s = base(r);
+    s["vrrm"] = num_at(r, "vrrm_rated");
+    s["if_avg"] = num_at(r, "if_avg_rated");
+    s["vf"] = num_at(r, "vf_typ");
+    s["power_dissipation"] = num_at(r, "power_dissipation");
+    s["qrr"] = raw(r, "qrr");
+    s["trr"] = raw(r, "trr");
+    s["technology"] = r.value("technology", "");
+    s["die_configuration"] = str_or_null(r, "die_configuration");
+    s["internal_connection"] = str_or_null(r, "internal_connection");
+    s["number_of_elements"] = num_at(r, "number_of_elements");
+    s["vz_min_V"] = num_at(r, "vz_min");
+    s["vz_max_V"] = num_at(r, "vz_max");
+    s["vz_tolerance_pct"] = r.contains("vz_tolerance") && r["vz_tolerance"].is_number()
+                                ? json(r["vz_tolerance"].get<double>() * 100)
+                                : json(nullptr);
+    for (const char* k : {"clamping_voltage", "clamping_current", "peak_pulse_power",
+                          "peak_pulse_current", "junction_capacitance"})
+        s[k] = num_at(r, k);
+    s["junction_capacitance_vr"] = raw(r, "junction_capacitance_vr");
+    s["vf_test_current"] = num_at(r, "vf_test_current");
+    for (const char* k : {"vf_curve", "ir_curve", "cj_curve"}) s[k] = raw(r, k);
+    for (const char* k : {"clamping_waveform", "peak_pulse_power_waveform",
+                          "peak_pulse_current_waveform"})
+        s[k] = r.value(k, "");
+    s["tvs_polarity"] = str_or_null(r, "tvs_polarity");
+    s["vz_test_current"] = num_at(r, "vz_test_current");
+    s["surge_current"] = num_at(r, "surge_current");
+    s["tj_max"] = raw(r, "tj_max");
+    s["qualification"] = r.value("qualification", "");
+    return s;
+}
+
 // mpn -> browse row, from a shard written to disk and read back.
 template <class Build, class Read>
 std::map<std::string, json> rows_of(const std::string& fixture, Build build, Read read) {
@@ -112,6 +152,7 @@ bool has_note(const json& c, const std::string& needle) {
         if (n.get<std::string>().find(needle) != std::string::npos) return true;
     return false;
 }
+std::string notes_of(const json& c) { return c.contains("notes") ? c["notes"].dump(1) : ""; }
 bool near(const json& v, double x) { return v.is_number() && std::fabs(v.get<double>() - x) < 1e-9; }
 }  // namespace
 
@@ -153,4 +194,36 @@ TEST_CASE("ABT #2651: an axial magnetic's length is its land length, its diamete
     REQUIRE(c != nullptr);
     CHECK(has_note(*c, "this substitute is 9.2 x 6.5 mm"));
     CHECK_FALSE(has_note(*c, "6.5 x 6.5 mm"));
+}
+
+// ABT #2682: the diode case table had no DPAK outline, so SMA -> DPAK-3 never reached the 2x
+// footprint-area rule and stayed a 'warn' / minor_review while the smaller TO-220 jump failed.
+// Diodes now size a name the diode groups do not hold from the transistor power outlines
+// (mosfet_case_groups: DPAK = DPAK-3 = TO-252 ...). Verbatim records:
+// tests/fixtures/qarlos_2682_diode_dpak.ndjson.
+TEST_CASE("ABT #2682: a diode in DPAK-3 is sized from the DPAK outline and hits the 2x area rule",
+          "[qarlos][crossref][diode][footprint][abt2682]") {
+    const auto rows = rows_of("qarlos_2682_diode_dpak.ndjson",
+                              [](const std::string& p) { return kelvin::build_diode_shard(p); },
+                              [](const std::string& p) { return kelvin::read_diode_shard(p); });
+    // Premise: the records state cases only (no body), SMA against DPAK-3 and TO-220.
+    CHECK(row(rows, "ES2DA").value("caseCode", "") == "DO-214AC (SMA)");
+    CHECK(row(rows, "MURD320T4G").value("caseCode", "") == "DPAK-3");
+    CHECK(row(rows, "HER302").value("caseCode", "") == "TO-220");
+    const json orig = diode_spec(row(rows, "ES2DA"));
+    const json r = kelvin::crossref::cross_reference(
+        "diode", orig,
+        json::array({diode_spec(row(rows, "MURD320T4G")), diode_spec(row(rows, "HER302"))}));
+    const json* dpak = cand(r, "MURD320T4G");
+    REQUIRE(dpak != nullptr);
+    INFO(dpak->dump(1));
+    CHECK(verdict_of(*dpak, "footprint") == "fail");
+    CHECK(dpak->value("grade", "") == "major_review");
+    // DPAK 6.6 x 6.1 mm against SMA 4.25 x 2.67 mm: 3.55x.
+    CHECK(has_note(*dpak, "footprint area 3.55x larger"));
+    // The TO-220 candidate keeps the treatment it had (control).
+    const json* to220 = cand(r, "HER302");
+    REQUIRE(to220 != nullptr);
+    CHECK(verdict_of(*to220, "footprint") == "fail");
+    CHECK(to220->value("grade", "") == "major_review");
 }

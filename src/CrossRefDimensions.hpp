@@ -458,9 +458,14 @@ inline std::optional<Dims> resolve_dimensions(const std::string& case_code,
     //     outline, so its table row sizes every spelling the identity gate already calls the
     //     same case. Members that resolve to two different rows would be a table error: thrown,
     //     never resolved to either.
-    if (cat == "diode" || cat == "mosfet") {
-        const std::string canon = cat == "diode" ? canonical_diode_case(raw) : canonical_mosfet_case(raw);
-        const auto& groups = cat == "diode" ? diode_case_groups() : mosfet_case_groups();
+    //     Diodes consult the transistor power outlines SECOND (ABT #2682, owner 2026-11-30):
+    //     a rectifier in "DPAK-3" / "TO-252" / "D2PAK-3" is the same registered outline as the
+    //     MOSFET of that name, but the diode groups hold only diode outlines, so onsemi's
+    //     MURD320T4G "DPAK-3" resolved no body and SMA -> DPAK-3 never reached the 2x
+    //     footprint-area rule (a 'warn' / minor_review where SMA -> TO-220 failed).
+    auto from_groups = [&](const std::string& canon,
+                           const std::vector<std::vector<std::string>>& groups)
+        -> std::optional<Dims> {
         for (const auto& g : groups) {
             if (g.front() != canon) continue;
             std::optional<LWH> hit;
@@ -474,6 +479,13 @@ inline std::optional<Dims> resolve_dimensions(const std::string& case_code,
             }
             if (hit) return from_table(*hit);
         }
+        return std::nullopt;
+    };
+    if (cat == "diode") {
+        if (auto d = from_groups(canonical_diode_case(raw), diode_case_groups())) return d;
+        if (auto d = from_groups(canonical_mosfet_case(raw), mosfet_case_groups())) return d;
+    } else if (cat == "mosfet") {
+        if (auto d = from_groups(canonical_mosfet_case(raw), mosfet_case_groups())) return d;
     }
 
     // 1b) A leadless package name that writes its body size out ("SON (3x3)", "QFN 5x6").
