@@ -1486,6 +1486,23 @@ inline bool timing_body_agrees(const std::string& body, std::optional<double> le
     return (near(l, sl) && near(w, sw)) || (near(l, sw) && near(w, sl));
 }
 
+// The pad count a timing case string STATES in the Digi-Key "N-SMD" form ("5032 4-SMD",
+// "2-SMD, No Lead", "3225 2-SMD"; ABT #2680, owner 2026-11-30): a 1-2 digit count joined by a
+// hyphen to "SMD", standing as its own token. nullopt when the string states none, or states
+// two different counts. Read from the record's own case string, never from an MPN.
+inline std::optional<int> timing_case_pad_count(const std::string& code) {
+    static const std::regex n_smd(R"((?:^|[^0-9A-Za-z])(\d{1,2})-SMD(?![0-9A-Za-z]))",
+                                  std::regex::icase);
+    std::optional<int> count;
+    for (auto it = std::sregex_iterator(code.begin(), code.end(), n_smd);
+         it != std::sregex_iterator(); ++it) {
+        const int n = std::stoi((*it)[1].str());
+        if (count && *count != n) return std::nullopt;
+        count = n;
+    }
+    return count;
+}
+
 inline std::optional<std::string> timing_case_body_code(const std::string& code,
                                                         std::optional<double> length_m,
                                                         std::optional<double> width_m) {

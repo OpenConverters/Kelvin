@@ -6262,11 +6262,25 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                     states_diameter(original, oc_can->diameter_mm) &&
                                     states_diameter(cand, sc_can->diameter_mm);
             }
+            // ABT #2680 (owner 2026-11-30): both timing case strings state a pad count in the
+            // "N-SMD" form and the counts differ ("5032 4-SMD" against "2-SMD, No Lead", or
+            // "3225 4-SMD" against "3225 2-SMD"): a different land pattern and pinout is
+            // ESTABLISHED, whatever the bodies or the generic wording — a different case, the
+            // ordinary WARN plus the established-mismatch penalty below (minor_review), not a
+            // FAIL. 7A-24.000MAHE-T (2 pads, no dimensions) ranked first against the 4-pad
+            // ABM3BN-24.000MHZ-12-D4Y-T as merely 'dimensions unavailable'.
+            std::optional<int> o_pads, s_pads;
+            if (cat == "timeBase") {
+                o_pads = timing_case_pad_count(oc);
+                s_pads = timing_case_pad_count(sc);
+            }
+            const bool pads_differ = o_pads && s_pads && *o_pads != *s_pads;
             if (magnetic_case ? magnetic_case_codes_differ(oc, sc)
                               : (!oc.empty() && !sc.empty() &&
-                                 case_ids.first != case_ids.second &&
-                                 (!generic_side || !contradicted_side.empty()) &&
-                                 !same_timing_body && !same_can_diameter)) {
+                                 ((case_ids.first != case_ids.second &&
+                                   (!generic_side || !contradicted_side.empty()) &&
+                                   !same_timing_body && !same_can_diameter) ||
+                                  pads_differ))) {
                 out["footprint"] = "different_case";
                 params.push_back({{"name", "footprint"}, {"verdict", WARN}});
                 demote();
@@ -6300,6 +6314,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                               (contradicted_side == "original" ? *s_body : *o_body) +
                               " body; the " + contradicted_side + "'s record states " + db + ")";
                 }
+                if (pads_differ)
+                    bodies += " — " + std::to_string(*o_pads) + " pads against " +
+                              std::to_string(*s_pads) + " (the pad counts both case strings state)";
                 notes.push_back("different package/case (" + oc + " -> " + sc + ")" + bodies +
                                 " — different land pattern; a substitute to re-lay-out, not a "
                                 "drop-in (verify pads/pinout)");

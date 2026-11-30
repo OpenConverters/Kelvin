@@ -151,6 +151,38 @@ json capacitor_spec(const json& r) {
     return s;
 }
 
+// web/src/crossref.js XREF timing spec().
+json timing_spec(const json& r) {
+    json s = base(r);
+    s["subtype"] = r.value("device_type", "");
+    s["technology"] = r.value("technology", "");
+    s["device_type"] = r.value("device_type", "");
+    s["frequency"] = num_at(r, "frequency");
+    s["frequency_range_min"] = num_at(r, "frequency_min");
+    s["frequency_range_max"] = num_at(r, "frequency_max");
+    s["load_capacitance"] = num_at(r, "load_capacitance");
+    s["load_capacitance_pF"] = r.contains("load_capacitance") && r["load_capacitance"].is_number()
+                                   ? json(r["load_capacitance"].get<double>() * 1e12)
+                                   : json(nullptr);
+    s["built_in_capacitance"] = num_at(r, "built_in_capacitance");
+    s["esr"] = num_at(r, "esr");
+    s["output_type"] = str_or_null(r, "output_type");
+    s["mode"] = str_or_null(r, "mode");
+    s["enable_function"] = str_or_null(r, "enable_function");
+    s["supply_min_V"] = num_at(r, "vsupply_min");
+    s["supply_max_V"] = num_at(r, "vsupply_max");
+    s["current_consumption"] = num_at(r, "current_consumption");
+    s["tolerance_ppm"] = r.contains("frequency_tolerance") && r["frequency_tolerance"].is_number()
+                             ? json(r["frequency_tolerance"].get<double>() * 1e6)
+                             : json(nullptr);
+    s["stability_ppm"] = r.contains("frequency_stability") && r["frequency_stability"].is_number()
+                             ? json(r["frequency_stability"].get<double>() * 1e6)
+                             : json(nullptr);
+    s["temp_min_C"] = raw(r, "temp_min_c");
+    s["temp_max_C"] = raw(r, "temp_max_c");
+    return s;
+}
+
 // mpn -> browse row, from a shard written to disk and read back.
 template <class Build, class Read>
 std::map<std::string, json> rows_of(const std::string& fixture, Build build, Read read) {
@@ -331,4 +363,48 @@ TEST_CASE("ABT #2677: same-diameter snap-in cans are not a different land patter
     const json* c30 = cand(r, "MAL225933681E3");
     REQUIRE(c30 != nullptr);
     CHECK(c30->value("footprint", "") == "different_case");
+}
+
+// ABT #2680: a crystal case string of the 'N-SMD' form states its pad count. ABM3BN
+// "5032 4-SMD" against 7A-24.000MAHE-T "2-SMD, No Lead" (no dimensions on record) was footprint
+// 'unverified' with only "mechanical dimensions unavailable", ranked first. Both state a pad
+// count and they differ: a different case, WARN plus the established-mismatch penalty
+// (minor_review), not FAIL (owner 2026-11-30). Verbatim records:
+// tests/fixtures/qarlos_2680_timing_pad_count.ndjson.
+TEST_CASE("ABT #2680: a stated pad count that differs is a different case",
+          "[qarlos][crossref][timing][footprint][abt2680]") {
+    using kelvin::crossref::timing_case_pad_count;
+    CHECK(timing_case_pad_count("5032 4-SMD") == 4);
+    CHECK(timing_case_pad_count("2-SMD, No Lead") == 2);
+    CHECK(timing_case_pad_count("3225 2-SMD") == 2);
+    CHECK_FALSE(timing_case_pad_count("SMD").has_value());
+    CHECK_FALSE(timing_case_pad_count("HC-49/US").has_value());
+    CHECK_FALSE(timing_case_pad_count("4-SMD 2-SMD").has_value());
+
+    const auto rows = rows_of("qarlos_2680_timing_pad_count.ndjson",
+                              [](const std::string& p) { return kelvin::build_timing_shard(p); },
+                              [](const std::string& p) { return kelvin::read_timing_shard(p); });
+    // Premise: the substitute states no dimensions; both state a pad count.
+    CHECK(row(rows, "ABM3BN-24.000MHZ-12-D4Y-T").value("caseCode", "") == "5032 4-SMD");
+    CHECK(row(rows, "7A-24.000MAHE-T").value("caseCode", "") == "2-SMD, No Lead");
+    CHECK(num_at(row(rows, "7A-24.000MAHE-T"), "lengthM").is_null());
+    const json orig = timing_spec(row(rows, "ABM3BN-24.000MHZ-12-D4Y-T"));
+    const json r = kelvin::crossref::cross_reference(
+        "timeBase", orig,
+        json::array({timing_spec(row(rows, "7A-24.000MAHE-T")),
+                     timing_spec(row(rows, "7M-24.000MAHE-T"))}));
+    const json* c = cand(r, "7A-24.000MAHE-T");
+    REQUIRE(c != nullptr);
+    INFO(c->dump(1));
+    CHECK(c->value("footprint", "") == "different_case");
+    CHECK(verdict_of(*c, "footprint") == "warn");
+    CHECK(c->value("grade", "") == "minor_review");
+    CHECK(has_note(*c, "different package/case (5032 4-SMD -> 2-SMD, No Lead)"));
+    CHECK(has_note(*c, "4 pads against 2"));
+    CHECK_FALSE(has_note(*c, "mechanical dimensions unavailable"));
+    // Control: 7M (4-SMD, stated 3.2 x 2.5 mm) keeps its different-case FAIL (area 2x).
+    const json* m = cand(r, "7M-24.000MAHE-T");
+    REQUIRE(m != nullptr);
+    CHECK(m->value("footprint", "") == "different_case");
+    CHECK(verdict_of(*m, "footprint") == "fail");
 }
