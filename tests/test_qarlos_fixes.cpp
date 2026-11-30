@@ -9934,3 +9934,83 @@ TEST_CASE("ABT #2683: TPSMA / TPSMB / TPSMC / TPSMD polarity decodes",
     CHECK(r["candidates"][0]["mpn"] == "1.5SMC47CA-E3/57T");
 }
 
+
+// ABT #2649 (owner decision 2026-11-30): the missing-junction-capacitance consequence (original
+// states Cj, substitute does not: FAIL penalty, capped at major_review) is skipped for POWER
+// diodes only. A Schottky original counts as power only when its own rated If(AV) is stated and
+// above 0.5 A (kDiodeCjPowerSchottkyMinIfAvg); at or below it (BAS70JW, md10) the cap stays.
+// Verbatim live records (tests/fixtures/qarlos_2649_diode_cj_tech.ndjson).
+namespace {
+json abt2649_spec(const std::string& mpn) {
+    static const json rows = [] {
+        auto sh = kelvin::build_diode_shard(std::string(KELVIN_TEST_DIR) +
+                                            "/fixtures/qarlos_2649_diode_cj_tech.ndjson");
+        return kelvin::browse::browse_rows(sh, json{{"limit", 100}})["rows"];
+    }();
+    for (const auto& x : rows)
+        if (x["mpn"] == mpn) return diode_spec(x);
+    FAIL("fixture row missing: " << mpn);
+    return json();
+}
+}  // namespace
+
+// The Qarlos case (seed 95939696): Central CMSH1-20M (20 V / 1 A Schottky, SMA, Cj 42 pF) against
+// Vishay SS12 (same SMA land, no Cj on record) and the onsemi SOD-123FL Schottkys SS19FA /
+// S110FA / S110FP / S115FA / S115FP (Cj stated, different land, Vrrm 4.5-7.5x).
+TEST_CASE("ABT #2649: a 1 A Schottky original does not cap a substitute's missing Cj",
+          "[qarlos][crossref][diode][abt2649]") {
+    const json orig = abt2649_spec("CMSH1-20M");
+    const json ss12 = abt2649_spec("SS12");
+    // Premise: a Schottky original rated above 0.5 A stating Cj; a same-land substitute
+    // whose record states none.
+    REQUIRE(orig["technology"] == "schottky");
+    REQUIRE(orig["if_avg"].get<double>() > 0.5);
+    REQUIRE(orig["junction_capacitance"].is_number());
+    REQUIRE(ss12["junction_capacitance"].is_null());
+    json cands = json::array({ss12});
+    for (const char* m : {"SS19FA", "S110FA", "S110FP", "S115FA", "S115FP"}) {
+        cands.push_back(abt2649_spec(m));
+        REQUIRE(cands.back()["junction_capacitance"].is_number());
+    }
+    const json r = kelvin::crossref::cross_reference("diode", orig, cands);
+    REQUIRE(r["candidates"].size() == 6);
+    const json& top = r["candidates"][0];
+    CHECK(top["mpn"] == "SS12");
+    CHECK(verdict_of(top, "junction_capacitance") == "unverified");
+    CHECK(top["grade"] != "major_review");
+    CHECK(top["penalty"].get<double>() < 1.0);
+    CHECK(has_note(top, "the original states 42 pF; a secondary rating for a schottky original"));
+}
+
+// Both sides of the 0.5 A threshold against ONE substitute on the same SOD-123F land: Nexperia
+// PMEG2010AEH-Q (20 V / 1 A Schottky, no Cj on record). PMEG2010AEH (1 A, Cj 70 pF) is a power
+// Schottky: noted only. PMEG2005EH (0.5 A, Cj 80 pF) is at the threshold: the cap stays.
+TEST_CASE("ABT #2649: a Schottky original at or below 0.5 A If(AV) keeps the missing-Cj cap",
+          "[qarlos][crossref][diode][abt2649]") {
+    const json sub = abt2649_spec("PMEG2010AEH-Q");
+    REQUIRE(sub["junction_capacitance"].is_null());
+
+    const json above = abt2649_spec("PMEG2010AEH");
+    REQUIRE(above["technology"] == "schottky");
+    REQUIRE(above["if_avg"].get<double>() > 0.5);
+    REQUIRE(above["junction_capacitance"].is_number());
+    const json ra = kelvin::crossref::cross_reference("diode", above, json::array({sub}));
+    REQUIRE(ra["candidates"].size() == 1);
+    const json& ca = ra["candidates"][0];
+    CHECK(verdict_of(ca, "junction_capacitance") == "unverified");
+    CHECK(ca["grade"] != "major_review");
+    CHECK(ca["penalty"].get<double>() < 1.0);
+    CHECK(has_note(ca, "the original states 70 pF; a secondary rating for a schottky original"));
+
+    const json at = abt2649_spec("PMEG2005EH");
+    REQUIRE(at["technology"] == "schottky");
+    REQUIRE(at["if_avg"].get<double>() == 0.5);
+    REQUIRE(at["junction_capacitance"].is_number());
+    const json rb = kelvin::crossref::cross_reference("diode", at, json::array({sub}));
+    REQUIRE(rb["candidates"].size() == 1);
+    const json& cb = rb["candidates"][0];
+    CHECK(verdict_of(cb, "junction_capacitance") == "unverified");
+    CHECK(cb["grade"] == "major_review");
+    CHECK(cb["penalty"].get<double>() >= 3.0);
+    CHECK(has_note(cb, "the original states 80 pF; confirm it from the datasheet before this swap"));
+}

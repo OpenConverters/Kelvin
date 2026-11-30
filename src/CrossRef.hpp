@@ -606,6 +606,30 @@ inline bool both_unknown_cap_applies(const std::string& cat, const std::string& 
     }
     return false;
 }
+// A diode original that states a junction capacitance, against a substitute whose record does
+// not: whether that carries the missing-required-data consequence (FAIL penalty, capped at
+// major_review) or is a secondary note only. Owner decision 2026-11-30 (ABT #2649): the cap and
+// penalty are skipped for POWER diodes only —
+//  * technology rectifier, fastRecovery, ultrafast, sicSchottky: skipped;
+//  * technology schottky: skipped only when the original's own rated average forward current
+//    If(AV) is stated and above kDiodeCjPowerSchottkyMinIfAvg; a Schottky rated at or below it,
+//    or with If(AV) unstated, is a small-signal part (BAS70JW, 70 mA) and keeps the cap;
+//  * every other technology (switching, esd, tvs, zener, pin, ...) and an unstated technology
+//    keeps the cap (no technology is assumed).
+// Read from the original's structured fields only (SAS part.subType, electrical.forwardCurrent),
+// never a name.
+// Owner decision 2026-11-30 (ABT #2649): a Schottky original rated above 0.5 A If(AV) is a power
+// Schottky, for which a missing Cj on the substitute is a secondary note, not a graded gap.
+inline constexpr double kDiodeCjPowerSchottkyMinIfAvg = 0.5;  // A
+inline bool diode_cj_missing_caps(const std::string& original_technology,
+                                  std::optional<double> original_if_avg) {
+    static const std::set<std::string> power_always{"rectifier", "fastRecovery", "ultrafast",
+                                                    "sicSchottky"};
+    if (power_always.count(original_technology)) return false;
+    if (original_technology == "schottky")
+        return !(original_if_avg && *original_if_avg > kDiodeCjPowerSchottkyMinIfAvg);
+    return true;
+}
 // The varistor energy rating (RAS electrical.energyAbsorption, 10/1000 us) as a hard gate
 // (owner 2026-11-15) applies only to the technologies that publish it: the disc / block
 // metal-oxide varistor (RAS part.technology 'metalOxide'). NOT a multilayer chip varistor
@@ -5183,7 +5207,11 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     //    with the missing-required-data consequence (FAIL penalty, capped at major_review) —
     //    a part whose capacitance may be 100x the original's is never a minor review. This
     //    is the one secondary electrical that keeps a cap: the owner kept it explicitly on
-    //    2026-11-12 (BAS70JW must not get 3 A / 10 A rectifiers as usable substitutes);
+    //    2026-11-12 (BAS70JW must not get 3 A / 10 A rectifiers as usable substitutes).
+    //    Scoped by the owner on 2026-11-30 (ABT #2649) to non-power originals
+    //    (diode_cj_missing_caps): for a rectifier / fast-recovery / ultrafast / SiC Schottky
+    //    original, or a Schottky rated above 0.5 A If(AV), it is UNVERIFIED with a note only,
+    //    like any secondary axis;
     //  * only the substitute states one: UNVERIFIED, nothing to hold it to.
     // Cj is stated AT a reverse bias (junction_capacitance_vr) and falls steeply with it, so
     // two values compare only on a common bias — the ESR / ripple frequency-basis rule
@@ -5344,12 +5372,20 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             }
         } else if (oc) {
             params.push_back({{"name", "junction_capacitance"}, {"verdict", UNVERIFIED}});
-            demote();
-            penalty += opt.gate_weight * kVerdictFailPenalty;
-            missing_required_data = true;
-            notes.push_back("substitute's record carries no junction capacitance — the "
-                            "original states " + pf(*oc) +
-                            "; confirm it from the datasheet before this swap");
+            if (diode_cj_missing_caps(str(original, "technology"), num(original, "if_avg"))) {
+                demote();
+                penalty += opt.gate_weight * kVerdictFailPenalty;
+                missing_required_data = true;
+                notes.push_back("substitute's record carries no junction capacitance — the "
+                                "original states " + pf(*oc) +
+                                "; confirm it from the datasheet before this swap");
+            } else {
+                notes.push_back("substitute's record carries no junction capacitance — the "
+                                "original states " + pf(*oc) +
+                                "; a secondary rating for a " + str(original, "technology") +
+                                " original, so it is noted, not graded — confirm it from the "
+                                "datasheet if the circuit depends on it");
+            }
         } else if (sc) {
             params.push_back({{"name", "junction_capacitance"}, {"verdict", UNVERIFIED}});
         }
