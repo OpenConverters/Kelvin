@@ -2084,7 +2084,20 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                 s_tech != "melf" &&
                                 !(both_sense && (o_tech == "currentSenseShunt" ||
                                                  s_tech == "currentSenseShunt"));
-        if (comparable && o_tech != s_tech) {
+        // metalFilm and thinFilm are two labels for ONE construction (ABT #2653): a metal-film
+        // resistor's element is a sputtered / evaporated metal (NiCr) thin film, and vendors file
+        // the same leaded part under either word (YAGEO's MF0207 metal films read "thinFilm"
+        // against SEI Stackpole's "metalFilm" RNMF). Calling the pair a different construction
+        // class claimed TCR, noise and stability differences the labels do not carry; the
+        // comparison is a PASS, with a note naming both labels. TCR, tolerance and the rest
+        // are still graded on their own rows.
+        auto film = [](const std::string& t) { return t == "metalFilm" || t == "thinFilm"; };
+        if (comparable && o_tech != s_tech && film(o_tech) && film(s_tech)) {
+            params.push_back({{"name", "technology"}, {"verdict", PASS}});
+            notes.push_back("resistor technology labelled " + o_tech + " on the original and " +
+                            s_tech + " on the substitute — the same metal thin-film "
+                            "construction under two vendor labels");
+        } else if (comparable && o_tech != s_tech) {
             params.push_back({{"name", "technology"}, {"verdict", WARN}});
             demote();
             penalty += opt.gate_weight * kVerdictWarnPenalty;
