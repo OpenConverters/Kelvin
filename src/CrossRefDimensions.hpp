@@ -1036,6 +1036,25 @@ inline std::string canonical_case_in(const std::vector<std::vector<std::string>>
 // asymmetric-lead 'TO247 4-pin (asymmetric leads)', 'TO-247-4 HC 8.8mm', Toshiba's
 // TO-247-4L(X), ST's HiP247-4, sTOLL, DPAK+, ThinDPAK, TO-220SIS each normalise to
 // themselves.
+// SOT-227 = SOT-227B = SOT-227B (miniBLOC) = ISOTOP (ABT #2673, owner 2026-11-30): one
+// isolated-baseplate, four-screw-terminal chassis outline under its vendors' names (Vishay
+// "SOT-227", IXYS / Littelfuse "SOT-227B" / "miniBLOC", ST and Microsemi "ISOTOP"; "SOT-227
+// (ISOTOP)" folds through the name+alias rule, the trademark sign through the normaliser).
+// IXYS's own IXTN200N10L2 datasheet (https://www.farnell.com/datasheets/3216279.pdf) prints
+// the package as "miniBLOC, SOT-227" and draws it as "SOT-227B (IXTN) Outline"; the IXYS
+// IXFN200N10P "SOT-227B (IXFN) Outline" (38.00-38.23 x 31.50-31.88 mm, mounting holes
+// 30.12-30.30 apart, terminals 14.91-15.11 apart, height 11.68-12.22) agrees within tolerance
+// with Vishay doc 95423 "SOT-227 Generation 2" (https://www.vishay.com/docs/95423/sot-227g2.pdf:
+// 37.80-38.30 x 31.50-32.10, 29.80-30.50, 14.90-15.20, 11.60-12.30) and ST's ISOTOP table
+// (STTH200W06TV1 datasheet: 37.80-38.20 x 31.50-31.70, 30.10-30.30, 14.90-15.10, 11.80-12.20).
+// IGBTs and BJTs inherit it through transistor_case_groups, diodes list it too. "SOT-227U"
+// and "SOT-227 not insulated" are other variants and stay themselves.
+// A function-local static, so a group table built during another TU's static initialisation
+// never copies it before it exists.
+inline const std::vector<std::string>& sot227_group() {
+    static const std::vector<std::string> g = {"SOT227", "SOT227B", "SOT227BMINIBLOC", "ISOTOP"};
+    return g;
+}
 inline const std::vector<std::vector<std::string>>& mosfet_case_groups() {
     static const std::vector<std::vector<std::string>> kGroups = {
         {"DPAK", "TO252", "TO252AA", "DPAK3", "TO2523", "PGTO2523"},
@@ -1050,7 +1069,8 @@ inline const std::vector<std::vector<std::string>>& mosfet_case_groups() {
         {"SOT223", "TO261", "TO261AA", "SOT2234", "TO2614"},
         {"SO8", "SOIC8"},
         {"SC70", "SOT323"},
-        {"TOLL", "TOLL8L", "HSOF8", "PGHSOF8"}};
+        {"TOLL", "TOLL8L", "HSOF8", "PGHSOF8"},
+        sot227_group()};
     return kGroups;
 }
 inline std::string canonical_mosfet_case(const std::string& s) {
@@ -1085,7 +1105,8 @@ inline const std::vector<std::vector<std::string>>& diode_case_groups() {
         {"DO213AB", "MELF"},     {"SOD80", "MINIMELF"},  {"DO219AB", "SMF"},
         {"DO219AC", "MICROSMF"}, {"DO219AD", "MICROSMP"}, {"DO220AA", "SMP"},
         {"DO215AA", "SMBG"},     {"DO215AB", "SMCG"},    {"DO221AC", "SLIMSMA"},
-        {"DO221BC", "SMPA"},     {"TO277A", "SMPC"},     {"TO263AC", "SMPD"}};
+        {"DO221BC", "SMPA"},     {"TO277A", "SMPC"},     {"TO263AC", "SMPD"},
+        sot227_group()};
     return kGroups;
 }
 // onsemi's "<name> LxW[xH][, pitchP]" form (see diode_case_groups above), for any group table:

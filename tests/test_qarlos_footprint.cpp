@@ -183,6 +183,19 @@ json timing_spec(const json& r) {
     return s;
 }
 
+// web/src/crossref.js XREF igbt spec().
+json igbt_spec(const json& r) {
+    json s = base(r);
+    s["vces"] = num_at(r, "vces_rated");
+    s["ic"] = num_at(r, "ic_continuous");
+    s["vce_sat"] = num_at(r, "vce_sat");
+    s["vce_sat_ic"] = num_at(r, "vce_sat_ic");
+    s["technology"] = r.value("technology", "");
+    s["rth_jc"] = num_at(r, "rth_jc");
+    s["tj_max"] = raw(r, "tj_max");
+    return s;
+}
+
 // mpn -> browse row, from a shard written to disk and read back.
 template <class Build, class Read>
 std::map<std::string, json> rows_of(const std::string& fixture, Build build, Read read) {
@@ -407,4 +420,51 @@ TEST_CASE("ABT #2680: a stated pad count that differs is a different case",
     REQUIRE(m != nullptr);
     CHECK(m->value("footprint", "") == "different_case");
     CHECK(verdict_of(*m, "footprint") == "fail");
+}
+
+// ABT #2673: SOT-227, SOT-227B (IXYS / Littelfuse "miniBLOC"), ISOTOP (ST) and "SOT-227
+// (ISOTOP)" name one outline, so IXYN200N65B5 "SOT-227B" against VS-GT250SA60S "SOT-227" was a
+// "different land pattern" while IXYN140N120A4 "SOT227" fitted. Evidence (owner condition):
+//  - IXYS IXTN200N10L2 datasheet (https://www.farnell.com/datasheets/3216279.pdf) prints the
+//    package as "miniBLOC, SOT-227" and its drawing as "SOT-227B (IXTN) Outline";
+//  - IXYS IXFN200N10P "SOT-227B (IXFN) Outline" (length 38.00-38.23, width 31.50-31.88, mounting
+//    holes 30.12-30.30 apart, terminals 14.91-15.11 apart, height 11.68-12.22 mm) against Vishay
+//    doc 95423 "SOT-227 Generation 2" (https://www.vishay.com/docs/95423/sot-227g2.pdf, the
+//    drawing VS-GT250SA60S's datasheet links: 37.80-38.30, 31.50-32.10, 29.80-30.50,
+//    14.90-15.20, 11.60-12.30 mm) and ST's ISOTOP table (STTH200W06TV1 datasheet, 37.80-38.20,
+//    31.50-31.70, 30.10-30.30, 14.90-15.10, 11.80-12.20 mm): the same outline within tolerance.
+// SOT-227U and "SOT-227 not insulated" stay separate. Verbatim records:
+// tests/fixtures/qarlos_2673_igbt_sot227.ndjson.
+TEST_CASE("ABT #2673: SOT-227 / SOT-227B / ISOTOP are one outline",
+          "[qarlos][crossref][igbt][footprint][abt2673]") {
+    using kelvin::crossref::case_identity;
+    for (const char* fam : {"igbt", "mosfet", "bjt", "diode"}) {
+        INFO(fam);
+        const std::string id = case_identity(fam, "SOT-227");
+        CHECK(case_identity(fam, "SOT227") == id);
+        CHECK(case_identity(fam, "SOT-227B") == id);
+        CHECK(case_identity(fam, "SOT-227B (minibloc)") == id);
+        CHECK(case_identity(fam, "ISOTOP") == id);
+        CHECK(case_identity(fam, "ISOTOP\xC2\xAE") == id);
+        CHECK(case_identity(fam, "SOT-227 (ISOTOP\xC2\xAE)") == id);
+        CHECK(case_identity(fam, "SOT-227U") != id);
+        CHECK(case_identity(fam, "SOT-227 not insulated") != id);
+    }
+    const auto rows = rows_of("qarlos_2673_igbt_sot227.ndjson",
+                              [](const std::string& p) { return kelvin::build_igbt_shard(p); },
+                              [](const std::string& p) { return kelvin::read_igbt_shard(p); });
+    CHECK(row(rows, "VS-GT250SA60S").value("caseCode", "") == "SOT-227");
+    CHECK(row(rows, "IXYN200N65B5").value("caseCode", "") == "SOT-227B");
+    const json orig = igbt_spec(row(rows, "VS-GT250SA60S"));
+    const json r = kelvin::crossref::cross_reference(
+        "igbt", orig,
+        json::array({igbt_spec(row(rows, "IXYN200N65B5")), igbt_spec(row(rows, "IXYN140N120A4"))}));
+    for (const char* mpn : {"IXYN200N65B5", "IXYN140N120A4"}) {
+        const json* c = cand(r, mpn);
+        REQUIRE(c != nullptr);
+        INFO(mpn << " " << notes_of(*c));
+        CHECK(c->value("footprint", "") == "fits");
+        CHECK(verdict_of(*c, "footprint") == "pass");
+        CHECK_FALSE(has_note(*c, "different land pattern"));
+    }
 }
