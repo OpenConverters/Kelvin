@@ -284,6 +284,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
             return {"electrical.outputCapacitance", "electrical.capacitanceMeasurementVds"};
         if (name == "vgs_threshold_max") return {"electrical.gateThresholdVoltage"};
         if (name == "vgs_max") return {"electrical.gateSourceVoltageMax"};
+        if (name == "tj_max") return {"thermal.junctionTemperatureMax"};
         if (name == "channel") return {"part.subType"};
         if (name == "technology") return {"part.technology"};
         if (name == "automotive_grade") return {"part.qualification"};
@@ -4612,9 +4613,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // (they used to cap at minor_review; see the table at the grade site). A stated shortfall
     // is still a FAIL from the table loop.
     // An analog operating range (owner 2026-11-21, B7 / B11: every subtype) and a varistor's
-    // (Qarlos r32/r33) take the same notes.
+    // (Qarlos r32/r33) take the same notes. A MOSFET's Tj max takes the diode's (ABT #2679).
     if (cat == "resistor" || cat == "magnetic" || cat == "chipBead" || cat == "diode" ||
-        cat == "varistor" || cat == "analog") {
+        cat == "varistor" || cat == "analog" || cat == "mosfet") {
         auto verdict_of = [&](const char* name) -> std::string {
             for (const auto& p : params)
                 if (p.value("name", "") == name) return p.value("verdict", "");
@@ -4692,7 +4693,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         // and the substitute's record does not is UNVERIFIED and noted like the operating
         // range above, with no demotion and no cap (Qarlos 2026-11-09, seeds 20575296 /
         // 20889483; secondary since the owner's rule of the same day).
-        if (cat == "diode" || cat == "igbt" || cat == "bjt") {
+        // MOSFETs take the same rule (ABT #2679).
+        if (cat == "diode" || cat == "igbt" || cat == "bjt" || cat == "mosfet") {
             const auto o_tj = num(original, "tj_max"), s_tj = num(cand, "tj_max");
             const std::string v = verdict_of("tj_max");
             if (v == FAIL && o_tj && s_tj) {

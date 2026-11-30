@@ -834,6 +834,12 @@ inline const std::vector<ParamSpec>& params_for(const std::string& category) {
         // A P-channel part is not a substitute for an N-channel one, whatever its ratings
         // (the ratings are magnitudes for both). Identity, so a mismatch rejects.
         {"channel", D::ExactMatch, 0.0, std::nullopt, false, false, nullptr},
+        // Maximum junction temperature (ABT #2679: NTMFS5C628NL, rated to 150 degC, took the
+        // 175 degC IQE022N06LM5CG as minor_review with no word about it). The diode / IGBT / BJT
+        // rule: the substitute must reach the original's Tj max with NO band (abs_tol 0) — the
+        // design's thermal margin was computed against it. Lower = FAIL, absent = UNVERIFIED
+        // (CrossRef.hpp names both temperatures, or the gap, in a note).
+        {"tj_max", D::Higher, 0.0, 0.0, false, false, nullptr},
     };
     static const std::vector<ParamSpec> kDiode = {
         {"vf", D::Lower, 1.2, std::nullopt, false, false, nullptr},

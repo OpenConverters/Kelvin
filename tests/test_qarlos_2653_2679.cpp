@@ -270,3 +270,74 @@ TEST_CASE("ABT #2665: assemblyType 'Shielded' is not extracted as a mount",
     CHECK(rows.at("HFBM075100S").value("mount", "") == "Chassis");
 }
 
+// ── ABT #2679: a MOSFET's maximum junction temperature is graded ─────────────
+namespace {
+// web/src/crossref.js XREF mosfet spec().
+json mosfet_spec(const json& r) {
+    json s = base(r);
+    s["vds"] = num_at(r, "vds_rated");
+    s["id"] = num_at(r, "id_continuous");
+    s["rds_on"] = num_at(r, "rds_on");
+    s["qg"] = num_at(r, "qg_total");
+    s["coss"] = num_at(r, "coss");
+    s["coss_vds"] = num_at(r, "coss_vds");
+    s["vgs_threshold_max"] = num_at(r, "vgs_threshold_max");
+    s["vgs_threshold_typ"] = num_at(r, "vgs_threshold_typ");
+    s["rds_on_vgs"] = num_at(r, "rds_on_vgs");
+    s["vgs_max"] = num_at(r, "vgs_max");
+    s["technology"] = r.value("technology", "");
+    s["qualification"] = r.value("qualification", "");
+    s["channel"] = str_or_null(r, "channel");
+    s["die_configuration"] = str_or_null(r, "die_configuration");
+    s["internal_connection"] = str_or_null(r, "internal_connection");
+    for (const char* k : {"ciss_curve", "coss_curve", "crss_curve", "rds_on_id_curve",
+                          "rds_on_tj_curve", "qg_curve", "id_ambient_curves"})
+        s[k] = raw(r, k);
+    s["tj_max"] = raw(r, "tj_max");
+    return s;
+}
+}  // namespace
+
+// Infineon IQE022N06LM5CG (Tj max 175 degC) against onsemi NTMFS5C628NL (150 degC) and Vishay
+// SiR580LDP (none stated). The MOSFET table never compared Tj max, so NTMFS5C628NL came back
+// minor_review with no word about a 25 degC lower absolute-maximum rating. The diode / IGBT /
+// BJT rule: lower = FAIL with both temperatures named, absent = UNVERIFIED and noted.
+TEST_CASE("ABT #2679: a lower MOSFET Tj max fails and is named; an unstated one is unverified",
+          "[qarlos-2679][crossref][mosfet]") {
+    const json rows = rows_by_mpn(kelvin::build_mosfet_shard(fixture("qarlos_2679_mosfet_tj.ndjson")));
+    REQUIRE(rows.size() == 3);
+    // Premise: the rows carry the records' Tj max.
+    REQUIRE(rows.at("IQE022N06LM5CG").value("tj_max", 0.0) == 175.0);
+    REQUIRE(rows.at("NTMFS5C628NL").value("tj_max", 0.0) == 150.0);
+    REQUIRE(rows.at("SiR580LDP")["tj_max"].is_null());
+
+    const json r = kelvin::crossref::cross_reference(
+        "mosfet", mosfet_spec(rows.at("IQE022N06LM5CG")),
+        json::array({mosfet_spec(rows.at("NTMFS5C628NL")), mosfet_spec(rows.at("SiR580LDP"))}));
+    const json* nt = cand(r, "NTMFS5C628NL");
+    REQUIRE(nt != nullptr);
+    {
+        INFO(nt->dump(1));
+        CHECK(verdict_of(*nt, "tj_max") == "fail");
+        CHECK(has_note(*nt, "lower maximum junction temperature: the substitute is rated to +150 "
+                            "degC against the original's +175 degC"));
+        CHECK(nt->value("grade", "") != "drop_in");
+        CHECK(nt->value("grade", "") != "minor_review");
+        CHECK(nt->value("direction", "") != "upgrade");
+    }
+    const json* sir = cand(r, "SiR580LDP");
+    REQUIRE(sir != nullptr);
+    {
+        INFO(sir->dump(1));
+        CHECK(verdict_of(*sir, "tj_max") == "unverified");
+        CHECK(has_note(*sir, "the original's maximum junction temperature is +175 degC; the "
+                             "substitute's record states none"));
+    }
+    // The mirror: a 175 degC substitute for the 150 degC original passes the row.
+    const json back = kelvin::crossref::cross_reference(
+        "mosfet", mosfet_spec(rows.at("NTMFS5C628NL")),
+        json::array({mosfet_spec(rows.at("IQE022N06LM5CG"))}));
+    REQUIRE(back["candidates"].size() == 1);
+    CHECK(verdict_of(back["candidates"][0], "tj_max") == "pass");
+}
+

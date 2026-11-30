@@ -200,12 +200,16 @@ export const XREF = [
     // internal_connection (v22): halfBridge / independent / commonDrain, graded the same way (owner 2026-11-13).
     spec: (r) => ({ ...base(r), vds: nz(r.vds_rated), id: nz(r.id_continuous), rds_on: nz(r.rds_on), qg: nz(r.qg_total), coss: nz(r.coss), coss_vds: nz(r.coss_vds), vgs_threshold_max: nz(r.vgs_threshold_max), vgs_threshold_typ: nz(r.vgs_threshold_typ), rds_on_vgs: nz(r.rds_on_vgs), vgs_max: nz(r.vgs_max), technology: r.technology ?? '', qualification: r.qualification ?? '', channel: r.channel || null, die_configuration: r.die_configuration || null, internal_connection: r.internal_connection || null,
       // v22 (owner curve rule 2026-11-14): the measured curves and ambient ratings, as the row states them.
-      ciss_curve: r.ciss_curve ?? null, coss_curve: r.coss_curve ?? null, crss_curve: r.crss_curve ?? null, rds_on_id_curve: r.rds_on_id_curve ?? null, rds_on_tj_curve: r.rds_on_tj_curve ?? null, qg_curve: r.qg_curve ?? null, id_ambient_curves: r.id_ambient_curves ?? null }),
+      ciss_curve: r.ciss_curve ?? null, coss_curve: r.coss_curve ?? null, crss_curve: r.crss_curve ?? null, rds_on_id_curve: r.rds_on_id_curve ?? null, rds_on_tj_curve: r.rds_on_tj_curve ?? null, qg_curve: r.qg_curve ?? null, id_ambient_curves: r.id_ambient_curves ?? null,
+      // Maximum junction temperature (ABT #2679), graded like the diode's (kMosfet tj_max).
+      // Raw, NOT through nz(): 0 degC would be a stated value. Absent -> null.
+      tj_max: r.tj_max ?? null }),
     params: [
       { key: 'vds', label: 'Vds', row: 'vds_rated', unit: 'V' },
       { key: 'id', label: 'Id', row: 'id_continuous', unit: 'A' },
       { key: 'rds_on', label: 'Rds(on)', row: 'rds_on', unit: 'Ω' },
       { key: 'qg', label: 'Qg', row: 'qg_total', unit: 'C' },
+      { key: 'tj_max', label: 'Tj max', row: 'tj_max', unit: '°C' },
     ],
   },
   {
