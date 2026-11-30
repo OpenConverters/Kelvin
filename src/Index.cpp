@@ -185,6 +185,8 @@ constexpr char kCurveMagic[8] = {'K', 'E', 'L', 'V', 'C', 'R', 'V', '\1'};
 // v26 shipped.
 // v26 also carries a converter's signal-to-noise ratio and the input frequency it is specified at
 // (AnalogRow.snr_db / snr_frequency; AAS electrical.dynamics; ABT #2660), before v26 shipped.
+// v26 also carries a capacitor's rated endurance (CapacitorRow.lifetime_endurance; CAS
+// lifetime.lifetimeEndurance; ABT #2676), before v26 shipped.
 constexpr uint32_t kFormatVersion = 26;
 
 // Identity of the code that produces rows, so a cached shard can be recognised as
@@ -519,6 +521,7 @@ void row_io(Ar& ar, CapacitorRow& r) {
     ar.dbl(r.dissipation_factor);          // v22 (owner 2026-11-14, ESR from tan delta)
     ar.dbl(r.dissipation_factor_frequency);
     ar.dbl(r.height_max);                  // v25 (owner 2026-11-21, C8: stated maximum height)
+    ar.dbl(r.lifetime_endurance);          // v26 (ABT #2676: lifetime.lifetimeEndurance, h)
 }
 
 template <class Ar>

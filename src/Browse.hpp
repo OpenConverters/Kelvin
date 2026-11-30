@@ -156,6 +156,7 @@ inline const FieldTable<CapacitorRow>& fields<CapacitorRow>() {
          {"temp_min_c", &CapacitorRow::temp_min_c},
          {"temp_max_c", &CapacitorRow::temp_max_c},
          {"height_max", &CapacitorRow::height_max},
+         {"lifetime_endurance", &CapacitorRow::lifetime_endurance},
          {"body_length", &CapacitorRow::length_m},
          {"body_width", &CapacitorRow::width_m},
          {"body_height", &CapacitorRow::height_m}},

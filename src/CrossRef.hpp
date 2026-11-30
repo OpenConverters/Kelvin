@@ -305,6 +305,9 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "qualified_reliability") return {"part.qualifiedReliability"};
         if (name == "lead_form") return {"mechanical.shape"};
         if (name == "temp_max_C") return {"thermal.operatingTemperature", "thermal.temperature"};
+        if (name == "endurance_h")
+            return {"lifetime.lifetimeEndurance", "thermal.operatingTemperature",
+                    "thermal.temperature"};
         return {};
     }
     if (cat == "magnetic" || cat == "chipBead") {
@@ -3183,6 +3186,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     };
     // A converter's SNR on the input frequency it is specified at (ABT #2660).
     const bool snr_basis_unverified = cat == "analog" && basis_differs("snr_db", "snr_frequency");
+    // A capacitor's rated endurance on the rated (upper category) temperature (ABT #2676).
+    const bool endurance_basis_unverified =
+        cat == "capacitor" && basis_differs("endurance_h", "temp_max_C");
     // ── PARAM_SPECS verdicts (the shared Heaviside table) ────────────────────
     for (const ParamSpec& spec : params_for(cat)) {
         // The supply current (current_consumption, v22) is a supply parameter like the range:
@@ -3273,7 +3279,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                 (spec.key == "vce_sat" && vce_sat_basis_unverified) ||
                                 (spec.key == "hfe_min" && hfe_basis_unverified) ||
                                 (cat == "analog" && spec.key == "snr_db" &&
-                                 snr_basis_unverified);
+                                 snr_basis_unverified) ||
+                                (cat == "capacitor" && spec.key == "endurance_h" &&
+                                 endurance_basis_unverified);
         const bool work_v_basis = spec.key == "max_voltage_V" && work_v.applies;
         // A diode's breakdown grade is DERIVED, (Vz max - Vz min) / (Vz max + Vz min), from two
         // window figures the datasheet states to 0.1 V. Two 5 % TVS grades therefore come out
@@ -4729,6 +4737,47 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                           "record states none",
                           *o_snr);
             notes.push_back(std::string(b) + " — confirm it from the datasheet");
+        }
+    }
+    // A capacitor's rated endurance (endurance_h in kCapacitor; ABT #2676). A WARN / FAIL is
+    // already counted worse and penalised by the table loop; name both figures, the share of the
+    // original's life and the temperature they are rated at. Two figures at different rated
+    // temperatures (endurance_basis_unverified) are named with them; one the original states and
+    // the substitute's record does not is UNVERIFIED and noted, with no demotion and no cap.
+    if (cat == "capacitor") {
+        std::string v;
+        for (const auto& p : params)
+            if (p.value("name", "") == "endurance_h") v = p.value("verdict", "");
+        const auto o_h = num(original, "endurance_h"), s_h = num(cand, "endurance_h");
+        auto at = [&](const json& p) {
+            const auto t = num(p, "temp_max_C");
+            return t ? "at its " + degc(*t) + " degC rating"
+                     : std::string("at no stated rated temperature");
+        };
+        char b[256];
+        if (endurance_basis_unverified) {
+            std::snprintf(b, sizeof b,
+                          "rated endurance stated at different rated temperatures: the original "
+                          "%g h %s, the substitute %g h %s",
+                          *o_h, at(original).c_str(), *s_h, at(cand).c_str());
+            notes.push_back(std::string(b) +
+                            " — not directly comparable; confirm the substitute's life at the "
+                            "original's temperature from its datasheet");
+        } else if ((v == WARN || v == FAIL) && o_h && s_h) {
+            std::snprintf(b, sizeof b,
+                          "rated endurance %g h against the original's %g h (%.0f %% of its life",
+                          *s_h, *o_h, 100.0 * *s_h / *o_h);
+            const auto t = num(original, "temp_max_C");
+            notes.push_back(std::string(b) +
+                            (t ? ", both at " + degc(*t) + " degC)" : std::string(")")) +
+                            " — it reaches end of life sooner at the same voltage and hot-spot "
+                            "temperature; check the design's life target against it");
+        } else if (v == UNVERIFIED && o_h && !s_h) {
+            std::snprintf(b, sizeof b,
+                          "the original's rated endurance is %g h; the substitute's record states "
+                          "none",
+                          *o_h);
+            notes.push_back(std::string(b) + " — confirm its life from the datasheet");
         }
     }
     // A magnetic's SRF short of the original's (srf spec, CrossRefParams.hpp): name both

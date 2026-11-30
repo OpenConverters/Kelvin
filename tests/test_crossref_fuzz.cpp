@@ -85,6 +85,8 @@ json spec_for(const std::string& cat, const json& row) {
         o["dielectric_code"] = s("dielectric_code");
         // owner A11 (2026-11-21): synced with crossref.js — the stated maximum height (C8)
         o["height_max"] = num("height_max");
+        // v26 (ABT #2676): synced with crossref.js — the rated endurance
+        o["endurance_h"] = num("lifetime_endurance");
     } else if (cat == "resistor") {
         o["value_si"] = num("resistance"); o["power_rating"] = num("power_rating");
     } else if (cat == "magnetic") {

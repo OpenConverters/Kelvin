@@ -245,3 +245,161 @@ TEST_CASE("ABT #2660: SNR on different input frequencies is UNVERIFIED, counted 
         CHECK(has_note(c, "the substitute 86 dB at no stated input frequency"));
     }
 }
+
+
+// ABT #2676 (a capacitor's rated endurance). Real catalogue records, copied verbatim from the
+// live data into tests/fixtures/qarlos_2676_capacitor_endurance.ndjson.
+namespace {
+// web/src/crossref.js XREF capacitor spec().
+json capacitor_spec(const json& r) {
+    json s = base(r);
+    s["value_si"] = num_at(r, "capacitance");
+    s["voltage"] = num_at(r, "v_rated");
+    s["esr"] = num_at(r, "esr");
+    s["ripple_current"] = num_at(r, "ripple_current_rms");
+    s["technology"] = r.value("technology", "");
+    s["dielectric_code"] = r.value("dielectric_code", "");
+    s["family"] = r.value("family", "");
+    s["voltage_ac"] = num_at(r, "v_rated_ac");
+    s["esr_frequency"] = num_at(r, "esr_frequency");
+    s["temp_min_C"] = raw(r, "temp_min_c");
+    s["temp_max_C"] = raw(r, "temp_max_c");
+    s["ripple_current_frequency"] = num_at(r, "ripple_current_frequency");
+    s["ripple_current_temperature"] = raw(r, "ripple_current_temperature");
+    s["safety_class"] = str_or_null(r, "safety_class");
+    for (const char* k : {"esr_curve", "impedance_curve", "capacitance_frequency_curve",
+                          "esl_curve", "capacitance_bias_curve", "ripple_f_curve",
+                          "ripple_t_curve"})
+        s[k] = raw(r, k);
+    s["esr_from_curve"] = r.value("esr_from_curve", false);
+    s["capacitance_min"] = num_at(r, "capacitance_min");
+    s["capacitance_max"] = num_at(r, "capacitance_max");
+    s["lead_form"] = str_or_null(r, "lead_form");
+    s["qualified_spec"] = str_or_null(r, "qualified_spec");
+    s["qualified_grade"] = str_or_null(r, "qualified_grade");
+    s["qualified_failure_rate"] = raw(r, "qualified_failure_rate");
+    s["height_max"] = num_at(r, "height_max");
+    s["endurance_h"] = num_at(r, "lifetime_endurance");
+    return s;
+}
+
+const std::map<std::string, json>& capacitor_rows() {
+    static const std::map<std::string, json> rows = [] {
+        const std::string out = tmp_path("kelvin_test_2676_capacitor.kidx");
+        kelvin::write_shard(out, kelvin::build_capacitor_shard(
+                                     fixture_path("qarlos_2676_capacitor_endurance.ndjson")));
+        const auto sh = kelvin::read_capacitor_shard(out);
+        std::map<std::string, json> m;
+        const json b = kelvin::browse::browse_rows(sh, json{{"limit", 100}, {"curves", true}});
+        for (const auto& r : b.at("rows")) m[r.at("mpn").get<std::string>()] = r;
+        return m;
+    }();
+    return rows;
+}
+}  // namespace
+
+// ABT #2676. Cornell Dubilier 381EL681M250A032 (680 uF 250 V snap-in, -40..105 degC) states
+// lifetime.lifetimeEndurance 7000 h. Vishay 259 PHM-SI (MAL2259x3681E3) states 3000 h and 159
+// PUL-SI (MAL2159x3681E3) 5000 h, all rated to 105 degC. The endurance never reached the shard,
+// so all six came back 'equivalent' with no word about a part that lasts 43 % / 71 % as long.
+// Vishay MAL205923681E3 (10000 h, 105 degC) is longer-lived; MAL210213681E3 (10000 h) is rated
+// to 85 degC only, a different basis; KEMET PEH536SCG3680M3 states no endurance.
+TEST_CASE("ABT #2676: a capacitor's rated endurance is carried and graded, shorter = regression",
+          "[qarlos-2676][crossref][capacitor]") {
+    const auto& rows = capacitor_rows();
+    REQUIRE(rows.size() == 10);
+    // Premise: the shard row carries the record's endurance; an unstated one is null, never 0.
+    CHECK(rows.at("381EL681M250A032").value("lifetime_endurance", json()) == json(7000.0));
+    CHECK(rows.at("MAL225923681E3").value("lifetime_endurance", json()) == json(3000.0));
+    CHECK(rows.at("MAL215953681E3").value("lifetime_endurance", json()) == json(5000.0));
+    CHECK(rows.at("MAL205923681E3").value("lifetime_endurance", json()) == json(10000.0));
+    REQUIRE(rows.at("PEH536SCG3680M3").contains("lifetime_endurance"));
+    CHECK(rows.at("PEH536SCG3680M3")["lifetime_endurance"].is_null());
+    CHECK(rows.at("381EL681M250A032").value("temp_max_c", json()) == json(105.0));
+    CHECK(rows.at("MAL210213681E3").value("temp_max_c", json()) == json(85.0));
+
+    json cands = json::array();
+    for (const char* m : {"MAL225923681E3", "MAL225933681E3", "MAL225963681E3", "MAL225973681E3",
+                          "MAL215953681E3", "MAL215973681E3", "MAL205923681E3", "MAL210213681E3",
+                          "PEH536SCG3680M3"})
+        cands.push_back(capacitor_spec(rows.at(m)));
+    const json r = kelvin::crossref::cross_reference(
+        "capacitor", capacitor_spec(rows.at("381EL681M250A032")), cands);
+
+    // Shorter life at the same rated temperature: a FAIL, never 'upgrade' / 'equivalent'.
+    const std::map<std::string, std::string> shorter = {
+        {"MAL225923681E3", "rated endurance 3000 h against the original's 7000 h (43 % of its "
+                           "life, both at +105 degC)"},
+        {"MAL225933681E3", "rated endurance 3000 h against the original's 7000 h (43 %"},
+        {"MAL225963681E3", "rated endurance 3000 h against the original's 7000 h (43 %"},
+        {"MAL225973681E3", "rated endurance 3000 h against the original's 7000 h (43 %"},
+        {"MAL215953681E3", "rated endurance 5000 h against the original's 7000 h (71 % of its "
+                           "life, both at +105 degC)"},
+        {"MAL215973681E3", "rated endurance 5000 h against the original's 7000 h (71 %"}};
+    for (const auto& [m, note] : shorter) {
+        const json* c = cand(r, m);
+        REQUIRE(c != nullptr);
+        INFO(m << " " << c->value("direction", "") << " " << notes_of(*c));
+        CHECK(verdict_of(*c, "endurance_h") == "fail");
+        CHECK(c->value("direction", "") != "upgrade");
+        CHECK(c->value("direction", "") != "equivalent");
+        CHECK(has_note(*c, note));
+    }
+    // Longer life at the same rated temperature passes, no endurance note.
+    const json* longer = cand(r, "MAL205923681E3");
+    REQUIRE(longer != nullptr);
+    INFO("MAL205923681E3 " << notes_of(*longer));
+    CHECK(verdict_of(*longer, "endurance_h") == "pass");
+    CHECK_FALSE(has_note(*longer, "rated endurance"));
+    // A 3000 h part ranks below a 5000 h one, all else being the same series of cans.
+    const json* phm = cand(r, "MAL225923681E3");
+    REQUIRE(phm != nullptr);
+    CHECK(phm->value("penalty", 0.0) > longer->value("penalty", 0.0));
+
+    // A different rated temperature (85 vs 105 degC) is no common basis: UNVERIFIED, both named.
+    const json* hot = cand(r, "MAL210213681E3");
+    REQUIRE(hot != nullptr);
+    INFO("MAL210213681E3 " << notes_of(*hot));
+    CHECK(verdict_of(*hot, "endurance_h") == "unverified");
+    CHECK(has_note(*hot, "rated endurance stated at different rated temperatures: the original "
+                         "7000 h at its +105 degC rating, the substitute 10000 h at its +85 degC "
+                         "rating"));
+    CHECK_FALSE(has_note(*hot, "of its life"));
+
+    // The substitute states none: UNVERIFIED and named, not a pass and not a FAIL.
+    const json* none = cand(r, "PEH536SCG3680M3");
+    REQUIRE(none != nullptr);
+    INFO("PEH536SCG3680M3 " << notes_of(*none));
+    CHECK(verdict_of(*none, "endurance_h") == "unverified");
+    CHECK(has_note(*none, "the original's rated endurance is 7000 h; the substitute's record "
+                          "states none"));
+}
+
+// The basis rule (ABT #2676): neither record stating a rated temperature is a common basis, so
+// the two endurance figures are compared as stated; one stating it and the other not is not.
+TEST_CASE("ABT #2676: endurance with a rated temperature on one side only is UNVERIFIED",
+          "[qarlos-2676][crossref][capacitor]") {
+    const auto& rows = capacitor_rows();
+    json orig = capacitor_spec(rows.at("381EL681M250A032"));
+    json sub = capacitor_spec(rows.at("MAL225923681E3"));
+    auto run = [&] {
+        const json r = kelvin::crossref::cross_reference("capacitor", orig, json::array({sub}));
+        REQUIRE(r["candidates"].size() == 1);
+        return r["candidates"][0];
+    };
+    sub["temp_max_C"] = nullptr;
+    {
+        const json c = run();
+        INFO(notes_of(c));
+        CHECK(verdict_of(c, "endurance_h") == "unverified");
+        CHECK(has_note(c, "the substitute 3000 h at no stated rated temperature"));
+    }
+    orig["temp_max_C"] = nullptr;
+    {
+        const json c = run();
+        INFO(notes_of(c));
+        CHECK(verdict_of(c, "endurance_h") == "fail");
+        CHECK(has_note(c, "rated endurance 3000 h against the original's 7000 h (43 % of its "
+                          "life)"));
+    }
+}

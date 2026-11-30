@@ -651,6 +651,14 @@ struct CapacitorRow : RowBase {
     // value. A tantalum height read from a case designation is a maximum and is compared
     // against this (owner 2026-11-21, C8). v25, no version bump.
     double height_max = kNaN();
+    // v26 (ABT #2676): the rated endurance, CAS / PEAS lifetime.lifetimeEndurance (h): "rated
+    // endurance life in hours at rated conditions (voltage, temperature)". CAS has no field for
+    // the temperature it is rated at; the rated temperature the record states is its upper
+    // category temperature (temp_max_c), the basis the cross-reference compares it on. Not
+    // carried, Vishay 259 PHM-SI (3000 h) came back 'equivalent' for Cornell Dubilier
+    // 381EL681M250A032 (7000 h). 72,502 of the capacitor records state a positive figure
+    // (29,414 more state 0, which is no rating), 2026-11-30. NaN = not stated; never 0.
+    double lifetime_endurance = kNaN();
     bool is_production = false;
     // v23 (owner 2026-11-15): the measured curves live in the family's curve shard
     // (<family>.curves.kidx), not in the base shard; see CapacitorCurveSet and CurveSlot.

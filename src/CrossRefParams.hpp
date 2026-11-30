@@ -817,6 +817,14 @@ inline const std::vector<ParamSpec>& params_for(const std::string& category) {
         {"dielectric_code", D::ClassMatch, 0.0, std::nullopt, false, false, &dielectric_rank()},
         {"temp_max_C", D::Higher, 0.0, 5.0, false, false, nullptr},
         {"tolerance_pct", D::Lower, 2.0, std::nullopt, false, false, nullptr},
+        // The rated endurance (CAS lifetime.lifetimeEndurance, h; ABT #2676: Cornell Dubilier
+        // 381EL681M250A032, 7000 h, took Vishay 259 PHM-SI, 3000 h, as 'equivalent'). The
+        // rating band (ripple current, IFSM): equal or higher passes, down to 90 % warns, lower
+        // FAILs, counted as a regression. Compared only on a common basis, the rated (upper
+        // category) temperature: both state the same temperature or neither states one;
+        // otherwise UNVERIFIED with a note (CrossRef.hpp). One side unstated -> UNVERIFIED and
+        // noted, no demotion, no cap.
+        {"endurance_h", D::Higher, 0.9, std::nullopt, false, false, nullptr},
     };
     static const std::vector<ParamSpec> kMosfet = {
         {"rds_on", D::Lower, 1.5, std::nullopt, false, false, nullptr},
@@ -1203,6 +1211,7 @@ inline std::string param_label(const std::string& key) {
         {"bias_r2", "built-in base-emitter resistor R2"},
         {"surge_current", "non-repetitive surge current (IFSM)"},
         {"snr_db", "signal-to-noise ratio (SNR)"},
+        {"endurance_h", "rated endurance"},
     };
     for (const auto& [k, label] : kLabels)
         if (k == key) return label;

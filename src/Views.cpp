@@ -1772,6 +1772,10 @@ std::optional<CapacitorRow> extract_capacitor(const json& env) {
         if (auto v = end("minimum")) r.temp_min_c = *v;
         if (auto v = end("maximum")) r.temp_max_c = *v;
     }
+    // The rated endurance (v26, ABT #2676): lifetime.lifetimeEndurance in hours, as stated; a
+    // non-positive figure is no rating and stays unstated (29,414 records state 0).
+    if (const json* life = obj_get(*di, "lifetime"); life && life->is_object())
+        if (auto v = get_num(*life, "lifetimeEndurance"); pos(v)) r.lifetime_endurance = *v;
     r.technology = tech;
     auto status = get_str(*mi, "status");
     r.is_production = status.has_value() && *status == "production";

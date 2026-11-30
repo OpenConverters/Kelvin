@@ -128,13 +128,18 @@ export const XREF = [
       qualified_spec: r.qualified_spec || null, qualified_grade: r.qualified_grade || null,
       qualified_failure_rate: r.qualified_failure_rate ?? null,
       // v25 (owner 2026-11-21, C8): the body height's stated maximum (m); null unstated.
-      height_max: nz(r.height_max) }),
+      height_max: nz(r.height_max),
+      // v26 (ABT #2676): the rated endurance (h), graded higher-is-better on a common basis, the
+      // rated (upper category) temperature temp_max_C; null when unstated (UNVERIFIED in the
+      // ranker, never 0).
+      endurance_h: nz(r.lifetime_endurance) }),
     params: [
       { key: 'value', label: 'C', row: 'capacitance', unit: 'F' },
       { key: 'voltage', label: 'V rated', row: 'v_rated', unit: 'V' },
       { key: 'voltage_ac', label: 'V rated AC', row: 'v_rated_ac', unit: 'V' },
       { key: 'esr', label: 'ESR', row: 'esr', unit: 'Ω' },
       { key: 'ripple_current', label: 'I ripple', row: 'ripple_current_rms', unit: 'A' },
+      { key: 'endurance_h', label: 'endurance', row: 'lifetime_endurance', unit: 'h' },
     ],
   },
   {
