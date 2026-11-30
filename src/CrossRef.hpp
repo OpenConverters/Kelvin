@@ -1553,6 +1553,13 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // accuracy it exists for (AVTX-13-E-40.000MHZ-E05, +/-0.5 ppm -> ECS-TXO-25CSMV-400-AN-TR,
     // no stability on record; Qarlos r20 28744158). 'upgrade' / 'equivalent' -> 'unknown'.
     bool timing_accuracy_unweighed = false;
+    // A crystal's load capacitance stated by one record only (ABT #2656). CL is one of the
+    // timing family's hard-gate specs (web/src/crossref.js hardKeys) — a crystal oscillates on
+    // its marked frequency only AT its CL — so an unchecked CL takes the rule the other
+    // unverified hard gates take (hard_rating_unverified, zener_vz_unverified): capped at
+    // minor_review, never drop_in, and the direction 'unknown' (the magnetic_unweighed rule:
+    // 'upgrade' would claim the substitute is not behind on the axis the match turns on).
+    bool crystal_cl_unverified = false;
     // A magnetic's rated current stated by the original and absent from the substitute's
     // record (owner, 2026-11-13; precedent: capacitor ESR absent): the FAIL-sized penalty so
     // a part that states its rating ranks first, a note, the direction 'unknown' (as for the
@@ -7269,23 +7276,31 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         // AB308-12.000MHZ-18-R50-5, an 18 pF crystal, took ECS-120-S-5PX-TR, whose record states
         // none, with a bare UNVERIFIED load_capacitance_pF row and no word). The ceramic
         // resonator rule below for a one-sided built-in capacitance: UNVERIFIED (the table row
-        // already says so), a note naming the stated value, no cap and no penalty.
+        // already says so) and a note naming the stated value. CL is a hard-gate spec of the
+        // family, so since ABT #2656 (ECS-196-S-23A-EN-TR, no CL on record, took six 18 pF
+        // Abracon crystals as drop_in / upgrade) the one-sided case is capped at minor_review
+        // and its direction is 'unknown' (crystal_cl_unverified), like every other unverified
+        // hard gate; no penalty is added.
         if (o_cl.has_value() != s_cl.has_value()) {
-            char b[320];
+            char b[400];
             if (o_cl)
                 std::snprintf(b, sizeof b,
                               "the original is specified at a %g pF load capacitance; the "
                               "substitute's record states none, so whether it oscillates on "
-                              "frequency in the original's load network is unknown — confirm "
-                              "its load capacitance from the datasheet",
+                              "frequency in the original's load network is unknown — this "
+                              "hard-gate spec is UNVERIFIED, so the swap cannot be a drop-in; "
+                              "confirm its load capacitance from the datasheet",
                               *o_cl * 1e12);
             else
                 std::snprintf(b, sizeof b,
                               "the substitute is specified at a %g pF load capacitance; the "
-                              "original's record states none — confirm the original's load "
-                              "capacitance from its datasheet before this swap",
+                              "original's record states none — this hard-gate spec is "
+                              "UNVERIFIED, so the swap cannot be a drop-in; confirm the "
+                              "original's load capacitance from its datasheet before this swap",
                               *s_cl * 1e12);
             notes.push_back(b);
+            demote();
+            crystal_cl_unverified = true;
         }
     }
 
@@ -7923,6 +7938,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     //     2026-11-13, Y1; current_rating_one_sided)           primary    note, cap minor_review
     //   a HARD critical rating stated by the original only
     //     (owner 2026-11-15; hard_rating_unverified)          primary    note, cap minor_review
+    //   crystal load capacitance stated by one record only
+    //     (ABT #2656; crystal_cl_unverified)                  hard gate  note, cap minor_review,
+    //                                                                    direction 'unknown'
     //   chip-bead rated current, connector rated voltage,
     //     diode power dissipation                             primary    no cap*
     //   a primary RATING stated by the substitute and NOT by
@@ -7982,6 +8000,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                     hard_rating_unverified ||
                                     cable_core_unverified || turns_ratio_unstated_both ||
                                     zener_iz_unverified || zener_vz_unverified ||
+                                    crystal_cl_unverified ||
                                     !orig_unstated_primary.empty() ||
                                     !both_unstated_primary.empty() || cand_no_physical_data ||
                                     ac_rating_unverified || varistor_surge_waveform_unstated ||
@@ -8008,7 +8027,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // "mixed", which already carries one.
     out["direction"] = (cand_retracted || ((direction_blind || field_retraction_blind || orig_retracted_blind || isat_basis_blind || surge_blind ||
                                             current_basis_blind || !magnetic_unweighed.empty() ||
-                                            magnetic_rated_absent || timing_accuracy_unweighed) &&
+                                            magnetic_rated_absent || timing_accuracy_unweighed ||
+                                            crystal_cl_unverified) &&
                                            (dir == "upgrade" || dir == "equivalent")) ||
                             // Isat stated by neither record (owner, 2026-11-13): 'upgrade' and
                             // 'equivalent' would both claim the comparison the match turns on, so

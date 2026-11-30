@@ -151,3 +151,96 @@ TEST_CASE("ABT #2653: metalFilm vs thinFilm is the same film construction, not a
     CHECK(verdict_of(back["candidates"][0], "technology") == "pass");
 }
 
+// ── ABT #2656: an unverified crystal load capacitance is never drop_in ───────
+namespace {
+// web/src/crossref.js XREF timing spec().
+json timing_spec(const json& r) {
+    json s = base(r);
+    s["subtype"] = r.value("device_type", "");
+    s["technology"] = r.value("technology", "");
+    s["device_type"] = r.value("device_type", "");
+    s["frequency"] = num_at(r, "frequency");
+    s["frequency_range_min"] = num_at(r, "frequency_min");
+    s["frequency_range_max"] = num_at(r, "frequency_max");
+    s["load_capacitance"] = num_at(r, "load_capacitance");
+    s["load_capacitance_pF"] = r.contains("load_capacitance") && r["load_capacitance"].is_number()
+                                   ? json(r["load_capacitance"].get<double>() * 1e12)
+                                   : json(nullptr);
+    s["built_in_capacitance"] = num_at(r, "built_in_capacitance");
+    s["esr"] = num_at(r, "esr");
+    s["output_type"] = str_or_null(r, "output_type");
+    s["mode"] = str_or_null(r, "mode");
+    s["enable_function"] = str_or_null(r, "enable_function");
+    s["supply_min_V"] = num_at(r, "vsupply_min");
+    s["supply_max_V"] = num_at(r, "vsupply_max");
+    s["current_consumption"] = num_at(r, "current_consumption");
+    s["tolerance_ppm"] = r.contains("frequency_tolerance") && r["frequency_tolerance"].is_number()
+                             ? json(r["frequency_tolerance"].get<double>() * 1e6)
+                             : json(nullptr);
+    s["stability_ppm"] = r.contains("frequency_stability") && r["frequency_stability"].is_number()
+                             ? json(r["frequency_stability"].get<double>() * 1e6)
+                             : json(nullptr);
+    s["temp_min_C"] = raw(r, "temp_min_c");
+    s["temp_max_C"] = raw(r, "temp_max_c");
+    return s;
+}
+}  // namespace
+
+// ECS-196-S-23A-EN-TR (ECS, 19.6608 MHz quartz crystal) states no load capacitance; the Abracon
+// ABM2- / ABM3-19.6608MHZ crystals state 18 pF. CL is a hard-gate spec of the family (crossref.js
+// hardKeys; the original is reported unverified for it), yet every candidate came back
+// drop_in / upgrade with only an advisory note. The unverified-hard-gate rule (zener Vz,
+// one-sided hard ratings): capped at minor_review, direction not 'upgrade'.
+TEST_CASE("ABT #2656: a crystal whose load capacitance is stated on one side only is not drop_in",
+          "[qarlos-2656][crossref][timing]") {
+    const json rows = rows_by_mpn(kelvin::build_timing_shard(fixture("qarlos_2656_crystal_cl.ndjson")));
+    REQUIRE(rows.size() == 3);
+    // Premise: the original's row states no CL; the substitutes state 18 pF.
+    REQUIRE(rows.at("ECS-196-S-23A-EN-TR")["load_capacitance"].is_null());
+    REQUIRE(rows.at("ABM2-19.6608MHZ-D4Y-T").value("load_capacitance", 0.0) == 1.8e-11);
+    REQUIRE(rows.at("ABM3-19.6608MHZ-D2Y-T").value("load_capacitance", 0.0) == 1.8e-11);
+    REQUIRE(kelvin::crossref::is_passive_resonator(
+        rows.at("ECS-196-S-23A-EN-TR").value("technology", ""),
+        rows.at("ECS-196-S-23A-EN-TR").value("device_type", "")));
+
+    // crossref.js passes original_verified = false: a hard-gate spec (CL) is missing.
+    kelvin::crossref::Options opt;
+    opt.original_verified = false;
+    const json r = kelvin::crossref::cross_reference(
+        "timeBase", timing_spec(rows.at("ECS-196-S-23A-EN-TR")),
+        json::array({timing_spec(rows.at("ABM2-19.6608MHZ-D4Y-T")),
+                     timing_spec(rows.at("ABM3-19.6608MHZ-D2Y-T"))}),
+        opt);
+    for (const char* m : {"ABM2-19.6608MHZ-D4Y-T", "ABM3-19.6608MHZ-D2Y-T"}) {
+        const json* c = cand(r, m);
+        REQUIRE(c != nullptr);
+        INFO(m << " " << c->dump(1));
+        CHECK(c->value("status", "") != "no_substitute");
+        CHECK(verdict_of(*c, "load_capacitance_pF") == "unverified");
+        CHECK(c->value("grade", "") != "drop_in");
+        CHECK(c->value("direction", "") != "upgrade");
+        CHECK(c->value("direction", "") != "equivalent");
+        CHECK(has_note(*c, "the substitute is specified at a 18 pF load capacitance; the "
+                           "original's record states none — this hard-gate spec is UNVERIFIED"));
+    }
+
+    // The mirror (an 18 pF original, a substitute stating none) is capped the same way.
+    const json back = kelvin::crossref::cross_reference(
+        "timeBase", timing_spec(rows.at("ABM2-19.6608MHZ-D4Y-T")),
+        json::array({timing_spec(rows.at("ECS-196-S-23A-EN-TR"))}));
+    REQUIRE(back["candidates"].size() == 1);
+    const json& b = back["candidates"][0];
+    INFO(b.dump(1));
+    CHECK(b.value("status", "") != "no_substitute");
+    CHECK(b.value("grade", "") != "drop_in");
+    CHECK(has_note(b, "the original is specified at a 18 pF load capacitance; the substitute's "
+                      "record states none"));
+
+    // Both stating 18 pF: CL is no cap (ABM3 for ABM2).
+    const json same = kelvin::crossref::cross_reference(
+        "timeBase", timing_spec(rows.at("ABM2-19.6608MHZ-D4Y-T")),
+        json::array({timing_spec(rows.at("ABM3-19.6608MHZ-D2Y-T"))}));
+    REQUIRE(same["candidates"].size() == 1);
+    CHECK_FALSE(has_note(same["candidates"][0], "load capacitance"));
+}
+
