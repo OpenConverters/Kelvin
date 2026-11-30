@@ -9874,3 +9874,63 @@ TEST_CASE("ABT #2625: a zener is graded on Vz alone and an unverified Vz is neve
     CHECK(verdict_of(z, "vrrm") == "unverified");
     CHECK(z["grade"] != "drop_in");
 }
+
+// ABT #2683 (owner 2026-11-30): Littelfuse / Vishay TPSMA, TPSMB, TPSMC and TPSMD decode their
+// polarity with the SMxJ grade rule ("CA" bidirectional, "A" unidirectional); 2 of the 682 live
+// records state electrical.polarity. Verbatim live records
+// (tests/fixtures/qarlos_2683_tvs_tpsm.ndjson): Littelfuse TPSMC47CA / TPSMC47A, Vishay
+// 1.5SMC47A-E3/57T / 1.5SMC47CA-E3/57T.
+TEST_CASE("ABT #2683: TPSMA / TPSMB / TPSMC / TPSMD polarity decodes",
+          "[qarlos][crossref][diode][abt2683]") {
+    using kelvin::crossref::TvsPolarity;
+    using kelvin::crossref::tvs_polarity_from_mpn;
+    CHECK(tvs_polarity_from_mpn("TPSMC47CA") == TvsPolarity::Bi);
+    CHECK(tvs_polarity_from_mpn("TPSMC47A") == TvsPolarity::Uni);
+    CHECK(tvs_polarity_from_mpn("TPSMA100CA-EVR") == TvsPolarity::Bi);
+    CHECK(tvs_polarity_from_mpn("TPSMA10AHE3_B/H") == TvsPolarity::Uni);
+    CHECK(tvs_polarity_from_mpn("TPSMB10CA-VR") == TvsPolarity::Bi);
+    CHECK(tvs_polarity_from_mpn("TPSMD10A") == TvsPolarity::Uni);
+    CHECK(tvs_polarity_from_mpn("TPSMD10CA") == TvsPolarity::Bi);
+    // TPSMA6L (a letter after the standoff code) is not read.
+    CHECK(tvs_polarity_from_mpn("TPSMA6L9.0CA") == TvsPolarity::Unknown);
+    CHECK(tvs_polarity_from_mpn("TPSMA6L10A") == TvsPolarity::Unknown);
+
+    auto sh = kelvin::build_diode_shard(std::string(KELVIN_TEST_DIR) +
+                                        "/fixtures/qarlos_2683_tvs_tpsm.ndjson");
+    const json rows = kelvin::browse::browse_rows(sh, json{{"limit", 10}})["rows"];
+    // The spec as crossref.js builds it, with the record's own polarity (empty when unstated).
+    auto spec = [&](const std::string& mpn) {
+        for (const auto& x : rows)
+            if (x["mpn"] == mpn) {
+                json s = diode_spec(x);
+                const std::string p = x.value("tvs_polarity", "");
+                s["tvs_polarity"] = p.empty() ? json(nullptr) : json(p);
+                return s;
+            }
+        FAIL("fixture row missing: " << mpn);
+        return json();
+    };
+    const json bi_orig = spec("TPSMC47CA"), uni_orig = spec("TPSMC47A");
+    const json uni = spec("1.5SMC47A-E3/57T"), bi = spec("1.5SMC47CA-E3/57T");
+    // Premise: no record states its polarity; the part numbers are all there is.
+    for (const json* s : {&bi_orig, &uni_orig, &uni, &bi}) REQUIRE((*s)["tvs_polarity"].is_null());
+    auto one = [](const json& o, const json& c) {
+        const json r = kelvin::crossref::cross_reference("diode", o, json::array({c}));
+        REQUIRE(r["candidates"].size() == 1);
+        return r["candidates"][0];
+    };
+    // Bidirectional original: the uni substitute FAILS polarity, the bi one passes.
+    const json u = one(bi_orig, uni);
+    CHECK(verdict_of(u, "polarity") == "fail");
+    CHECK(has_note(u, "unidirectional substitute for a bidirectional original (the original "
+                      "decoded from its part number"));
+    CHECK(verdict_of(one(bi_orig, bi), "polarity") == "pass");
+    // Unidirectional original: the other way round.
+    CHECK(verdict_of(one(uni_orig, uni), "polarity") == "pass");
+    CHECK(verdict_of(one(uni_orig, bi), "polarity") == "fail");
+    // Ranked together, the uni part sits below the bi one for the bi original.
+    const json r = kelvin::crossref::cross_reference("diode", bi_orig, json::array({uni, bi}));
+    REQUIRE(r["candidates"].size() == 2);
+    CHECK(r["candidates"][0]["mpn"] == "1.5SMC47CA-E3/57T");
+}
+

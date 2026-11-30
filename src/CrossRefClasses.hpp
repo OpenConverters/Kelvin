@@ -758,7 +758,15 @@ inline TvsPolarity tvs_polarity_from_mpn(const std::string& mpn) {
     // TP5.0SMDJ / TP8.0SMDJ (Littelfuse, owner 2026-11-21): the SMDJ grade rule, "CA" bi,
     // "A" uni. TAS 33069cb: TP5.0SMDJ 21 ...A, 21 ...CA, 17 ...AS, 17 ...CAS; TP8.0SMDJ 10
     // ...CA; none of the 86 states electrical.polarity.
-    static const char* const kSeries[] = {"TP5.0SMDJ", "TP8.0SMDJ",
+    // TPSMA / TPSMB / TPSMC / TPSMD (Littelfuse, Vishay; owner 2026-11-30, ABT #2683): the
+    // SMxJ grade rule, "CA" bi, "A" uni — TPSMC47CA bi, TPSMC47A uni. Live catalogue (diode
+    // shard data of 2026-11-30): 682 records, 2 stating electrical.polarity (TPSMB A parts,
+    // "unidirectional", agreeing). Decoded: TPSMA 47 CA / 87 A (Littelfuse 47 / 47 -EVR,
+    // Vishay 40 AH), TPSMB 80 CA / 123 A, TPSMC 81 CA / 114 A, TPSMD 36 CA / 37 A; the 77
+    // TPSMA6L* (a 'L' after the standoff code) stop at the 'L' and stay UNKNOWN, never guessed.
+    // TPSMF / TPSMP are not decoded.
+    static const char* const kSeries[] = {"TP5.0SMDJ", "TP8.0SMDJ", "TPSMA", "TPSMB",
+                                          "TPSMC",     "TPSMD",
                                           "5.0SMDJ", "1.5SMC", "1.5SMB", "5KSMC", "1V5KE",
                                           "30KPA",   "20KPA",
                                           "15KPA",   "1.5KE",  "P4SMA",  "P6SMB", "P4KE",
