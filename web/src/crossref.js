@@ -553,7 +553,11 @@ export const XREF = [
       temp_min_C: r.temp_min_c ?? null,
       temp_max_C: r.temp_max_c ?? null,
       // A difference amplifier's fixed on-chip gain, V/V (owner 2026-11-21, B12): an identity.
-      fixed_gain: nz(r.fixed_gain) }),
+      fixed_gain: nz(r.fixed_gain),
+      // v26 (ABT #2660): a converter's signal-to-noise ratio (dB), graded higher-is-better, and
+      // the input frequency it is specified at (Hz), its basis. Null when unstated (UNVERIFIED
+      // in the ranker, never 0); the frequency raw, NOT through nz().
+      snr_db: nz(r.snr), snr_frequency: r.snr_frequency ?? null }),
     // For an ADC original the architecture is a hard key too, so an ADC that does not state it
     // is not a verified original (the FAE honesty rule); for a switch or a multiplexer the
     // configuration is. Other subtypes compare neither.
@@ -594,6 +598,7 @@ export const XREF = [
       { key: 'temp_min_C', label: 'T min', row: 'temp_min_c', unit: '°C' },
       { key: 'temp_max_C', label: 'T max', row: 'temp_max_c', unit: '°C' },
       { key: 'fixed_gain', label: 'G', row: 'fixed_gain', unit: 'V/V' },
+      { key: 'snr_db', label: 'SNR', row: 'snr', unit: 'dB' },
     ],
   },
   {

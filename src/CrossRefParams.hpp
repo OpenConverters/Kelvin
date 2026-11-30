@@ -1056,6 +1056,14 @@ inline const std::vector<ParamSpec>& params_for(const std::string& category) {
         // one record only it is UNVERIFIED, noted and capped at minor_review
         // (analog_primary_axis). Compared for a difference-amplifier original only.
         {"fixed_gain", D::ExactMatch, kRepresentationEpsilon, std::nullopt, false, false, nullptr},
+        // A converter's signal-to-noise ratio (AAS electrical.dynamics.signalToNoiseRatio, dB;
+        // ABT #2660: ADS8684, 92 dB, took AD7655, 86 dB, as an 'upgrade' on sample rate alone).
+        // The family's dB band (CMRR above): equal or higher passes, up to 6 dB lower warns,
+        // more FAILs; a WARN / FAIL counts as a regression. Compared only on a common basis,
+        // the input frequency it is specified at: both state the same frequency or neither
+        // states one; otherwise UNVERIFIED with a note (CrossRef.hpp). One side unstated ->
+        // UNVERIFIED and noted, no demotion, no cap.
+        {"snr_db", D::Higher, 0.0, 6.0, false, false, nullptr},
     };
     static const std::vector<ParamSpec> kTimeBase = {
         {"subtype", D::ExactMatch, 0.0, std::nullopt, false, true, nullptr},
@@ -1194,6 +1202,7 @@ inline std::string param_label(const std::string& key) {
         {"bias_r1", "built-in base resistor R1"},
         {"bias_r2", "built-in base-emitter resistor R2"},
         {"surge_current", "non-repetitive surge current (IFSM)"},
+        {"snr_db", "signal-to-noise ratio (SNR)"},
     };
     for (const auto& [k, label] : kLabels)
         if (k == key) return label;

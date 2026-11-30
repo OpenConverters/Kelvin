@@ -183,6 +183,8 @@ constexpr char kCurveMagic[8] = {'K', 'E', 'L', 'V', 'C', 'R', 'V', '\1'};
 // v26 also carries, on EVERY family's row, whether all of the record's provenance is
 // 'inferredNotVerified' (RowBase.provenance_inferred_only; owner 2026-11-29, ABT #2608), before
 // v26 shipped.
+// v26 also carries a converter's signal-to-noise ratio and the input frequency it is specified at
+// (AnalogRow.snr_db / snr_frequency; AAS electrical.dynamics; ABT #2660), before v26 shipped.
 constexpr uint32_t kFormatVersion = 26;
 
 // Identity of the code that produces rows, so a cached shard can be recognised as
@@ -665,6 +667,8 @@ void row_io(Ar& ar, AnalogRow& r) {
     ar.dbl(r.temp_min_c);            // v25 (owner 2026-11-21, B7)
     ar.dbl(r.temp_max_c);            // v25 (owner 2026-11-21, B7)
     ar.dbl(r.fixed_gain);            // v25 (owner 2026-11-21, B12)
+    ar.dbl(r.snr_db);                // v26 (ABT #2660: electrical.dynamics.signalToNoiseRatio)
+    ar.dbl(r.snr_frequency);         // v26 (ABT #2660: dynamics.measurementFrequency)
     ar.boolean(r.is_production);
 }
 

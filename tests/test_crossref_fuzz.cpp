@@ -107,6 +107,8 @@ json spec_for(const std::string& cat, const json& row) {
         o["isolation_duration_s"] = num("isolation_duration_s");
         o["temp_min_C"] = raw("temp_min_c"); o["temp_max_C"] = raw("temp_max_c");
         o["fixed_gain"] = num("fixed_gain");
+        // v26 (ABT #2660): synced with crossref.js — the SNR and its input frequency (raw)
+        o["snr_db"] = num("snr"); o["snr_frequency"] = raw("snr_frequency");
     } else if (cat == "igbt") {
         // web/src/crossref.js XREF igbt (owner 2026-11-15)
         o["vces"] = num("vces_rated"); o["ic"] = num("ic_continuous");

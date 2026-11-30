@@ -2934,6 +2934,14 @@ std::optional<AnalogRow> extract_analog(const json& env) {
             r.configuration = get_str(*elec, "switchConfiguration").value_or("");
         else if (node->subtype == "multiplexer")
             r.configuration = get_str(*elec, "multiplexerConfiguration").value_or("");
+        // A converter's SNR and the input frequency it is specified at (v26, ABT #2660): AAS
+        // converterDynamics electrical.dynamics, as stated. The frequency is the SNR's basis; a
+        // negative one is no frequency and stays unstated (the schema's minimum is 0).
+        if (const json* dyn = obj_get(*elec, "dynamics"); dyn && dyn->is_object()) {
+            set_if_pos(r.snr_db, get_num(*dyn, "signalToNoiseRatio"));
+            if (auto f = get_num(*dyn, "measurementFrequency"); f && *f >= 0.0)
+                r.snr_frequency = *f;
+        }
     }
     // Operating range (owner 2026-11-21, B7): read straight from the object, not through
     // set_if_pos: a cold limit is negative.

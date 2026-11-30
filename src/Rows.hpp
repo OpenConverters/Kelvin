@@ -953,6 +953,14 @@ struct AnalogRow : RowBase {
     // NaN when unstated or another subtype. Stated by all 37 difference-amplifier records
     // (2026-11-21: 0.2 / 0.5 / 1 / 2 / 10 / 14 / 20); none states a pin-selectable gainOptions set.
     double fixed_gain = kNaN();
+    // v26 (ABT #2660): a converter's signal-to-noise ratio, AAS converterDynamics
+    // electrical.dynamics.signalToNoiseRatio (dB), and the input frequency it is specified at
+    // (dynamics.measurementFrequency, Hz) — the basis two SNR figures are compared on. Not
+    // carried, AD7655 (86 dB) came back an 'upgrade' for ADS8684 (92 dB) on sample rate alone.
+    // 1,870 of the ADC records state the SNR, none the frequency (2026-11-30). NaN = not
+    // stated; never 0 and never a typical value.
+    double snr_db = kNaN();
+    double snr_frequency = kNaN();
     bool is_production = false;
 };
 

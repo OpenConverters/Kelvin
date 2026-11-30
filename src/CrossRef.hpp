@@ -417,6 +417,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "gain_max") return {"electrical.maximumGain"};
         if (name == "fixed_gain") return {"electrical.gain"};
         if (name == "isolation_voltage_V") return {"electrical.isolation"};
+        if (name == "snr_db") return {"electrical.dynamics"};
         if (name == "temp_min_C" || name == "temp_max_C") return kOpTemp;
         return {};
     }
@@ -3170,6 +3171,18 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             }
         }
     }
+    // A rating comparable only on a common basis (owner basis rule): two stated values are
+    // compared when both records state the same basis or neither states one; a basis stated by
+    // one record only, or two different ones, leaves the pair UNVERIFIED with a note, counted
+    // in neither direction. No conversion between bases is attempted.
+    auto basis_differs = [&](const char* key, const char* basis_key) {
+        if (!num(original, key) || !num(cand, key)) return false;
+        const auto ob = num(original, basis_key), sb = num(cand, basis_key);
+        if (!ob && !sb) return false;
+        return !(ob && sb && std::fabs(*ob - *sb) <= 1e-9 * std::max(std::fabs(*ob), 1.0));
+    };
+    // A converter's SNR on the input frequency it is specified at (ABT #2660).
+    const bool snr_basis_unverified = cat == "analog" && basis_differs("snr_db", "snr_frequency");
     // ── PARAM_SPECS verdicts (the shared Heaviside table) ────────────────────
     for (const ParamSpec& spec : params_for(cat)) {
         // The supply current (current_consumption, v22) is a supply parameter like the range:
@@ -3258,7 +3271,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                 (cat == "mosfet" && spec.key == "coss" && coss_basis_unverified) ||
                                 (cat == "diode" && spec.key == "vf" && vf_basis_unverified) ||
                                 (spec.key == "vce_sat" && vce_sat_basis_unverified) ||
-                                (spec.key == "hfe_min" && hfe_basis_unverified);
+                                (spec.key == "hfe_min" && hfe_basis_unverified) ||
+                                (cat == "analog" && spec.key == "snr_db" &&
+                                 snr_basis_unverified);
         const bool work_v_basis = spec.key == "max_voltage_V" && work_v.applies;
         // A diode's breakdown grade is DERIVED, (Vz max - Vz min) / (Vz max + Vz min), from two
         // window figures the datasheet states to 0.1 V. Two 5 % TVS grades therefore come out
@@ -4672,6 +4687,48 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                               *o_i);
                 notes.push_back(std::string(b) + " — confirm it from the datasheet");
             }
+        }
+    }
+    // A converter's signal-to-noise ratio (snr_db in kAnalog; ABT #2660). A WARN / FAIL is
+    // already counted worse and penalised by the table loop; name both figures and the gap. Two
+    // figures on different bases (snr_basis_unverified) are named with their frequencies; one
+    // the original states and the substitute's record does not is UNVERIFIED and noted, with no
+    // demotion and no cap.
+    if (cat == "analog") {
+        std::string v;
+        for (const auto& p : params)
+            if (p.value("name", "") == "snr_db") v = p.value("verdict", "");
+        const auto o_snr = num(original, "snr_db"), s_snr = num(cand, "snr_db");
+        auto at = [&](const json& p) {
+            const auto f = num(p, "snr_frequency");
+            if (!f) return std::string("at no stated input frequency");
+            char b[48];
+            std::snprintf(b, sizeof b, "at %g Hz", *f);
+            return std::string(b);
+        };
+        char b[256];
+        if (snr_basis_unverified) {
+            std::snprintf(b, sizeof b,
+                          "signal-to-noise ratio (SNR) stated on different bases: the original "
+                          "%g dB %s, the substitute %g dB %s",
+                          *o_snr, at(original).c_str(), *s_snr, at(cand).c_str());
+            notes.push_back(std::string(b) +
+                            " — not directly comparable; confirm the substitute's SNR at the "
+                            "original's input frequency from its datasheet");
+        } else if ((v == WARN || v == FAIL) && o_snr && s_snr) {
+            std::snprintf(b, sizeof b,
+                          "signal-to-noise ratio (SNR) %g dB against the original's %g dB "
+                          "(%.3g dB lower)",
+                          *s_snr, *o_snr, *o_snr - *s_snr);
+            notes.push_back(std::string(b) +
+                            " — a noisier conversion; check the design's noise and "
+                            "dynamic-range budget against it");
+        } else if (v == UNVERIFIED && o_snr && !s_snr) {
+            std::snprintf(b, sizeof b,
+                          "the original's signal-to-noise ratio (SNR) is %g dB; the substitute's "
+                          "record states none",
+                          *o_snr);
+            notes.push_back(std::string(b) + " — confirm it from the datasheet");
         }
     }
     // A magnetic's SRF short of the original's (srf spec, CrossRefParams.hpp): name both

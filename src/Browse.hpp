@@ -327,6 +327,8 @@ inline const FieldTable<AnalogRow>& fields<AnalogRow>() {
          {"temp_min_c", &AnalogRow::temp_min_c},
          {"temp_max_c", &AnalogRow::temp_max_c},
          {"fixed_gain", &AnalogRow::fixed_gain},
+         {"snr", &AnalogRow::snr_db},
+         {"snr_frequency", &AnalogRow::snr_frequency},
          {"body_length", &AnalogRow::length_m},
          {"body_width", &AnalogRow::width_m},
          {"body_height", &AnalogRow::height_m}},
