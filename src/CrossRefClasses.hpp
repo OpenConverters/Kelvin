@@ -1066,6 +1066,33 @@ inline std::string igbt_configuration_conflict(const std::string& original_case,
            "different board and heatsink layout, and " + ratings;
 }
 
+// The third state of the comparison above (ABT #2672): one side's case declares a power module
+// and the other side's case is neither a module outline nor a discrete one (declares_igbt_discrete:
+// "SOT-227", "SMPD", ...), so no conflict can be ESTABLISHED — but nothing establishes the same
+// configuration either. BSM150GB170DLCHOSA1 (case "Module") took the IXGN100N170 / IXGN200N170
+// SOT-227 parts as clean drop_in with no word about the switch configuration. The decision rests
+// on the two case fields only, never on a part number. Empty when no module is declared, when
+// both sides declare one, or when igbt_configuration_conflict already decides the pair.
+inline std::string igbt_configuration_unverified(const std::string& original_case,
+                                                 const std::string& substitute_case) {
+    const bool o_mod = declares_igbt_module(original_case);
+    const bool s_mod = declares_igbt_module(substitute_case);
+    if (o_mod == s_mod) return "";
+    if (o_mod ? declares_igbt_discrete(substitute_case) : declares_igbt_discrete(original_case))
+        return "";  // an established module <-> discrete conflict, not an unknown
+    if (o_mod)
+        return "the original is a multi-chip IGBT POWER MODULE (case '" + original_case +
+               "'); the substitute's case '" + substitute_case +
+               "' does not establish its switch configuration (single switch, half-bridge, "
+               "chopper ...) or a co-packed freewheel diode — UNVERIFIED; confirm both from the "
+               "datasheets before this swap";
+    return "this is a multi-chip IGBT POWER MODULE (case '" + substitute_case +
+           "'); the original's case '" + original_case +
+           "' does not establish its switch configuration (single switch, half-bridge, chopper "
+           "...) or a co-packed freewheel diode — UNVERIFIED; confirm both from the datasheets "
+           "before this swap";
+}
+
 // ── Quartz crystal load capacitance ──────────────────────────────────────────
 // A crystal does not have a frequency on its own: it has a frequency AT a
 // specified load capacitance. The board's load network (two capacitors plus

@@ -341,3 +341,66 @@ TEST_CASE("ABT #2679: a lower MOSFET Tj max fails and is named; an unstated one 
     CHECK(verdict_of(back["candidates"][0], "tj_max") == "pass");
 }
 
+// ── ABT #2672: a module original against a configuration-unknown case ────────
+namespace {
+// web/src/crossref.js XREF igbt spec().
+json igbt_spec(const json& r) {
+    json s = base(r);
+    s["vces"] = num_at(r, "vces_rated");
+    s["ic"] = num_at(r, "ic_continuous");
+    s["vce_sat"] = num_at(r, "vce_sat");
+    s["vce_sat_ic"] = num_at(r, "vce_sat_ic");
+    s["technology"] = r.value("technology", "");
+    s["rth_jc"] = num_at(r, "rth_jc");
+    s["tj_max"] = raw(r, "tj_max");
+    return s;
+}
+}  // namespace
+
+// Infineon BSM150GB170DLCHOSA1 states part.case / mechanical.case "Module" (1700 V / 150 A).
+// Littelfuse IXGN100N170 ("SOT-227") and IXYS IXGN200N170 ("SOT227") came back recommended /
+// drop_in with only a footprint note. A SOT-227 carries one IGBT die as often as not, so its case
+// declares neither a module nor a discrete (declares_igbt_discrete) and no conflict can be
+// established — but nothing establishes the module's switch configuration either. The decision
+// rests on the two case fields only: configuration UNVERIFIED, noted, capped below drop_in.
+TEST_CASE("ABT #2672: a module original against a SOT-227 IGBT is configuration-unverified",
+          "[qarlos-2672][crossref][igbt]") {
+    const json rows = rows_by_mpn(kelvin::build_igbt_shard(fixture("qarlos_2672_igbt_module.ndjson")));
+    REQUIRE(rows.size() == 3);
+    // Premise: the cases are the records' own.
+    REQUIRE(rows.at("BSM150GB170DLCHOSA1").value("caseCode", "") == "Module");
+    REQUIRE(rows.at("IXGN100N170").value("caseCode", "") == "SOT-227");
+    REQUIRE(rows.at("IXGN200N170").value("caseCode", "") == "SOT227");
+    REQUIRE(kelvin::crossref::declares_igbt_module("Module"));
+    REQUIRE_FALSE(kelvin::crossref::declares_igbt_module("SOT-227"));
+    REQUIRE_FALSE(kelvin::crossref::declares_igbt_discrete("SOT-227"));
+
+    const json r = kelvin::crossref::cross_reference(
+        "igbt", igbt_spec(rows.at("BSM150GB170DLCHOSA1")),
+        json::array({igbt_spec(rows.at("IXGN100N170")), igbt_spec(rows.at("IXGN200N170"))}));
+    for (const char* m : {"IXGN100N170", "IXGN200N170"}) {
+        const json* c = cand(r, m);
+        REQUIRE(c != nullptr);
+        INFO(m << " " << c->dump(1));
+        CHECK(verdict_of(*c, "configuration") == "unverified");
+        CHECK(c->value("grade", "") != "drop_in");
+        CHECK(c->value("status", "") != "recommended");
+        CHECK(has_note(*c, "the original is a multi-chip IGBT POWER MODULE (case 'Module'); the "
+                           "substitute's case '"));
+        CHECK(has_note(*c, "does not establish its switch configuration"));
+    }
+    // The mirror: a SOT-227 original against the module.
+    const json back = kelvin::crossref::cross_reference(
+        "igbt", igbt_spec(rows.at("IXGN100N170")),
+        json::array({igbt_spec(rows.at("BSM150GB170DLCHOSA1"))}));
+    REQUIRE(back["candidates"].size() == 1);
+    const json& b = back["candidates"][0];
+    INFO(b.dump(1));
+    CHECK(verdict_of(b, "configuration") == "unverified");
+    CHECK(b.value("grade", "") != "drop_in");
+    // Two SOT-227 parts: neither declares a module, so the configuration row stays silent.
+    const json two = kelvin::crossref::cross_reference(
+        "igbt", igbt_spec(rows.at("IXGN100N170")), json::array({igbt_spec(rows.at("IXGN200N170"))}));
+    REQUIRE(two["candidates"].size() == 1);
+    CHECK(verdict_of(two["candidates"][0], "configuration") == "");
+}

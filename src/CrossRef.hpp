@@ -2157,16 +2157,28 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // the bridge-rectifier treatment, field for field — a FAIL on the device class, the grade
     // capped at major_review, the footprint a different land pattern (Qarlos 2026-11-20,
     // NGTB35N65FL2WG -> DF100R07W1H5FPB53BPSA2).
+    // One side a declared module, the other's case neither a module nor a discrete outline
+    // (ABT #2672, igbt_configuration_unverified): the diode / MOSFET die-configuration rule for
+    // a configuration stated on one side only — UNVERIFIED, a note, the warn penalty, and the
+    // grade capped below drop_in (minor_review).
     bool igbt_class_conflict = false;
+    bool igbt_config_unverified = false;
     if (cat == "igbt") {
-        const std::string conflict =
-            igbt_configuration_conflict(str(original, "case_code"), str(cand, "case_code"));
+        const std::string o_case = str(original, "case_code"), s_case = str(cand, "case_code");
+        const std::string conflict = igbt_configuration_conflict(o_case, s_case);
         if (!conflict.empty()) {
             params.push_back({{"name", "configuration"}, {"verdict", FAIL}});
             demote();
             penalty += opt.gate_weight * kVerdictFailPenalty;
             notes.push_back(conflict);
             igbt_class_conflict = true;
+        } else if (const std::string gap = igbt_configuration_unverified(o_case, s_case);
+                   !gap.empty()) {
+            params.push_back({{"name", "configuration"}, {"verdict", UNVERIFIED}});
+            demote();
+            penalty += opt.gate_weight * kVerdictWarnPenalty;
+            notes.push_back(gap);
+            igbt_config_unverified = true;
         }
     }
     // A pre-biased ("digital", BRT / RET) transistor carries its base network inside: R1 in
@@ -8002,7 +8014,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                     hard_rating_unverified ||
                                     cable_core_unverified || turns_ratio_unstated_both ||
                                     zener_iz_unverified || zener_vz_unverified ||
-                                    crystal_cl_unverified ||
+                                    crystal_cl_unverified || igbt_config_unverified ||
                                     !orig_unstated_primary.empty() ||
                                     !both_unstated_primary.empty() || cand_no_physical_data ||
                                     ac_rating_unverified || varistor_surge_waveform_unstated ||
