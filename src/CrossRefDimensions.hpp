@@ -1514,7 +1514,7 @@ inline std::set<std::string> timing_case_body_tokens(const std::string& code) {
 inline bool timing_body_agrees(const std::string& body, std::optional<double> length_m,
                                std::optional<double> width_m) {
     if (!length_m || !width_m) return false;
-    constexpr double kTimingBodyTolMm = 0.2;
+    static constexpr double kTimingBodyTolMm = 0.2;
     const double l = std::stod(body.substr(0, 2)) / 10.0, w = std::stod(body.substr(2)) / 10.0;
     const double sl = *length_m * 1e3, sw = *width_m * 1e3;
     auto near = [](double a, double b) { return std::fabs(a - b) <= kTimingBodyTolMm; };
