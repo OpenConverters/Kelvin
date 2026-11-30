@@ -4626,8 +4626,12 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // is still a FAIL from the table loop.
     // An analog operating range (owner 2026-11-21, B7 / B11: every subtype) and a varistor's
     // (Qarlos r32/r33) take the same notes. A MOSFET's Tj max takes the diode's (ABT #2679).
+    // IGBTs and BJTs grade tj_max in their tables too, and the Tj-max note below always named
+    // them, but this block never admitted them, so their verdict came back with no word (found
+    // during ABT #2679). Their tables carry no other row the notes here read.
     if (cat == "resistor" || cat == "magnetic" || cat == "chipBead" || cat == "diode" ||
-        cat == "varistor" || cat == "analog" || cat == "mosfet") {
+        cat == "varistor" || cat == "analog" || cat == "mosfet" || cat == "igbt" ||
+        cat == "bjt") {
         auto verdict_of = [&](const char* name) -> std::string {
             for (const auto& p : params)
                 if (p.value("name", "") == name) return p.value("verdict", "");

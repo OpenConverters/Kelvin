@@ -404,3 +404,83 @@ TEST_CASE("ABT #2672: a module original against a SOT-227 IGBT is configuration-
     REQUIRE(two["candidates"].size() == 1);
     CHECK(verdict_of(two["candidates"][0], "configuration") == "");
 }
+
+// ── IGBT / BJT Tj max notes (dead note, found during ABT #2679) ──────────────
+namespace {
+// web/src/crossref.js XREF bjt spec().
+json bjt_spec(const json& r) {
+    json s = base(r);
+    s["vceo"] = num_at(r, "vceo_rated");
+    s["ic"] = num_at(r, "ic_continuous");
+    s["hfe_min"] = num_at(r, "hfe_min");
+    s["hfe_ic"] = num_at(r, "hfe_ic");
+    s["transition_frequency"] = num_at(r, "transition_frequency");
+    s["power_dissipation"] = num_at(r, "power_dissipation");
+    s["polarity"] = str_or_null(r, "polarity");
+    s["vce_sat"] = num_at(r, "vce_sat");
+    s["vce_sat_ic"] = num_at(r, "vce_sat_ic");
+    s["tj_max"] = raw(r, "tj_max");
+    s["technology"] = r.value("technology", "");
+    s["prebiased"] = r.contains("prebiased") && r["prebiased"].is_boolean() ? r["prebiased"]
+                                                                           : json(nullptr);
+    s["bias_r1"] = num_at(r, "bias_r1");
+    s["bias_r2"] = num_at(r, "bias_r2");
+    s["bias_r2_open"] = r.value("bias_r2_open", false) == true;
+    return s;
+}
+}  // namespace
+
+// kIgbt and kBjt grade tj_max like kDiode (lower = FAIL, absent = UNVERIFIED), and the note that
+// names both temperatures (or the gap) listed igbt and bjt — but sat inside a block that admitted
+// only resistor / magnetic / chipBead / diode / varistor / analog / mosfet, so for an IGBT or a
+// BJT the verdict came back with no word. Vishay VS-GT50LA65UF (175 degC) against GeneSiC
+// GB100XCP12-227 (150 degC) and IXYS IXBN75N170 (none stated), all SOT-227; Central CM5160
+// (200 degC) against onsemi MJE2955TG (150 degC) and NSV40200UW6T1G (none stated), all PNP.
+TEST_CASE("IGBT and BJT Tj max: a lower or unstated rating is named in a note",
+          "[tj-note-igbt-bjt][crossref][igbt][bjt]") {
+    {
+        const json rows =
+            rows_by_mpn(kelvin::build_igbt_shard(fixture("qarlos_tjnote_igbt.ndjson")));
+        REQUIRE(rows.size() == 3);
+        REQUIRE(rows.at("VS-GT50LA65UF").value("tj_max", 0.0) == 175.0);
+        REQUIRE(rows.at("GB100XCP12-227").value("tj_max", 0.0) == 150.0);
+        REQUIRE(rows.at("IXBN75N170")["tj_max"].is_null());
+        const json r = kelvin::crossref::cross_reference(
+            "igbt", igbt_spec(rows.at("VS-GT50LA65UF")),
+            json::array({igbt_spec(rows.at("GB100XCP12-227")), igbt_spec(rows.at("IXBN75N170"))}));
+        const json* lo = cand(r, "GB100XCP12-227");
+        REQUIRE(lo != nullptr);
+        INFO(lo->dump(1));
+        CHECK(verdict_of(*lo, "tj_max") == "fail");
+        CHECK(has_note(*lo, "lower maximum junction temperature: the substitute is rated to +150 "
+                            "degC against the original's +175 degC"));
+        const json* none = cand(r, "IXBN75N170");
+        REQUIRE(none != nullptr);
+        INFO(none->dump(1));
+        CHECK(verdict_of(*none, "tj_max") == "unverified");
+        CHECK(has_note(*none, "the original's maximum junction temperature is +175 degC; the "
+                              "substitute's record states none"));
+    }
+    {
+        const json rows = rows_by_mpn(kelvin::build_bjt_shard(fixture("qarlos_tjnote_bjt.ndjson")));
+        REQUIRE(rows.size() == 3);
+        REQUIRE(rows.at("CM5160").value("tj_max", 0.0) == 200.0);
+        REQUIRE(rows.at("MJE2955TG").value("tj_max", 0.0) == 150.0);
+        REQUIRE(rows.at("NSV40200UW6T1G")["tj_max"].is_null());
+        const json r = kelvin::crossref::cross_reference(
+            "bjt", bjt_spec(rows.at("CM5160")),
+            json::array({bjt_spec(rows.at("MJE2955TG")), bjt_spec(rows.at("NSV40200UW6T1G"))}));
+        const json* lo = cand(r, "MJE2955TG");
+        REQUIRE(lo != nullptr);
+        INFO(lo->dump(1));
+        CHECK(verdict_of(*lo, "tj_max") == "fail");
+        CHECK(has_note(*lo, "lower maximum junction temperature: the substitute is rated to +150 "
+                            "degC against the original's +200 degC"));
+        const json* none = cand(r, "NSV40200UW6T1G");
+        REQUIRE(none != nullptr);
+        INFO(none->dump(1));
+        CHECK(verdict_of(*none, "tj_max") == "unverified");
+        CHECK(has_note(*none, "the original's maximum junction temperature is +200 degC; the "
+                              "substitute's record states none"));
+    }
+}
