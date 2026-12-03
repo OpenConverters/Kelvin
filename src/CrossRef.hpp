@@ -6640,14 +6640,26 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                     "' / '" + sc + "') in different notation — the same body "
                                     "size; the pad layout is not established by the case "
                                     "strings");
-                else
+                else {
+                    // The parenthesis names what the dimension-named side states: its case
+                    // string, or, when it states none, the length and width that named the
+                    // body (ABT #2844: SXT11410EE38-27.120M, no case string, printed "()").
+                    const json& named = dims_named_side == "substitute" ? cand : original;
+                    std::string stated = dims_named_side == "substitute" ? sc : oc;
+                    if (stated.empty()) {
+                        char db[64];
+                        std::snprintf(db, sizeof db, "%g x %g mm", *num(named, "length_m") * 1e3,
+                                      *num(named, "width_m") * 1e3);
+                        stated = db;
+                    }
                     notes.push_back(
                         "the " + std::string(dims_named_side == "substitute" ? "original" : "substitute") +
                         "'s case '" + (dims_named_side == "substitute" ? oc : sc) + "' names the " +
                         *o_body + " body and the " + dims_named_side + "'s record states that body (" +
-                        (dims_named_side == "substitute" ? sc : oc) +
+                        stated +
                         ") — the same body size; the pad layout is not established by the case "
                         "strings");
+                }
             }
         }
         // ── lead pitch: the land of a LEADED body ───────────────────────────

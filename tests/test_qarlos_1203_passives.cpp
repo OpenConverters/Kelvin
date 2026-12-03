@@ -370,6 +370,21 @@ TEST_CASE("ABT #2808: a maximum-only original height is held against the substit
     CHECK(has_note(c, "height compared maximum against maximum"));
 }
 
+// ABT #2844: Suntsu SXT11410EE38-27.120M states no case string, only 1.6 x 1.2 mm; Abracon
+// ABM12N "1612 4-SMD". The same-body note printed the original's empty case string as "()".
+TEST_CASE("ABT #2844: the same-body note names the stated dimensions when there is no case string",
+          "[qarlos][crossref][timing][footprint][abt2844]") {
+    const auto rows = timing_rows("qarlos_2844_timing_body_dims.ndjson");
+    REQUIRE(row(rows, "SXT11410EE38-27.120M").value("caseCode", "").empty());
+    const json r = kelvin::crossref::cross_reference(
+        "timeBase", timing_spec(row(rows, "SXT11410EE38-27.120M")),
+        json::array({timing_spec(row(rows, "ABM12N-27.1200MHZ-10-D1G-T3"))}));
+    const json& c = only_cand(r, "ABM12N-27.1200MHZ-10-D1G-T3");
+    INFO(notes_of(c));
+    CHECK(has_note(c, "the original's record states that body (1.6 x 1.2 mm)"));
+    CHECK_FALSE(has_note(c, "()"));
+}
+
 // ABT #2824 (owner 2026-12-03): TXC 7V-11.0592MAAV-T is "4-SMD, No Lead", 3.2 x 2.5 mm. ECS
 // ECS-110.5-S-1 "HC-49/U", ECS-110.5-S-4X and Abracon ABLS-11.0592MHZ-S-B4-T "HC-49/US" state
 // no dimensions and were graded footprint 'unknown' (ABLS ranked first). HC-49/U and HC-49/US
