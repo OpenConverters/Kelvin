@@ -1690,14 +1690,24 @@ std::optional<CapacitorRow> extract_capacitor(const json& env) {
     // Nothing else: no nominal, no table value.
     if (const json* mech = obj_get(*di, "mechanical"); mech && present(r.height_m)) {
         const json* nested = obj_get(*mech, "dimensions");
+        // A chip-style SMT body states its height as `thickness` (the slot the thickness rule
+        // above fills on an "smd" mount): its maximum is read from there when the drawing
+        // object states no `height` (ABT #2808: CDR31BX472BKURAJ, thickness {maximum 1.3 mm},
+        // reached the ranker with no stated maximum).
+        const bool smd = crossref::normalize_mount(r.mount) == "smd";
         for (const json* src : {nested, mech}) {
             if (!src) continue;
-            const json* h = obj_get(*src, "height");
+            const char* key = "height";
+            const json* h = obj_get(*src, key);
+            if (!h && smd) {
+                key = "thickness";
+                h = obj_get(*src, key);
+            }
             if (!h) continue;
             if (h->is_object())
                 if (auto mx = get_num(*h, "maximum"); pos(mx))
-                    if (auto hn = resolve_field(*src, "height"); hn && *hn == r.height_m &&
-                                                                 *mx >= r.height_m)
+                    if (auto hn = resolve_field(*src, key); hn && *hn == r.height_m &&
+                                                              *mx >= r.height_m)
                         r.height_max = *mx;
             break;
         }

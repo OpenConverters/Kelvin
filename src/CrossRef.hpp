@@ -7175,6 +7175,28 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                 " (a maximum)" + against + " — height compared on its own axis");
             }
         }
+        // ABT #2808: an original whose stated height IS its stated maximum (CDR31BX472BKURAJ:
+        // thickness {maximum 1.3 mm}, no nominal) guarantees only that ceiling, so the
+        // substitute is held to it by ITS stated maximum, not its nominal — the C8 rule above
+        // (a maximum against the other side's stated maximum). CEU4J2X7R2A472K125AE, 1.25 mm
+        // nominal and up to 1.5 mm, passed against the 1.3 mm ceiling. A substitute stating no
+        // maximum is compared on its stated height, as before.
+        if (cat == "capacitor" && o_dims && o_dims->height && s_dims && s_dims->height) {
+            const auto o_hmax = num(original, "height_max"), s_hmax = num(cand, "height_max");
+            const auto s_h = num(cand, "height_m");
+            auto same = [](double a, double b) {
+                return std::fabs(a - b) <= 1e-9 * std::max(std::fabs(a), std::fabs(b));
+            };
+            if (o_hmax && s_hmax && s_h && same(*o_dims->height, *o_hmax) &&
+                same(*s_dims->height, *s_h) && *s_hmax > *s_h) {
+                s_dims->height = *s_hmax;
+                if (*s_hmax > *o_hmax)
+                    notes.push_back("height compared maximum against maximum: the original's "
+                                    "stated height " + mm(*o_hmax) + " mm is its stated "
+                                    "maximum, and the substitute's stated maximum is " +
+                                    mm(*s_hmax) + " mm (nominal " + mm(*s_h) + " mm)");
+            }
+        }
         HeightFit hfit = height_fit(o_dims, s_dims);
         // A magnetic is verified ONLY from its drawing (see dims_of), and its height is the
         // axis that varies most across one footprint: a 2.5 x 2.0 mm body ships 1.0 to 1.2 mm

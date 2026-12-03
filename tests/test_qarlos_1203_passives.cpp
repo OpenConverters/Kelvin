@@ -350,3 +350,22 @@ TEST_CASE("ABT #2807: the working voltage is compared at the original's rating t
                        "degC, the original's at +85 degC)"));
     CHECK(has_note(c2, "is 17.428 V against the original's 24.648 V, from the nameplate"));
 }
+
+// ABT #2808: Vishay CDR31BX472BKURAJ states its chip thickness only as a maximum (1.3 mm);
+// KEMET CEU4J2X7R2A472K125AE is 1.25 mm nominal, up to 1.5 mm. The maximum was lost in
+// extraction and the 1.25 mm nominal passed against the 1.3 mm ceiling.
+TEST_CASE("ABT #2808: a maximum-only original height is held against the substitute's maximum",
+          "[qarlos][crossref][capacitor][views][abt2808]") {
+    const auto rows = capacitor_rows("qarlos_2808_capacitor_height_max.ndjson");
+    const json& orig = row(rows, "CDR31BX472BKURAJ");
+    const json& sub = row(rows, "CEU4J2X7R2A472K125AE");
+    CHECK(orig.value("heightM", 0.0) == 0.0013);
+    CHECK(orig.value("height_max", 0.0) == 0.0013);
+    CHECK(sub.value("height_max", 0.0) == 0.0015);
+    const json r = kelvin::crossref::cross_reference(
+        "capacitor", capacitor_spec(orig), json::array({capacitor_spec(sub)}));
+    const json& c = only_cand(r, "CEU4J2X7R2A472K125AE");
+    INFO(notes_of(c));
+    CHECK(verdict_of(c, "height") == "warn");
+    CHECK(has_note(c, "height compared maximum against maximum"));
+}
