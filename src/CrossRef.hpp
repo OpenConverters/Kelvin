@@ -31,6 +31,7 @@
 #include <cmath>
 #include <cstdio>
 #include <map>
+#include <tuple>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -8158,6 +8159,28 @@ inline bool known_category(const std::string& c) {
     return k.count(c) > 0;
 }
 
+// ── an unverified primary rating, within a grade (owner 2026-12-03, ABT #1945) ──────────
+// "Within the same grade, a candidate with an unverified primary rating (DCR, rated current,
+// Isat) sorts after one where it passes." Magnetics: the dcr, rated_current and
+// saturation_current rows. A row counts only when the ORIGINAL states that rating (the scalar,
+// or the rating table the row is read from): a rating the original leaves unstated is
+// unverified for every candidate alike, and must not reorder them.
+inline bool primary_rating_unverified(const std::string& category, const json& original,
+                                      const json& scored) {
+    if (category != "magnetic") return false;
+    for (const json& p : scored.at("params")) {
+        const std::string name = p.at("name").get<std::string>();
+        if (name != "dcr" && name != "rated_current" && name != "saturation_current") continue;
+        if (p.at("verdict").get<std::string>() != UNVERIFIED) continue;
+        const bool original_states =
+            detail::present(original, name) ||
+            (name == "saturation_current" && detail::present(original, "saturation_points")) ||
+            (name == "rated_current" && detail::present(original, "rated_current_points"));
+        if (original_states) return true;
+    }
+    return false;
+}
+
 inline json cross_reference(const std::string& category, const json& original,
                             const json& candidates, const Options& opt = {}) {
     if (!known_category(category))
@@ -8179,6 +8202,30 @@ inline json cross_reference(const std::string& category, const json& original,
         if (va != vb) return vb;
         return a.value("penalty", 1e18) < b.value("penalty", 1e18);
     });
+    // Within one grade (owner 2026-12-03, ABT #1945): the candidates with an unverified primary
+    // rating (primary_rating_unverified) give their places to those without. The places each
+    // (reject, value tier, grade) group holds are the ones the sort above gave it, so the order
+    // across grades and tiers is untouched; inside a group the verified candidates come first,
+    // each side in its penalty order.
+    {
+        std::vector<bool> unverified(scored.size());
+        std::map<std::tuple<bool, bool, std::string>, std::vector<size_t>> slots;
+        for (size_t i = 0; i < scored.size(); ++i) {
+            const json& c = scored[i];
+            unverified[i] = primary_rating_unverified(category, original, c);
+            slots[{c.at("status").get<std::string>() == "no_substitute",
+                   c.value("value_differs", false), c.at("grade").get<std::string>()}]
+                .push_back(i);
+        }
+        std::vector<json> ordered(scored.size());
+        for (const auto& [group, at] : slots) {
+            std::vector<size_t> order = at;
+            std::stable_partition(order.begin(), order.end(),
+                                  [&](size_t i) { return !unverified[i]; });
+            for (size_t j = 0; j < at.size(); ++j) ordered[at[j]] = std::move(scored[order[j]]);
+        }
+        scored = std::move(ordered);
+    }
     json cands = json::array();
     for (size_t i = 0; i < scored.size() && i < opt.max_results; ++i) cands.push_back(scored[i]);
     return {{"category", category},
