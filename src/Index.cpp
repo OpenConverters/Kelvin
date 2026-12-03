@@ -194,6 +194,13 @@ constexpr char kCurveMagic[8] = {'K', 'E', 'L', 'V', 'C', 'R', 'V', '\1'};
 // #2709) tagged 729 bridges part.internalConnection 'bridge' and moved their printed current out
 // of forwardCurrent, so a v26 extractor read none of them. Every v26 shard must be rebuilt and
 // all six consumers released together.
+// v27 also carries a MOSFET's continuous power-dissipation rating (MosfetRow.power_dissipation;
+// SAS electrical.powerDissipation; ABT #2845), before v27 shipped.
+// v27 also carries a diode's IEC 61000-4-2 contact / air ESD withstand ratings
+// (DiodeRow.esd_voltage_contact / esd_voltage_air; SAS electrical.esdVoltageContact /
+// esdVoltageAir; ABT #2855), before v27 shipped.
+// v27 also carries an analog IC's stated qualification (AnalogRow.qualification; PEAS
+// part.qualification; ABT #2875), before v27 shipped.
 constexpr uint32_t kFormatVersion = 27;
 
 // Identity of the code that produces rows, so a cached shard can be recognised as
@@ -455,6 +462,7 @@ void row_io(Ar& ar, MosfetRow& r) {
     ar.dbl(r.qgd);
     ar.dbl(r.qg_vgs);
     ar.str(r.price_quotes);       // v22 (owner 2026-11-14, price)
+    ar.dbl(r.power_dissipation);  // v27 (ABT #2845: electrical.powerDissipation)
     ar.boolean(r.is_production);
     ar.boolean(r.datasheet_usable);
 }
@@ -495,6 +503,8 @@ void row_io(Ar& ar, DiodeRow& r) {
     ar.dbl(r.vz_test_current);         // v25 (owner 2026-11-21, C3: electrical.zenerTestCurrent)
     ar.dbl(r.surge_current);           // v26 (owner 2026-11-29, ABT #2609: electrical.surgeCurrent)
     ar.dbl(r.rectified_output_current);  // v27 (ABT #2768: electrical.rectifiedOutputCurrent)
+    ar.dbl(r.esd_voltage_contact);     // v27 (ABT #2855: electrical.esdVoltageContact)
+    ar.dbl(r.esd_voltage_air);         // v27 (ABT #2855: electrical.esdVoltageAir)
     ar.boolean(r.is_production);
 }
 
@@ -681,6 +691,7 @@ void row_io(Ar& ar, AnalogRow& r) {
     ar.dbl(r.fixed_gain);            // v25 (owner 2026-11-21, B12)
     ar.dbl(r.snr_db);                // v26 (ABT #2660: electrical.dynamics.signalToNoiseRatio)
     ar.dbl(r.snr_frequency);         // v26 (ABT #2660: dynamics.measurementFrequency)
+    ar.str(r.qualification);         // v27 (ABT #2875: part.qualification)
     ar.boolean(r.is_production);
 }
 

@@ -207,13 +207,17 @@ export const XREF = [
       ciss_curve: r.ciss_curve ?? null, coss_curve: r.coss_curve ?? null, crss_curve: r.crss_curve ?? null, rds_on_id_curve: r.rds_on_id_curve ?? null, rds_on_tj_curve: r.rds_on_tj_curve ?? null, qg_curve: r.qg_curve ?? null, id_ambient_curves: r.id_ambient_curves ?? null,
       // Maximum junction temperature (ABT #2679), graded like the diode's (kMosfet tj_max).
       // Raw, NOT through nz(): 0 degC would be a stated value. Absent -> null.
-      tj_max: r.tj_max ?? null }),
+      tj_max: r.tj_max ?? null,
+      // v27 (ABT #2845): the continuous power-dissipation rating (kMosfet power_dissipation,
+      // the diode / BJT rating band). Absent -> null.
+      power_dissipation: nz(r.power_dissipation) }),
     params: [
       { key: 'vds', label: 'Vds', row: 'vds_rated', unit: 'V' },
       { key: 'id', label: 'Id', row: 'id_continuous', unit: 'A' },
       { key: 'rds_on', label: 'Rds(on)', row: 'rds_on', unit: 'Ω' },
       { key: 'qg', label: 'Qg', row: 'qg_total', unit: 'C' },
       { key: 'tj_max', label: 'Tj max', row: 'tj_max', unit: '°C' },
+      { key: 'power_dissipation', label: 'Pd', row: 'power_dissipation', unit: 'W' },
     ],
   },
   {
@@ -439,6 +443,9 @@ export const XREF = [
       // electrical.rectifiedOutputCurrent), graded bridge-vs-bridge only; null when unstated,
       // never 0 and never read as a per-diode if_avg.
       rectified_output_current: nz(r.rectified_output_current),
+      // v27 (ABT #2855): the IEC 61000-4-2 contact / air ESD withstand ratings (V), graded
+      // higher-is-better; null when unstated (UNVERIFIED in the ranker, never 0).
+      esd_voltage_contact: nz(r.esd_voltage_contact), esd_voltage_air: nz(r.esd_voltage_air),
       // v20 (Qarlos 2026-11-09): the junction temperature maximum, which the substitute must
       // reach (lower = FAIL), and the qualification the record states ('' = not stated =
       // UNKNOWN grade to the ranker, never "commercial").
@@ -456,6 +463,8 @@ export const XREF = [
       { key: 'peak_pulse_current', label: 'Ipp', row: 'peak_pulse_current', unit: 'A' },
       { key: 'junction_capacitance', label: 'Cj', row: 'junction_capacitance', unit: 'F' },
       { key: 'surge_current', label: 'IFSM', row: 'surge_current', unit: 'A' },
+      { key: 'esd_voltage_contact', label: 'ESD contact', row: 'esd_voltage_contact', unit: 'V' },
+      { key: 'esd_voltage_air', label: 'ESD air', row: 'esd_voltage_air', unit: 'V' },
     ],
   },
   {
@@ -580,7 +589,10 @@ export const XREF = [
       // v26 (ABT #2660): a converter's signal-to-noise ratio (dB), graded higher-is-better, and
       // the input frequency it is specified at (Hz), its basis. Null when unstated (UNVERIFIED
       // in the ranker, never 0); the frequency raw, NOT through nz().
-      snr_db: nz(r.snr), snr_frequency: r.snr_frequency ?? null }),
+      snr_db: nz(r.snr), snr_frequency: r.snr_frequency ?? null,
+      // v27 (ABT #2875): the qualification the record states, verbatim ('' = not stated =
+      // UNKNOWN grade to the ranker, never "commercial"), as for the MOSFET / diode specs.
+      qualification: r.qualification ?? '' }),
     // For an ADC original the architecture is a hard key too, so an ADC that does not state it
     // is not a verified original (the FAE honesty rule); for a switch or a multiplexer the
     // configuration is. Other subtypes compare neither.

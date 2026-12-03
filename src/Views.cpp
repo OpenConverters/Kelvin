@@ -914,6 +914,9 @@ std::optional<MosfetRow> extract_mosfet(const json& env) {
     r.internal_connection = get_str(*part, "internalConnection").value_or("");
     r.qualification = get_str(*part, "qualification").value_or("");
     r.technology = get_str(*part, "technology").value_or("");
+    // Continuous dissipation rating (v27, ABT #2845), as for the diode / BJT. Absent stays NaN;
+    // a 0 or negative is unreadable.
+    if (auto v = get_num(*elec, "powerDissipation"); pos(v)) r.power_dissipation = *v;
     // Measured curves (owner rule 2026-11-14), as stated; compared by CrossRefCurveChecks.hpp.
     r.curves.mut().ciss_curve = read_named_curve(*di, "cissVsVds", *mpn);
     r.curves.mut().coss_curve = read_named_curve(*di, "cossVsVds", *mpn);
@@ -1221,6 +1224,10 @@ std::optional<DiodeRow> extract_diode(const json& env) {
     // The non-repetitive surge current I_FSM (SAS electrical.surgeCurrent, A; v26, owner
     // 2026-11-29, ABT #2609), as stated; a non-positive number is no rating and stays unstated.
     if (auto v = get_num(*elec, "surgeCurrent"); pos(v)) r.surge_current = *v;
+    // The IEC 61000-4-2 contact / air discharge withstand ratings (SAS electrical.esdVoltageContact
+    // / esdVoltageAir, V; v27, ABT #2855), as stated; a non-positive number is no rating.
+    if (auto v = get_num(*elec, "esdVoltageContact"); pos(v)) r.esd_voltage_contact = *v;
+    if (auto v = get_num(*elec, "esdVoltageAir"); pos(v)) r.esd_voltage_air = *v;
     // Verbatim; "" = not stated (the ranker reads that as an UNKNOWN grade, never commercial).
     r.qualification = get_str(*part, "qualification").value_or("");
     auto status = get_str(*mi, "status");
@@ -2909,6 +2916,9 @@ std::optional<AnalogRow> extract_analog(const json& env) {
     r.manufacturer = *manuf;
     fill_dimensions(r, *di, *part);
     r.device_type = node->subtype;
+    // The stated qualification (v27, ABT #2875), verbatim; "" = not stated (the ranker reads that
+    // as an UNKNOWN grade, never commercial), as for the MOSFET / diode rows.
+    r.qualification = get_str(*part, "qualification").value_or("");
 
     const json* elec = obj_get(*di, "electrical");
     if (elec && elec->is_object()) {

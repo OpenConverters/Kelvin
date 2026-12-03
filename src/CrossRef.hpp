@@ -251,6 +251,8 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "power_dissipation") return {"electrical.powerDissipation"};
         if (name == "tj_max") return {"thermal.junctionTemperatureMax"};
         if (name == "surge_current") return {"electrical.surgeCurrent"};
+        if (name == "esd_voltage_contact") return {"electrical.esdVoltageContact"};  // v27
+        if (name == "esd_voltage_air") return {"electrical.esdVoltageAir"};          // v27
         if (name == "junction_capacitance") return {"electrical.junctionCapacitance"};
         // The measured curves (owner curve rule 2026-11-14), each read from its own curve.
         if (name == "vf_vs_if") return {"curves.forwardVoltageVsCurrent"};
@@ -287,6 +289,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "vgs_threshold_max") return {"electrical.gateThresholdVoltage"};
         if (name == "vgs_max") return {"electrical.gateSourceVoltageMax"};
         if (name == "tj_max") return {"thermal.junctionTemperatureMax"};
+        if (name == "power_dissipation") return {"electrical.powerDissipation"};
         if (name == "channel") return {"part.subType"};
         if (name == "technology") return {"part.technology"};
         if (name == "automotive_grade") return {"part.qualification"};
@@ -422,6 +425,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "architecture") return {"electrical.architecture"};
         if (name == "gain_min") return {"electrical.minimumGain"};
         if (name == "gain_max") return {"electrical.maximumGain"};
+        if (name == "automotive_grade") return {"part.qualification"};  // v27 (ABT #2875)
         if (name == "fixed_gain") return {"electrical.gain"};
         if (name == "isolation_voltage_V") return {"electrical.isolation"};
         if (name == "snr_db") return {"electrical.dynamics"};
@@ -4824,6 +4828,67 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                 notes.push_back(std::string(b) + " — confirm it from the datasheet");
             }
         }
+        // A diode's IEC 61000-4-2 ESD withstand ratings (esd_voltage_contact / esd_voltage_air
+        // in kDiode; ABT #2855). A WARN / FAIL is already counted worse and penalised by the
+        // table loop; name both ratings. One the original states and the substitute's record
+        // does not is UNVERIFIED and noted, no demotion and no cap.
+        if (cat == "diode") {
+            for (const auto& [key, mode] :
+                 {std::pair<const char*, const char*>{"esd_voltage_contact", "contact"},
+                  std::pair<const char*, const char*>{"esd_voltage_air", "air"}}) {
+                const auto o_e = num(original, key), s_e = num(cand, key);
+                const std::string v = verdict_of(key);
+                char b[200];
+                if ((v == WARN || v == FAIL) && o_e && s_e) {
+                    std::snprintf(b, sizeof b,
+                                  "lower ESD withstand rating (IEC 61000-4-2 %s discharge): "
+                                  "%g kV against the original's %g kV",
+                                  mode, *s_e / 1e3, *o_e / 1e3);
+                    notes.push_back(std::string(b) +
+                                    " — check the ESD level the product must pass");
+                } else if (v == UNVERIFIED && o_e && !s_e) {
+                    std::snprintf(b, sizeof b,
+                                  "the original is rated %g kV ESD (IEC 61000-4-2 %s "
+                                  "discharge); the substitute's record states no %s rating",
+                                  *o_e / 1e3, mode, mode);
+                    notes.push_back(std::string(b) + " — confirm it from the datasheet");
+                }
+            }
+        }
+        // A MOSFET's continuous power-dissipation rating (power_dissipation in kMosfet; ABT
+        // #2845). A WARN / FAIL is already counted worse and penalised by the table loop; name
+        // both ratings and the size of the drop, because the verdict alone does not say how
+        // much thermal capability went. One the original states and the substitute's record
+        // does not is UNVERIFIED and noted, no demotion and no cap.
+        if (cat == "mosfet") {
+            const auto o_p = num(original, "power_dissipation"),
+                       s_p = num(cand, "power_dissipation");
+            const std::string v = verdict_of("power_dissipation");
+            if ((v == WARN || v == FAIL) && o_p && s_p) {
+                const double ratio = *o_p / *s_p;
+                char gap[48];
+                if (ratio >= 2.0)
+                    std::snprintf(gap, sizeof gap, "%.3gx lower", ratio);
+                else
+                    std::snprintf(gap, sizeof gap, "%s",
+                                  signed_pct(100.0 * (*s_p / *o_p - 1.0)).c_str());
+                char b[200];
+                std::snprintf(b, sizeof b,
+                              "lower power dissipation rating: %g W against the original's %g W "
+                              "(%s)",
+                              *s_p, *o_p, gap);
+                notes.push_back(std::string(b) +
+                                " — re-verify the junction temperature and the heatsinking at "
+                                "the original's operating point");
+            } else if (v == UNVERIFIED && o_p && !s_p) {
+                char b[160];
+                std::snprintf(b, sizeof b,
+                              "the original's power dissipation rating is %g W; the "
+                              "substitute's record states none",
+                              *o_p);
+                notes.push_back(std::string(b) + " — confirm it from the datasheet");
+            }
+        }
     }
     // A converter's signal-to-noise ratio (snr_db in kAnalog; ABT #2660). A WARN / FAIL is
     // already counted worse and penalised by the table loop; name both figures and the gap. Two
@@ -7173,6 +7238,13 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     if (cat == "mosfet") {
         auto o_th = num(original, "vgs_threshold_max"), s_th = num(cand, "vgs_threshold_max");
         auto o_rv = num(original, "rds_on_vgs"), s_rv = num(cand, "rds_on_vgs");
+        // The original's drive level (the Vgs its Rds(on) is specified at, read as the existing
+        // drive below) above the substitute's ABSOLUTE gate-source rating: that drive would
+        // overstress the substitute's gate, so it can neither be cited as enhancing the part nor
+        // left as a "check the drive" caveat (ABT #2827: C2M0080120D, Rds(on) at 20 V, took
+        // IMW120R045M1, Vgs max 18 V, with a note that the 20 V drive "fully enhances" it).
+        const auto s_gm_rating = num(cand, "vgs_max");
+        const bool drive_over_rating = o_rv && s_gm_rating && *o_rv > *s_gm_rating + 1e-9;
         // ── |Vgs(th)| max: the original states one, the substitute does not ──────────
         // (Qarlos 2026-11-09, seed 21098941: logic-level NVMFS5C670NLET1G, Vth max 2 V, took
         // BSC060N10NS6 / BSC046N08NS5 whose records state only a TYPICAL of 3.5 / 3.8 V, with
@@ -7249,7 +7321,19 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                        (enhances_at_drive ? kVerdictWarnPenalty : kVerdictFailPenalty);
             std::string note = "higher gate threshold than the original (" + volts(*s_th) +
                                " V vs " + volts(*o_th) + " V) — ";
-            if (enhances_at_drive) {
+            if (enhances_at_drive && drive_over_rating) {
+                // Enhancement holds at the substitute's own Rds(on) Vgs, which lies within its
+                // rating, but only once the drive is lowered to it: the original's drive itself
+                // exceeds the rating (the vgs_max row FAILs it below).
+                note += "its Rds(on) is a guaranteed value at Vgs = " + volts(*s_rv) +
+                        " V, but the original's " + volts(*o_rv) +
+                        " V drive exceeds its maximum gate-source voltage of " +
+                        volts(*s_gm_rating) +
+                        " V — the gate drive must be lowered to within that rating; at its " +
+                        volts(*s_rv) +
+                        " V Rds(on) condition expect slower turn-on and a Miller plateau "
+                        "sitting higher — check the gate-drive timing";
+            } else if (enhances_at_drive) {
                 note += "its Rds(on) is a guaranteed value at Vgs = " + volts(*s_rv) +
                         " V, which the original's own " + volts(*o_rv) +
                         " V drive reaches, so it does fully enhance there; expect slower "
@@ -7305,7 +7389,22 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         // demotion, no cap — TK290P60Y (30 V) -> IPD60R280P7S showed no Vgs(max) verdict at
         // all (bench 20575296).
         auto o_gm = num(original, "vgs_max"), s_gm = num(cand, "vgs_max");
-        if (o_gm && s_gm && *s_gm < *o_gm - 1e-9) {
+        if (drive_over_rating) {
+            // The existing drive (the original's Rds(on) Vgs) already exceeds the substitute's
+            // absolute rating: an established overstress at the original's drive, not a caveat
+            // (ABT #2827). FAIL, counted as a regression.
+            params.push_back({{"name", "vgs_max"}, {"verdict", FAIL}});
+            demote();
+            penalty += opt.gate_weight * kVerdictFailPenalty;
+            ++worse;
+            notes.push_back("the original's " + volts(*o_rv) +
+                            " V gate drive (the Vgs its Rds(on) is specified at) exceeds the "
+                            "substitute's maximum gate-source voltage of " + volts(*s_gm) +
+                            " V" +
+                            (o_gm ? " (the original is rated " + volts(*o_gm) + " V)"
+                                  : std::string()) +
+                            " — the gate drive must be changed before this swap");
+        } else if (o_gm && s_gm && *s_gm < *o_gm - 1e-9) {
             params.push_back({{"name", "vgs_max"}, {"verdict", WARN}});
             demote();
             penalty += opt.gate_weight * kVerdictWarnPenalty;

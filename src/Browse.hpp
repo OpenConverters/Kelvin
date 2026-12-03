@@ -84,6 +84,7 @@ inline const FieldTable<MosfetRow>& fields<MosfetRow>() {
          {"rth_ja", &MosfetRow::rth_ja},
          {"rth_jc", &MosfetRow::rth_jc},
          {"tj_max", &MosfetRow::tj_max},
+         {"power_dissipation", &MosfetRow::power_dissipation},  // v27 (ABT #2845)
          {"body_length", &MosfetRow::length_m},
          {"body_width", &MosfetRow::width_m},
          {"body_height", &MosfetRow::height_m}},
@@ -123,6 +124,8 @@ inline const FieldTable<DiodeRow>& fields<DiodeRow>() {
          {"vz_test_current", &DiodeRow::vz_test_current},
          {"surge_current", &DiodeRow::surge_current},
          {"rectified_output_current", &DiodeRow::rectified_output_current},  // v27 (ABT #2768)
+         {"esd_voltage_contact", &DiodeRow::esd_voltage_contact},  // v27 (ABT #2855)
+         {"esd_voltage_air", &DiodeRow::esd_voltage_air},          // v27 (ABT #2855)
          {"body_length", &DiodeRow::length_m},
          {"body_width", &DiodeRow::width_m},
          {"body_height", &DiodeRow::height_m}},
@@ -341,7 +344,8 @@ inline const FieldTable<AnalogRow>& fields<AnalogRow>() {
          {"rail_to_rail_input", &AnalogRow::rail_to_rail_input},
          {"rail_to_rail_output", &AnalogRow::rail_to_rail_output},
          {"output_stage", &AnalogRow::output_stage},
-         {"configuration", &AnalogRow::configuration}},
+         {"configuration", &AnalogRow::configuration},
+         {"qualification", &AnalogRow::qualification}},  // v27 (ABT #2875)
         {{"is_production", &AnalogRow::is_production}},
         {}};
     return t;

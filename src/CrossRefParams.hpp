@@ -840,6 +840,12 @@ inline const std::vector<ParamSpec>& params_for(const std::string& category) {
         // design's thermal margin was computed against it. Lower = FAIL, absent = UNVERIFIED
         // (CrossRef.hpp names both temperatures, or the gap, in a note).
         {"tj_max", D::Higher, 0.0, 0.0, false, false, nullptr},
+        // Continuous power-dissipation rating (ABT #2845: TK9Q65W, 80 W IPAK, took 7.1 W SOT-223
+        // IPN70R450P7S as 'upgrade'; no row carried the rating). The diode / BJT power-rating
+        // rule: equal or higher passes, down to 90 % warns, lower FAILs, counted as a
+        // regression. A secondary axis like the BJT's: one side unstated -> UNVERIFIED and
+        // noted (CrossRef.hpp), no demotion, no cap.
+        {"power_dissipation", D::Higher, 0.9, std::nullopt, false, false, nullptr},
     };
     static const std::vector<ParamSpec> kDiode = {
         {"vf", D::Lower, 1.2, std::nullopt, false, false, nullptr},
@@ -869,6 +875,15 @@ inline const std::vector<ParamSpec>& params_for(const std::string& category) {
         // regression. SAS states no waveform / duration for it, so two stated values are compared
         // as stated. One side unstated -> UNVERIFIED and noted (CrossRef.hpp), no demotion, no cap.
         {"surge_current", D::Higher, 0.9, std::nullopt, false, false, nullptr},
+        // The IEC 61000-4-2 contact and air discharge withstand ratings (SAS
+        // electrical.esdVoltageContact / esdVoltageAir; ABT #2855: Littelfuse AQ3400-02UTG,
+        // 30 kV / 30 kV, took substitutes with no word about it). Ratings on the rating band
+        // (IFSM, Pd): equal or higher passes, down to 90 % warns, lower FAILs, counted as a
+        // regression. Both are stated to the one standard, so two stated values compare as
+        // stated. A secondary axis: one side unstated -> UNVERIFIED and noted (CrossRef.hpp),
+        // no demotion, no cap.
+        {"esd_voltage_contact", D::Higher, 0.9, std::nullopt, false, false, nullptr},
+        {"esd_voltage_air", D::Higher, 0.9, std::nullopt, false, false, nullptr},
     };
     static const std::vector<ParamSpec> kResistor = {
         {"power_rating", D::Higher, 0.9, std::nullopt, false, false, nullptr},

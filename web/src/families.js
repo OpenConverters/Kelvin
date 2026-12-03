@@ -119,6 +119,8 @@ export const FAMILIES = [
       { f: 'qg_total', label: 'Qg', unit: 'C' },
       { f: 'coss', label: 'Coss', unit: 'F' },
       { f: 'tj_max', label: 'Tj max', unit: '°C', plain: true },
+      // v27 (ABT #2845): electrical.powerDissipation, the continuous rating as stated.
+      { f: 'power_dissipation', label: 'P', unit: 'W' },
     ],
     facets: [{ f: 'technology', label: 'Technology' }, { f: 'channel', label: 'Channel' }, { f: 'die_configuration', label: 'Dies' }],
     recommend: {

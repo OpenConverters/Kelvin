@@ -431,6 +431,10 @@ struct MosfetRow : RowBase {
     std::string price_quotes;
     std::string qualification;     // AEC-Q101 etc., when the datasheet states it
     double rth_ja = kNaN(), rth_jc = kNaN(), tj_max = kNaN();
+    // v27 (ABT #2845): W — electrical.powerDissipation, the continuous dissipation rating as the
+    // record states it (10,287 of 14,255 MOSFET records). NaN = not stated. TK9Q65W (80 W IPAK)
+    // took 7.1 W SOT-223 parts as 'upgrade' because no row carried it.
+    double power_dissipation = kNaN();
     std::string technology;   // Si / SiC / GaN (part.technology)
     // part.subType: nChannel / pChannel (or powerBlock, or "" when the record names none).
     // The ratings above are magnitudes for both channels, so without this a P-channel part
@@ -566,6 +570,12 @@ struct DiodeRow : RowBase {
     // rating and is compared bridge-vs-bridge only; it is never copied into if_avg_rated (the
     // per-diode I_F(AV)) nor divided by the diode count. NaN = not stated; never 0.
     double rectified_output_current = kNaN();
+    // v27 (ABT #2855; SAS electrical.esdVoltageContact / esdVoltageAir): the IEC 61000-4-2
+    // contact and air discharge withstand ratings, V, as stated (1,099 / 558 of the diode
+    // records, all esd / tvs). Littelfuse AQ3400-02UTG (30 kV / 30 kV) took substitutes with no
+    // word about its ESD rating because no row carried it. NaN = not stated; never 0.
+    double esd_voltage_contact = kNaN();
+    double esd_voltage_air = kNaN();
     bool is_production = false;
     bool no_thermal() const { return !present(rth_ja) || !present(tj_max); }
 };
@@ -979,6 +989,11 @@ struct AnalogRow : RowBase {
     // stated; never 0 and never a typical value.
     double snr_db = kNaN();
     double snr_frequency = kNaN();
+    // v27 (ABT #2875): PEAS part.qualification, verbatim ("" = not stated, never "commercial"),
+    // as the MOSFET / diode rows carry it. Not carried, TI TLC2274A-Q1 ("Automotive") took
+    // substitutes stating no qualification with no automotive-grade word. 298 of 8,258 analog
+    // records state it (2026-12-03).
+    std::string qualification;
     bool is_production = false;
 };
 
