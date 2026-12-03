@@ -1102,26 +1102,23 @@ inline ProgrammableFrequencyFit programmable_frequency_fit(const json& original,
 // min(maxVoltage, sqrt(P x R)), and that reading is the same for both conventions — so when
 // BOTH records state the voltage, the power rating and the resistance, the two are compared
 // on it. Anything less stated on either side: compared exactly as stated, as before.
+//
+// The power in sqrt(P x R) is each record's power AT THE ORIGINAL'S RATING TEMPERATURE when
+// both records state a derating curve (ABT #2807, owner 2026-12-03): RN73R2ATTE2431B50 is
+// 0.25 W at 85 degC, RT0805BRB072K43L 0.125 W at 70 degC and 0.103 W at 85 degC on its curve,
+// and the nameplate figures compared each part at its own temperature. The temperature is the
+// one the power comparison uses (power_at_rating_temperature: the stated rating temperature,
+// else the knee of the original's curve). A temperature above the substitute's curve is 0 W
+// there (not rated to operate); one outside either curve's start, or no curve on either
+// side, compares the nameplate ratings as before.
 struct WorkingVoltage {
     bool applies = false;
     double orig = 0.0, subst = 0.0;     // V, min(maxVoltage, sqrt(P x R)) of each record
     bool orig_limited = false, subst_limited = false;  // sqrt(P x R) below the stated voltage
+    // The powers were read off both derating curves at t_ref (degC), not the nameplates.
+    bool at_temperature = false;
+    double t_ref = 0.0, orig_p = 0.0, subst_p = 0.0;  // degC, W, W
 };
-inline WorkingVoltage resistor_working_voltage(const json& original, const json& cand) {
-    WorkingVoltage w;
-    const auto ov = detail::jnum(original, "max_voltage_V"), sv = detail::jnum(cand, "max_voltage_V");
-    const auto op = detail::jnum(original, "power_rating"), sp = detail::jnum(cand, "power_rating");
-    const auto orr = detail::jnum(original, "value_si"), sr = detail::jnum(cand, "value_si");
-    if (!ov || !sv || !op || !sp || !orr || !sr) return w;
-    if (!(*ov > 0 && *sv > 0 && *op > 0 && *sp > 0 && *orr > 0 && *sr > 0)) return w;
-    const double o_pr = std::sqrt(*op * *orr), s_pr = std::sqrt(*sp * *sr);
-    w.applies = true;
-    w.orig = std::min(*ov, o_pr);
-    w.subst = std::min(*sv, s_pr);
-    w.orig_limited = o_pr < *ov;
-    w.subst_limited = s_pr < *sv;
-    return w;
-}
 
 // ── resistor power at the original's rating temperature ─────────────────────
 // A resistor's power rating is the power it carries up to a STATED ambient, and above that
@@ -1289,6 +1286,39 @@ inline PowerAtTemperature power_at_rating_temperature(const json& original, cons
     r.how = "the substitute's record states neither the temperature its rating applies at "
             "nor a derating curve";
     return r;
+}
+
+inline WorkingVoltage resistor_working_voltage(const json& original, const json& cand) {
+    using namespace power_detail;
+    WorkingVoltage w;
+    const auto ov = detail::jnum(original, "max_voltage_V"), sv = detail::jnum(cand, "max_voltage_V");
+    const auto op = detail::jnum(original, "power_rating"), sp = detail::jnum(cand, "power_rating");
+    const auto orr = detail::jnum(original, "value_si"), sr = detail::jnum(cand, "value_si");
+    if (!ov || !sv || !op || !sp || !orr || !sr) return w;
+    if (!(*ov > 0 && *sv > 0 && *op > 0 && *sp > 0 && *orr > 0 && *sr > 0)) return w;
+    double o_w = *op, s_w = *sp;
+    std::vector<double> ot, oa, st, sa;
+    curve(original, ot, oa);
+    curve(cand, st, sa);
+    if (!ot.empty() && !st.empty()) {
+        std::optional<double> t = num(original, "power_rating_temperature");
+        if (!t) t = knee(ot, oa);
+        if (t && *t >= ot.front() && *t <= ot.back() && *t >= st.front()) {
+            w.at_temperature = true;
+            w.t_ref = *t;
+            o_w = *op * amplitude_at(ot, oa, *t);
+            s_w = *t > st.back() ? 0.0 : *sp * amplitude_at(st, sa, *t);
+            w.orig_p = o_w;
+            w.subst_p = s_w;
+        }
+    }
+    const double o_pr = std::sqrt(o_w * *orr), s_pr = std::sqrt(s_w * *sr);
+    w.applies = true;
+    w.orig = std::min(*ov, o_pr);
+    w.subst = std::min(*sv, s_pr);
+    w.orig_limited = o_pr < *ov;
+    w.subst_limited = s_pr < *sv;
+    return w;
 }
 
 // ── connector pitch: does the pin field line up? ─────────────────────────────
@@ -4771,7 +4801,36 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                        volts(work_v.subst) + " V against the original's " +
                        volts(work_v.orig) + " V";
             };
-            if ((v == WARN || v == FAIL) && o_v && s_v) {
+            if ((v == WARN || v == FAIL) && o_v && s_v && work_v.applies && *s_v >= *o_v) {
+                // The stated maximum voltages are not lower: the shortfall is the power-limited
+                // sqrt(P x R) alone. Said so, rather than "lower maximum working voltage ...
+                // 150 V against 150 V" (ABT #2807, RN73R2ATTE2431B50 against
+                // RT0805BRB072K43L), with the powers it was taken from: both read off their
+                // derating curves at the original's rating temperature, or else the nameplate
+                // ratings, each at its own rating temperature.
+                std::string from;
+                if (work_v.at_temperature) {
+                    char pb[200];
+                    std::snprintf(pb, sizeof pb,
+                                  ", from each part's derating curve at the original's %s degC "
+                                  "rating temperature (the substitute carries %.3g W there, the "
+                                  "original %.3g W)",
+                                  degc(work_v.t_ref).c_str(), work_v.subst_p, work_v.orig_p);
+                    from = pb;
+                } else {
+                    from = ", from the nameplate power ratings";
+                    const auto o_t = num(original, "power_rating_temperature"),
+                               s_t = num(cand, "power_rating_temperature");
+                    if (o_t && s_t)
+                        from += " (the substitute's power rated at " + degc(*s_t) +
+                                " degC, the original's at " + degc(*o_t) + " degC)";
+                }
+                notes.push_back("lower power-limited working voltage: the maximum voltage is " +
+                                volts(*s_v) + " V against the original's " + volts(*o_v) +
+                                " V, not lower, but " + basis() + from +
+                                " — the lower power rating is the limit; check the voltage the "
+                                "resistor actually sees in the design");
+            } else if ((v == WARN || v == FAIL) && o_v && s_v) {
                 notes.push_back("lower maximum working voltage: the substitute is rated " +
                                 volts(*s_v) + " V against the original's " + volts(*o_v) +
                                 " V" + (work_v.applies ? "; " + basis() : std::string()) +

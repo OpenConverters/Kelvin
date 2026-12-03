@@ -302,3 +302,51 @@ TEST_CASE("ABT #2776: a 100 Hz ESR is compared against the original's curve at 1
         CHECK_FALSE(has_note(c, "not directly comparable; confirm the substitute's ESR"));
     }
 }
+
+// ABT #2807: KOA RN73R2ATTE2431B50 and YAGEO RT0805BRB072K43L both state 150 V; the FAIL is
+// the power-limited sqrt(P x R) (17.4 V against 24.6 V). The note headlined "lower maximum
+// working voltage ... 150 V against the original's 150 V".
+TEST_CASE("ABT #2807: equal maximum voltages with a lower sqrt(P x R) are named as such",
+          "[qarlos][crossref][resistor][abt2807]") {
+    const auto rows = resistor_rows("qarlos_2807_resistor_working_voltage.ndjson");
+    const json r = kelvin::crossref::cross_reference(
+        "resistor", resistor_spec(row(rows, "RN73R2ATTE2431B50")),
+        json::array({resistor_spec(row(rows, "RT0805BRB072K43L"))}));
+    const json& c = only_cand(r, "RT0805BRB072K43L");
+    INFO(notes_of(c));
+    REQUIRE(verdict_of(c, "max_voltage_V") == "fail");
+    CHECK_FALSE(has_note(c, "lower maximum working voltage"));
+    CHECK(has_note(c, "lower power-limited working voltage: the maximum voltage is 150 V against "
+                      "the original's 150 V, not lower"));
+}
+
+// ABT #2807 (owner 2026-12-03): both records state a derating curve, so sqrt(P x R) takes
+// each part's power at the ORIGINAL's 85 degC rating temperature: RT0805BRB072K43L's curve
+// (-55 / 70 / 155 degC -> 100 / 100 / 0 %) gives 0.125 x 70/85 = 0.103 W there, so 15.8 V
+// against the original's 24.6 V (was 17.4 V, its 0.125 W nameplate at 70 degC).
+TEST_CASE("ABT #2807: the working voltage is compared at the original's rating temperature",
+          "[qarlos][crossref][resistor][abt2807][abt2807-basis]") {
+    const auto rows = resistor_rows("qarlos_2807_resistor_working_voltage.ndjson");
+    const json o = resistor_spec(row(rows, "RN73R2ATTE2431B50"));
+    const json s = resistor_spec(row(rows, "RT0805BRB072K43L"));
+    REQUIRE(o["derating_temperature"].is_array());
+    REQUIRE(s["derating_temperature"].is_array());
+    const json r = kelvin::crossref::cross_reference("resistor", o, json::array({s}));
+    const json& c = only_cand(r, "RT0805BRB072K43L");
+    INFO(notes_of(c));
+    REQUIRE(verdict_of(c, "max_voltage_V") == "fail");
+    CHECK(has_note(c, "from each part's derating curve at the original's +85 degC rating "
+                      "temperature (the substitute carries 0.103 W there, the original 0.25 W)"));
+    CHECK(has_note(c, "is 15.8"));
+    CHECK(has_note(c, " V against the original's 24.648 V, from each part's derating curve"));
+    // Without a curve on the substitute's side: the nameplate ratings, as before.
+    json s_nc = s;
+    s_nc["derating_temperature"] = nullptr;
+    s_nc["derating_amplitude"] = nullptr;
+    const json r2 = kelvin::crossref::cross_reference("resistor", o, json::array({s_nc}));
+    const json& c2 = only_cand(r2, "RT0805BRB072K43L");
+    INFO(notes_of(c2));
+    CHECK(has_note(c2, "from the nameplate power ratings (the substitute's power rated at +70 "
+                       "degC, the original's at +85 degC)"));
+    CHECK(has_note(c2, "is 17.428 V against the original's 24.648 V, from the nameplate"));
+}
