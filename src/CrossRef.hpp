@@ -2846,24 +2846,45 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         const bool basis_differs =
             o_v && s_v && o_f && !(s_f && (same_f(*o_f, *s_f) || (mains(*o_f) && mains(*s_f))));
         if (basis_differs) {
-            char buf[320];
-            const auto s_at = sc ? curve_at(sc->curve, *o_f, Interp::LogLog) : std::nullopt;
-            const auto o_at =
-                !s_at && oc && s_f ? curve_at(oc->curve, *s_f, Interp::LogLog) : std::nullopt;
+            char buf[400];
+            // The owner's mains rule (100 Hz and 120 Hz are one basis, see the ripple basis
+            // above) holds for a curve read too: a 100 Hz figure is read off the other side's
+            // curve at its 120 Hz point when the curve starts there, and the reverse — inside
+            // the measured range only, never extrapolated. 330R123U016HS2's curve starts at
+            // 120 Hz (0.0176 ohm), so MAL215815123E3's 0.056 ohm at 100 Hz was left
+            // UNVERIFIED although it is 3.2x the original's (ABT #2776).
+            struct Read { std::optional<double> v; double f = 0.0; };
+            auto read_at_basis = [&](const auto& curve, double f) {
+                if (auto v = curve_at(curve, f, Interp::LogLog)) return Read{v, f};
+                if (mains(f)) {
+                    const double g = same_f(f, 100.0) ? 120.0 : 100.0;
+                    if (auto v = curve_at(curve, g, Interp::LogLog)) return Read{v, g};
+                }
+                return Read{std::nullopt, f};
+            };
+            auto mains_point = [&](const Read& r, double f) {
+                return same_f(r.f, f) ? std::string()
+                                      : " (at its " + hz(r.f) + " point, the same mains basis)";
+            };
+            const Read s_read = sc ? read_at_basis(sc->curve, *o_f) : Read{};
+            const auto s_at = s_read.v;
+            const Read o_read = !s_at && oc && s_f ? read_at_basis(oc->curve, *s_f) : Read{};
+            const auto o_at = o_read.v;
             if (s_at) {
                 std::snprintf(buf, sizeof buf,
                               "ESR compared at the original's %g Hz: the substitute's curve "
-                              "reads %.4g ohm there (its record quotes %g ohm at %s) against "
+                              "reads %.4g ohm there%s (its record quotes %g ohm at %s) against "
                               "the original's %g ohm",
-                              *o_f, *s_at, *s_v, s_f ? hz(*s_f).c_str() : "no frequency", *o_v);
+                              *o_f, *s_at, mains_point(s_read, *o_f).c_str(), *s_v,
+                              s_f ? hz(*s_f).c_str() : "no frequency", *o_v);
                 notes.push_back(buf);
                 curve_override["esr"] = {compare_numeric(esr_spec, o_v, s_at), o_v, s_at};
             } else if (o_at) {
                 std::snprintf(buf, sizeof buf,
                               "ESR compared at the substitute's %g Hz: the original's curve "
-                              "reads %.4g ohm there (its record quotes %g ohm at %g Hz) "
+                              "reads %.4g ohm there%s (its record quotes %g ohm at %g Hz) "
                               "against the substitute's %g ohm",
-                              *s_f, *o_at, *o_v, *o_f, *s_v);
+                              *s_f, *o_at, mains_point(o_read, *s_f).c_str(), *o_v, *o_f, *s_v);
                 notes.push_back(buf);
                 curve_override["esr"] = {compare_numeric(esr_spec, o_at, s_v), o_at, s_v};
             }

@@ -279,3 +279,26 @@ TEST_CASE("ABT #2782: a capacitor's over-voltage note makes no capacitance claim
         CHECK_FALSE(has_note(c, "more capacitance"));
     }
 }
+
+// ABT #2776: Cornell Dubilier 330R123U016HS2 quotes 0.0097 ohm at 20 kHz and carries an ESR
+// curve from 120 Hz (0.0176 ohm); Vishay MAL215815123E3 / MAL215825123E3 quote 0.056 / 0.059
+// ohm at 100 Hz. 100 Hz and 120 Hz are one basis (owner 2026-11-09), so the original's curve
+// is read at its 120 Hz point: a 3.2x / 3.4x ESR, FAIL, not "not directly comparable".
+TEST_CASE("ABT #2776: a 100 Hz ESR is compared against the original's curve at 120 Hz",
+          "[qarlos][crossref][capacitor][abt2776]") {
+    const auto rows = capacitor_rows("qarlos_2776_capacitor_esr_mains.ndjson");
+    const json& orig = row(rows, "330R123U016HS2");
+    REQUIRE(orig.contains("esr_curve"));
+    REQUIRE(orig["esr_curve"].is_object());
+    for (const char* s : {"MAL215815123E3", "MAL215825123E3"}) {
+        REQUIRE(row(rows, s).value("esr_frequency", 0.0) == 100.0);
+        const json r = kelvin::crossref::cross_reference(
+            "capacitor", capacitor_spec(orig), json::array({capacitor_spec(row(rows, s))}));
+        const json& c = only_cand(r, s);
+        INFO(s << " " << notes_of(c));
+        CHECK(verdict_of(c, "esr") == "fail");
+        CHECK(verdict_of(c, "esr_basis").empty());
+        CHECK(has_note(c, "at its 120 Hz point, the same mains basis"));
+        CHECK_FALSE(has_note(c, "not directly comparable; confirm the substitute's ESR"));
+    }
+}
