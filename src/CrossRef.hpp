@@ -6564,6 +6564,12 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             if (cat == "timeBase") {
                 o_pads = timing_case_pad_count(oc);
                 s_pads = timing_case_pad_count(sc);
+                // A named two-lead holder (HC-49/U, HC-49/US) has its outline's terminal
+                // count (ABT #2824, owner 2026-12-03).
+                if (!o_pads)
+                    if (const auto ol = timing_named_outline(oc)) o_pads = ol->terminals;
+                if (!s_pads)
+                    if (const auto ol = timing_named_outline(sc)) s_pads = ol->terminals;
             }
             const bool pads_differ = o_pads && s_pads && *o_pads != *s_pads;
             if (magnetic_case ? magnetic_case_codes_differ(oc, sc)
@@ -6605,9 +6611,26 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                               (contradicted_side == "original" ? *s_body : *o_body) +
                               " body; the " + contradicted_side + "'s record states " + db + ")";
                 }
-                if (pads_differ)
+                if (pads_differ) {
                     bodies += " — " + std::to_string(*o_pads) + " pads against " +
-                              std::to_string(*s_pads) + " (the pad counts both case strings state)";
+                              std::to_string(*s_pads) + " (the pad counts both case strings state";
+                    // A named outline's count is its standard terminal count (ABT #2824): say
+                    // which outline, and its approximate standard body.
+                    for (const auto& [side, cs] : {std::pair<const char*, const std::string*>{
+                                                       "original", &oc},
+                                                   {"substitute", &sc}})
+                        if (const auto ol = timing_named_outline(*cs)) {
+                            char db[200];
+                            std::snprintf(db, sizeof db,
+                                          "; the %s's %s is a %d-lead crystal holder of about "
+                                          "%g x %g mm, a standard outline size, not one the "
+                                          "record states",
+                                          side, ol->name, ol->terminals, ol->length_mm,
+                                          ol->width_mm);
+                            bodies += db;
+                        }
+                    bodies += ")";
+                }
                 notes.push_back("different package/case (" + oc + " -> " + sc + ")" + bodies +
                                 " — different land pattern; a substitute to re-lay-out, not a "
                                 "drop-in (verify pads/pinout)");

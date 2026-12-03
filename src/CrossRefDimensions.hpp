@@ -1521,6 +1521,28 @@ inline bool timing_body_agrees(const std::string& body, std::optional<double> le
     return (near(l, sl) && near(w, sw)) || (near(l, sw) && near(w, sl));
 }
 
+// The named two-terminal crystal holders a timing case string can name (ABT #2824, owner
+// 2026-12-03): HC-49/U and HC-49/US, standard outlines of about 11 x 4.7 mm with two leads
+// (the "SMD" variants bend the same two leads into two pads). The string must name the outline
+// and nothing else but "SMD" and a stated height ("HC-49/US SMD 4.5mm Height"): "HC-49/US -
+// 3 Lead", "- 4 Lead" and "SMD Half Size" are other bodies and name no outline here.
+// ECS-110.5-S-1 "HC-49/U" and ABLS-11.0592MHZ-S-B4-T "HC-49/US" against 7V-11.0592MAAV-T
+// "4-SMD, No Lead" (3.2 x 2.5 mm) were graded footprint 'unknown', ABLS ranked first.
+struct TimingNamedOutline {
+    const char* name;
+    int terminals;
+    double length_mm, width_mm;  // the standard outline's approximate body, not a record's
+};
+inline std::optional<TimingNamedOutline> timing_named_outline(const std::string& code) {
+    static const std::regex hc49(
+        R"(^\s*HC-?49\s*/?\s*(US|U)(\s+SMD)?(\s+\d+(\.\d+)?\s*mm\s+Height)?\s*$)",
+        std::regex::icase);
+    std::smatch m;
+    if (!std::regex_match(code, m, hc49)) return std::nullopt;
+    const bool us = m[1].str().size() == 2;
+    return TimingNamedOutline{us ? "HC-49/US" : "HC-49/U", 2, 11.0, 4.7};
+}
+
 // The pad count a timing case string STATES in the Digi-Key "N-SMD" form ("5032 4-SMD",
 // "2-SMD, No Lead", "3225 2-SMD"; ABT #2680, owner 2026-11-30): a 1-2 digit count joined by a
 // hyphen to "SMD", standing as its own token. nullopt when the string states none, or states

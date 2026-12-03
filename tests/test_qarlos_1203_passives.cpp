@@ -369,3 +369,37 @@ TEST_CASE("ABT #2808: a maximum-only original height is held against the substit
     CHECK(verdict_of(c, "height") == "warn");
     CHECK(has_note(c, "height compared maximum against maximum"));
 }
+
+// ABT #2824 (owner 2026-12-03): TXC 7V-11.0592MAAV-T is "4-SMD, No Lead", 3.2 x 2.5 mm. ECS
+// ECS-110.5-S-1 "HC-49/U", ECS-110.5-S-4X and Abracon ABLS-11.0592MHZ-S-B4-T "HC-49/US" state
+// no dimensions and were graded footprint 'unknown' (ABLS ranked first). HC-49/U and HC-49/US
+// are named 2-lead holders of about 11 x 4.7 mm: a different pad count, a different case.
+TEST_CASE("ABT #2824: a named HC-49 holder against a 4-pad SMD original is a different case",
+          "[qarlos][crossref][timing][footprint][abt2824]") {
+    using kelvin::crossref::timing_named_outline;
+    CHECK(timing_named_outline("HC-49/US").has_value());
+    CHECK(timing_named_outline("HC-49/U").has_value());
+    CHECK(std::string(timing_named_outline("HC-49/US SMD 4.5mm Height")->name) == "HC-49/US");
+    CHECK_FALSE(timing_named_outline("HC-49/US - 3 Lead").has_value());
+    CHECK_FALSE(timing_named_outline("HC-49/US SMD Half Size").has_value());
+    CHECK_FALSE(timing_named_outline("HC49/4H").has_value());
+
+    const auto rows = timing_rows("qarlos_2824_timing_hc49_outline.ndjson");
+    const json& orig = row(rows, "7V-11.0592MAAV-T");
+    REQUIRE(orig.value("caseCode", "") == "4-SMD, No Lead");
+    json cands = json::array();
+    for (const char* m : {"ABLS-11.0592MHZ-S-B4-T", "ECS-110.5-S-4X", "ECS-110.5-S-1",
+                          "ECS-110.5-S-18-TR", "ECS-110.5-S-20A-TR"})
+        cands.push_back(timing_spec(row(rows, m)));
+    const json r = kelvin::crossref::cross_reference("timeBase", timing_spec(orig), cands);
+    for (const char* m : {"ABLS-11.0592MHZ-S-B4-T", "ECS-110.5-S-4X", "ECS-110.5-S-1"}) {
+        const json& c = only_cand(r, m);
+        INFO(m << " " << notes_of(c));
+        CHECK(c.value("footprint", "") == "different_case");
+        CHECK(verdict_of(c, "footprint") == "warn");
+        CHECK(has_note(c, "4 pads against 2"));
+        CHECK(has_note(c, "-lead crystal holder of about 11 x 4.7 mm"));
+    }
+    // The same-pad-count control is not touched by the outline table.
+    CHECK(only_cand(r, "ECS-110.5-S-18-TR").value("footprint", "") != "different_case");
+}
