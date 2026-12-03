@@ -8161,22 +8161,46 @@ inline bool known_category(const std::string& c) {
 
 // ── an unverified primary rating, within a grade (owner 2026-12-03, ABT #1945) ──────────
 // "Within the same grade, a candidate with an unverified primary rating (DCR, rated current,
-// Isat) sorts after one where it passes." Magnetics: the dcr, rated_current and
-// saturation_current rows. A row counts only when the ORIGINAL states that rating (the scalar,
-// or the rating table the row is read from): a rating the original leaves unstated is
-// unverified for every candidate alike, and must not reorder them.
+// Isat) sorts after one where it passes." Extended to every family (owner 2026-12-03), each
+// on its own primary ratings:
+//   magnetic   dcr, rated_current, saturation_current (the owner's set; is_primary_rating's
+//              magnetic set holds no DCR, and is not changed: it drives the grade caps)
+//   any other  its is_primary_rating set: mosfet vds, rds_on; diode vrrm, power_dissipation,
+//              peak_pulse_power, peak_pulse_current; igbt vces; bjt vceo; capacitor voltage,
+//              ripple_current; chipBead impedance_100mhz, impedance_peak, rated_current;
+//              connector rated_current_A, rated_voltage_V; varistor clamping_voltage,
+//              peak_surge_current, max_continuous_dc_voltage, max_continuous_ac_voltage,
+//              energy_absorption; resistor power_rating
+// analog and timeBase have no primary set and are never reordered.
+inline bool orders_on_primary_rating(const std::string& category, const std::string& name) {
+    if (category == "magnetic")
+        return name == "dcr" || name == "rated_current" || name == "saturation_current";
+    return is_primary_rating(category, name);
+}
+// Whether the ORIGINAL states the rating its row is read from: the scalar under the row's own
+// name, or the rating table the row reads in its place (a magnetic's saturation_points; a
+// magnetic's or chip bead's rated_current_points, magcurve::rated_at_common_rise). Every other
+// primary row reads only its own scalar (a capacitor's ripple basis conversion starts from the
+// original's ripple_current).
+inline bool original_states_rating(const std::string& category, const json& original,
+                                   const std::string& name) {
+    if (detail::present(original, name)) return true;
+    if (category == "magnetic" && name == "saturation_current")
+        return detail::present(original, "saturation_points");
+    if ((category == "magnetic" || category == "chipBead") && name == "rated_current")
+        return detail::present(original, "rated_current_points");
+    return false;
+}
+// A row counts only when its verdict is UNVERIFIED and the ORIGINAL states that rating: a
+// rating the original leaves unstated is unverified for every candidate alike, and must not
+// reorder them.
 inline bool primary_rating_unverified(const std::string& category, const json& original,
                                       const json& scored) {
-    if (category != "magnetic") return false;
     for (const json& p : scored.at("params")) {
         const std::string name = p.at("name").get<std::string>();
-        if (name != "dcr" && name != "rated_current" && name != "saturation_current") continue;
+        if (!orders_on_primary_rating(category, name)) continue;
         if (p.at("verdict").get<std::string>() != UNVERIFIED) continue;
-        const bool original_states =
-            detail::present(original, name) ||
-            (name == "saturation_current" && detail::present(original, "saturation_points")) ||
-            (name == "rated_current" && detail::present(original, "rated_current_points"));
-        if (original_states) return true;
+        if (original_states_rating(category, original, name)) return true;
     }
     return false;
 }
