@@ -259,3 +259,23 @@ TEST_CASE("ABT #2831: a '1206(3216)' original and a '1206' substitute are the sa
     CHECK(verdict_of(c, "footprint") == "pass");
     CHECK_FALSE(has_note(c, "one case size larger"));
 }
+
+// ABT #2782 / #2785: a capacitor's gross over-voltage note promised "more capacitance" for
+// candidates whose stated capacitance equals the original's (value: pass).
+TEST_CASE("ABT #2782: a capacitor's over-voltage note makes no capacitance claim",
+          "[qarlos][crossref][capacitor][abt2782]") {
+    const auto rows = capacitor_rows("qarlos_2782_capacitor_over_voltage.ndjson");
+    for (const auto& [o, s] : {std::pair<const char*, const char*>{"C0805X220M3HAC7800",
+                                                                   "DK11XEA220K86HAH01"},
+                               {"C1210X123F5JAC7800", "C3225C0G3A123J250AC"}}) {
+        const json r = kelvin::crossref::cross_reference(
+            "capacitor", capacitor_spec(row(rows, o)), json::array({capacitor_spec(row(rows, s))}));
+        const json& c = only_cand(r, s);
+        INFO(o << " -> " << s << " " << notes_of(c));
+        // Premise: equal capacitance, and the gross over-rating note fires.
+        CHECK(verdict_of(c, "value") == "pass");
+        REQUIRE(has_note(c, "far above what the original is rated for"));
+        CHECK(has_note(c, "a bigger body and higher cost are likely"));
+        CHECK_FALSE(has_note(c, "more capacitance"));
+    }
+}

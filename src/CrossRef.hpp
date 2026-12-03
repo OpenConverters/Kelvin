@@ -1527,7 +1527,10 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         const auto it = kWhat.find(key);
         if (it == kWhat.end()) return;
         penalty += opt.gate_weight * kGrossOverRatingPenalty;
-        const char* likely = key == "power_rating"
+        // A capacitor's capacitance is its stated, compared primary value (the value row), so
+        // a higher voltage rating promises no "more capacitance" there (ABT #2782 / #2785:
+        // C0805X220M3HAC7800, 22 pF against a 22 pF 1500 V DK11XEA220K86HAH01).
+        const char* likely = key == "power_rating" || cat == "capacitor"
                                  ? "a bigger body and higher cost are likely"
                                  : "a bigger body, higher cost and more capacitance are likely";
         char b[320];
