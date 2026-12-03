@@ -462,7 +462,7 @@ export const XREF = [
     key: 'igbt', label: 'IGBTs', category: 'igbt',
     // The ranker's IGBT model (owner 2026-11-15): Vces is the hard gate (below 0.9x
     // rejects), Ic a soft one (critical_ratings("igbt")), Vce(sat) lower-is-better — compared
-    // at a common collector current or when neither states one, UNVERIFIED otherwise —
+    // only at a common stated collector current, UNVERIFIED otherwise (owner 2026-12-03) —
     // and Tj max must be reached (kIgbt), plus the Si / SiC process check shared with the
     // MOSFET and the diode.
     primary: null,
@@ -629,8 +629,8 @@ export const XREF = [
     // The ranker's BJT model (owner 2026-11-15), on the IGBT / MOSFET pattern: Vceo is the
     // hard gate (below 0.9x rejects), Ic a soft one (critical_ratings("bjt")); the polarity is
     // an identity (an NPN never substitutes for a PNP), so the pool keeps to the original's;
-    // the guaranteed minimum hFE, fT, the power rating, Vce(sat) (at a common collector current,
-    // or when neither record states one) and Tj max are graded (kBjt). The
+    // the guaranteed minimum hFE, fT, the power rating, Vce(sat) (only at a common stated collector
+    // current, owner 2026-12-03) and Tj max are graded (kBjt). The
     // package is the shared footprint / mount gate on the case code (owner 2026-11-15).
     primary: null,
     sameFacet: null,

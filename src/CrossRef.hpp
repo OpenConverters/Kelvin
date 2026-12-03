@@ -3021,19 +3021,19 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         }
     }
 
-    // ── IGBT / BJT Vce(sat) basis (owner 2026-11-15) ─────────────────────────
-    // Vce(sat) rises with the collector current. The diode Vf rule (owner 2026-11-15): two
-    // values are compared when both records state the same current (within the representation
-    // epsilon) or neither states one; when the stated currents differ or only one side states
-    // one, the vce_sat row is UNVERIFIED, with a vce_sat_basis row and a note, and no penalty.
+    // ── IGBT / BJT Vce(sat) basis (owner 2026-12-03, ABT #2611) ──────────────
+    // Vce(sat) rises with the collector current, so two values are compared only when both
+    // records state the same current (within the representation epsilon). When the stated
+    // currents differ, only one side states one, or NEITHER does, the vce_sat row is
+    // UNVERIFIED, with a vce_sat_basis row and a note asking to confirm the substitute's
+    // Vce(sat) at the original's current, and no penalty. Same for IGBTs and BJTs.
     // BJT: electrical.saturationVoltageIc (SAS dd9d6e2).
     bool vce_sat_basis_unverified = false;
     if (cat == "igbt" || cat == "bjt") {
         const auto ov = num(original, "vce_sat"), sv = num(cand, "vce_sat");
         const auto oi = num(original, "vce_sat_ic"), si = num(cand, "vce_sat_ic");
         const bool same_basis =
-            (!oi && !si) ||
-            (oi && si && std::fabs(*oi - *si) <= 1e-9 * std::max(std::fabs(*oi), std::fabs(*si)));
+            oi && si && std::fabs(*oi - *si) <= 1e-9 * std::max(std::fabs(*oi), std::fabs(*si));
         if (ov && sv && !same_basis) {
             vce_sat_basis_unverified = true;
             params.push_back({{"name", "vce_sat_basis"}, {"verdict", UNVERIFIED}});

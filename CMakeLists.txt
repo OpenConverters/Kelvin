@@ -145,7 +145,8 @@ if (KELVIN_BUILD_TESTS AND NOT EMSCRIPTEN AND KELVIN_TOP)
         tests/test_qarlos_snr_endurance.cpp
         tests/test_qarlos_footprint.cpp
         tests/test_qarlos_2653_2679.cpp
-        tests/test_qarlos_2768_bridge.cpp)
+        tests/test_qarlos_2768_bridge.cpp
+        tests/test_xref_2611_vce_sat_basis.cpp)
     target_compile_definitions(test_kelvin PRIVATE
         KELVIN_TEST_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
     target_link_libraries(test_kelvin PRIVATE kelvin Catch2::Catch2WithMain)

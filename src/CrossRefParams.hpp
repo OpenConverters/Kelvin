@@ -787,9 +787,9 @@ inline const std::vector<ParamSpec>& params_for(const std::string& category) {
     // An IGBT's ratings Vces / Ic are critical_ratings (CrossRef.hpp). The table grades the
     // conduction drop and the junction limit (owner 2026-11-15), on the diode's conventions:
     // Vce(sat) like the diode Vf (lower is better, up to 1.2x warns), Tj max like the diode
-    // tj_max (the substitute must reach it, no band). Vce(sat) is compared when both records
-    // state the same collector current (vce_sat_ic) or neither states one; otherwise
-    // CrossRef.hpp reports it UNVERIFIED (owner 2026-11-15, the diode Vf rule).
+    // tj_max (the substitute must reach it, no band). Vce(sat) is compared only when both
+    // records state the same collector current (vce_sat_ic); otherwise, neither stating one
+    // included, CrossRef.hpp reports it UNVERIFIED (owner 2026-12-03, ABT #2611).
     // Rth(j-c) (owner 2026-11-21, A9): lower is better, up to 1.25x warns, beyond FAILs;
     // stated by one record only -> UNVERIFIED with a note, no cap (CrossRef.hpp).
     static const std::vector<ParamSpec> kIgbt = {
@@ -801,7 +801,7 @@ inline const std::vector<ParamSpec>& params_for(const std::string& category) {
     // (CrossRef.hpp); the polarity is an identity like the MOSFET channel (an NPN is never a
     // PNP's substitute); the guaranteed minimum gain warns down to 0.7x, fT too (the GBW
     // band), the power rating down to 0.9x; Vce(sat) and Tj max as for the IGBT (Vce(sat)
-    // compared on a common collector current or when neither states one, CrossRef.hpp).
+    // compared only on a common stated collector current, CrossRef.hpp).
     static const std::vector<ParamSpec> kBjt = {
         {"polarity", D::ExactMatch, 0.0, std::nullopt, false, false, nullptr},
         {"hfe_min", D::Higher, 0.7, std::nullopt, false, false, nullptr},
