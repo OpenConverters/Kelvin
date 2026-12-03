@@ -385,6 +385,22 @@ TEST_CASE("ABT #2844: the same-body note names the stated dimensions when there 
     CHECK_FALSE(has_note(c, "()"));
 }
 
+// ABT #2873: onsemi 1N5817G ("Axial Lead-2", no body dimensions) states a 10.16 mm lead pitch,
+// the same as Vishay SB120's; the note said the original "states no land dimensions".
+TEST_CASE("ABT #2873: an original stating only its lead pitch is not said to state no land",
+          "[qarlos][crossref][diode][footprint][abt2873]") {
+    const auto rows = diode_rows("qarlos_2873_diode_land_pattern.ndjson");
+    REQUIRE(row(rows, "1N5817G").value("leadPitchM", 0.0) == 0.01016);
+    REQUIRE(row(rows, "SB120").value("leadPitchM", 0.0) == 0.01016);
+    const json r = kelvin::crossref::cross_reference(
+        "diode", diode_spec(row(rows, "1N5817G")), json::array({diode_spec(row(rows, "SB120"))}));
+    const json& c = only_cand(r, "SB120");
+    INFO(notes_of(c));
+    CHECK(verdict_of(c, "footprint") == "unverified");
+    CHECK_FALSE(has_note(c, "states no land dimensions"));
+    CHECK(has_note(c, "only a lead pitch of 10.16 mm, the same as this substitute's"));
+}
+
 // ABT #2824 (owner 2026-12-03): TXC 7V-11.0592MAAV-T is "4-SMD, No Lead", 3.2 x 2.5 mm. ECS
 // ECS-110.5-S-1 "HC-49/U", ECS-110.5-S-4X and Abracon ABLS-11.0592MHZ-S-B4-T "HC-49/US" state
 // no dimensions and were graded footprint 'unknown' (ABLS ranked first). HC-49/U and HC-49/US

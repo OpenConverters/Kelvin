@@ -7082,11 +7082,24 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                 // gap belongs to the catalogue, not to this candidate.
                 std::string what = s_pkg;
                 if (s_dims && has_land(*s_dims)) what += (what.empty() ? "" : ", ") + land_mm(*s_dims);
+                // An original that states its lead pitch has a hole pattern on record, only no
+                // body dimensions: the note says what IS there (ABT #2873: 1N5817G, 10.16 mm,
+                // read as "states no land dimensions" against SB120's same 10.16 mm).
+                std::string why = "the original's record states no land dimensions, so its land "
+                                  "pattern could not be established";
+                if (o_lp) {
+                    why = "the original's record states no body dimensions and no case size "
+                          "that names a land, only a lead pitch of " + mm(*o_lp) + " mm";
+                    if (s_lp)
+                        why += std::fabs(*o_lp - *s_lp) <= kLeadPitchTolM
+                                   ? std::string(", the same as this substitute's")
+                                   : ", against this substitute's " + mm(*s_lp) + " mm";
+                    why += ", so its fit could not be established";
+                }
                 if (!what.empty())
-                    notes.push_back(
-                        "the original's record states no land dimensions, so its land pattern "
-                        "could not be established — this substitute is " + what +
-                        "; footprint fit is UNVERIFIED, confirm the pads before substituting");
+                    notes.push_back(why + " — this substitute is " + what +
+                                    "; footprint fit is UNVERIFIED, confirm the pads before "
+                                    "substituting");
             }
         }
         // The lead-pitch rule's last case (see above): a leaded body that 'fits' with the
