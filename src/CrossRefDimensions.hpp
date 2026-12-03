@@ -1641,8 +1641,12 @@ inline bool wide_terminal_chip_code(const std::string& code) {
 // 2026-11-08). One EIA size step is 25 % or more in length, so a same-code body within this
 // spread of the original's is the same land, not a larger one.
 inline constexpr double kSameChipCodeBodySpread = 0.10;
+// Compared on the chip-case identity (canonical_chip_case), so a record writing the code with
+// its metric twin, Walsin's "1206(3216)", is the same 1206 as one writing "1206": compared on
+// the bare normalised string it read "12063216" and the 3.1 mm against 3.2 mm drawings were
+// called one case size larger (ABT #2831, WF12P5R76FTLJ against ERJUP8F5R76V).
 inline bool same_standard_chip_code(const std::string& a, const std::string& b) {
-    const std::string na = normalize_case_code(a), nb = normalize_case_code(b);
+    const std::string na = canonical_chip_case(a), nb = canonical_chip_case(b);
     if (na.empty() || na != nb) return false;
     return dims_detail::chip_imperial().count(na) > 0;
 }
