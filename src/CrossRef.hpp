@@ -240,6 +240,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
             return {"electrical.reverseVoltage"};
         }
         if (name == "if_avg") return {"electrical.forwardCurrent"};
+        if (name == "rectified_output_current") return {"electrical.rectifiedOutputCurrent"};
         if (name == "vf") return {"electrical.forwardVoltage"};
         if (name == "qrr") return {"electrical.reverseRecoveryCharge"};
         if (name == "trr") return {"electrical.reverseRecoveryTime"};
@@ -459,10 +460,15 @@ struct Rating {
     bool hard;
 };
 
-inline std::vector<Rating> critical_ratings(const std::string& cat) {
+inline std::vector<Rating> critical_ratings(const std::string& cat, bool bridge_pair = false) {
     if (cat == "mosfet")
         return {{"vds", Mode::HigherBetter, 0.95, 0.9, true},
                 {"id", Mode::HigherBetter, 0.9, 0.7, false}};
+    // A bridge rectifier against a bridge rectifier (ABT #2768): the current rating is the
+    // bridge's rectified output current Io, not a per-diode If(AV).
+    if (cat == "diode" && bridge_pair)
+        return {{"vrrm", Mode::HigherBetter, 0.95, 0.9, true},
+                {"rectified_output_current", Mode::HigherBetter, 0.9, 0.7, false}};
     if (cat == "diode")
         return {{"vrrm", Mode::HigherBetter, 0.95, 0.9, true},
                 {"if_avg", Mode::HigherBetter, 0.9, 0.7, false}};
@@ -594,6 +600,7 @@ inline bool both_unknown_cap_applies(const std::string& cat, const std::string& 
                                                       "fastRecovery", "ultrafast"};
         static const std::set<std::string> pd{"zener", "tvs", "esd", "switching", "pin"};
         if (key == "if_avg") return rectifiers.count(t) > 0;
+        if (key == "rectified_output_current") return true;
         if (key == "peak_pulse_power" || key == "peak_pulse_current")
             return t == "tvs" || t == "esd";
         if (key == "power_dissipation") return pd.count(t) > 0;
@@ -1407,14 +1414,15 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // a STRING where a physical parameter is expected has masked that parameter,
     // and num() would read it as simply absent — the comparison then disables
     // itself in silence. Say so instead.
-    for (const auto& r : critical_ratings(cat)) {
-        auto it = cand.find(r.key);
-        if (it != cand.end() && it->is_string())
-            throw std::invalid_argument(std::string("cross_reference: '") + r.key +
-                                        "' is a numeric parameter for category '" + cat +
-                                        "' but was given a string — a caller key must not "
-                                        "reuse a parameter name (use `_key`)");
-    }
+    for (const bool bridge_set : {false, true})
+        for (const auto& r : critical_ratings(cat, bridge_set)) {
+            auto it = cand.find(r.key);
+            if (it != cand.end() && it->is_string())
+                throw std::invalid_argument(std::string("cross_reference: '") + r.key +
+                                            "' is a numeric parameter for category '" + cat +
+                                            "' but was given a string — a caller key must not "
+                                            "reuse a parameter name (use `_key`)");
+        }
     double penalty = 0.0;
     std::string status = "recommended";
     json params = json::array();
@@ -1471,7 +1479,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     auto both_unstated = [&](const std::string& key) {
         static const std::map<std::string, std::string> kCurrent = {
             {"id", "continuous drain current (Id)"},
-            {"if_avg", "average forward current (If(AV))"}};
+            {"if_avg", "average forward current (If(AV))"},
+            {"rectified_output_current", "bridge rectified output current (Io)"}};
         const std::string tech =
             cat == "magnetic" ? str(original, "device_type") : str(original, "technology");
         if (!both_unknown_cap_applies(cat, key, tech)) return;
@@ -1495,6 +1504,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             {"id", {"continuous drain current rating", "A"}},
             {"vrrm", {"reverse voltage rating", "V"}},
             {"if_avg", {"average forward current rating", "A"}},
+            {"rectified_output_current", {"bridge rectified output current rating", "A"}},
             {"voltage", {"rated voltage", "V"}},
             {"vces", {"collector-emitter voltage rating", "V"}},
             {"vceo", {"collector-emitter voltage rating", "V"}},
@@ -2141,8 +2151,32 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // takes the same treatment as the resistor array above — a FAIL on the device
     // class, which caps the grade at major_review — rather than a rejection, because
     // four discretes DO replace a bridge once the board changes (ABT #521).
+    //
+    // A RECORD-STATED bridge (part.internalConnection "bridge", ABT #2768, owner 2026-12-03)
+    // is graded bridge-against-bridge only: its current rating is the rectified output
+    // current Io, which has no per-diode meaning. A stated bridge against a non-bridge diode
+    // (SAS: an unstated configuration is one die) is rejected either way round, never graded
+    // per diode against a single die. Two stated bridges skip the case/MPN heuristic below.
     bool diode_class_conflict = false;
+    bool diode_bridge_pair = false;
     if (cat == "diode") {
+        const DiodeBridgeClass ob = diode_bridge_class(str(original, "internal_connection"));
+        const DiodeBridgeClass sb = diode_bridge_class(str(cand, "internal_connection"));
+        if (ob != sb) {
+            params.push_back({{"name", "configuration"}, {"verdict", FAIL}});
+            notes.push_back(
+                ob == DiodeBridgeClass::Bridge
+                    ? "the original is a single-phase BRIDGE RECTIFIER (four dies, AC-AC-+-- "
+                      "terminals, rated by its rectified output current Io); this is not a "
+                      "bridge, so it is not a substitute"
+                    : "this is a single-phase BRIDGE RECTIFIER (four dies, AC-AC-+-- "
+                      "terminals, rated by its rectified output current Io); the original is "
+                      "not a bridge, so it is not a substitute");
+            return reject("a bridge rectifier and a non-bridge diode are not substitutes");
+        }
+        diode_bridge_pair = (ob == DiodeBridgeClass::Bridge);
+    }
+    if (cat == "diode" && !diode_bridge_pair) {
         const std::string conflict =
             diode_configuration_conflict(str(original, "case_code"), str(original, "mpn"),
                                          str(cand, "case_code"), str(cand, "mpn"));
@@ -5690,7 +5724,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     }
 
     // ── critical ratings (Vds / Vrrm / rated voltage / Id / If) ──────────────
-    for (const auto& r : critical_ratings(cat)) {
+    for (const auto& r : critical_ratings(cat, diode_bridge_pair)) {
         // A varistor's energy rating is a datasheet rating of the disc / block MOVs only
         // (varistor_energy_applies): a multilayer chip varistor publishes none, so for any
         // other original the axis is not compared and nothing is penalised (owner 2026-11-15).
@@ -5734,11 +5768,12 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         // UNVERIFIED, demoted, capped at minor_review (primary_unverified), and a note naming
         // the side that states it. No penalty and no direction change.
         if ((r.key == std::string("id") || r.key == std::string("if_avg") ||
-             r.key == std::string("ic")) &&
+             r.key == std::string("rectified_output_current") || r.key == std::string("ic")) &&
             (o.has_value() != s.has_value())) {
             static const std::map<std::string, const char*> kCur = {
                 {"id", "continuous drain current (Id)"},
                 {"if_avg", "average forward current (If(AV))"},
+                {"rectified_output_current", "bridge rectified output current (Io)"},
                 {"ic", "continuous collector current (Ic)"}};
             const char* what = kCur.at(r.key);
             char b[96];
@@ -5810,6 +5845,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                 {"id", {"continuous drain current rating", "A"}},
                 {"vrrm", {"reverse voltage rating", "V"}},
                 {"if_avg", {"average forward current rating", "A"}},
+            {"rectified_output_current", {"bridge rectified output current rating", "A"}},
                 {"voltage", {"rated voltage", "V"}},
                 {"vces", {"collector-emitter voltage rating", "V"}},
                 {"vceo", {"collector-emitter voltage rating", "V"}},

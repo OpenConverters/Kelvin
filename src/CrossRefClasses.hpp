@@ -936,6 +936,14 @@ inline bool names_bridge_series(const std::string& mpn) {
     return false;
 }
 
+// A diode record that states it is a single-phase bridge rectifier (part.internalConnection
+// "bridge", ABT #2768). SAS: an unstated configuration means one die, so anything else is a
+// non-bridge diode. A bridge and a non-bridge diode are never substitutes.
+enum class DiodeBridgeClass { Bridge, NotBridge };
+inline DiodeBridgeClass diode_bridge_class(const std::string& ic) {
+    return ic == "bridge" ? DiodeBridgeClass::Bridge : DiodeBridgeClass::NotBridge;
+}
+
 // Why a module <-> discrete swap is not a substitution, phrased for the direction
 // it actually happened in. Empty when the two sides agree, or when neither
 // package declares a module.

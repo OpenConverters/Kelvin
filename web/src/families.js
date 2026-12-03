@@ -160,6 +160,9 @@ export const FAMILIES = [
     columns: [
       { f: 'vrrm_rated', label: 'Vrrm', unit: 'V' },
       { f: 'if_avg_rated', label: 'If avg', unit: 'A' },
+      // v27 (ABT #2768): a bridge rectifier's rated OUTPUT current (the whole bridge, not per
+      // diode); empty on every non-bridge row.
+      { f: 'rectified_output_current', label: 'Io bridge', unit: 'A' },
       { f: 'vf_typ', label: 'Vf', unit: 'V' },
       { f: 'qrr', label: 'Qrr', unit: 'C' },
       { f: 'trr', label: 'trr', unit: 's' },

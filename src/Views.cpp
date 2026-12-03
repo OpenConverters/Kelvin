@@ -1088,8 +1088,18 @@ std::optional<DiodeRow> extract_diode(const json& env) {
                                                   : get_num(*elec, "reverseVoltage");
     auto if_avg = get_num(*elec, "forwardCurrent");
     auto vf = get_num(*elec, "forwardVoltage");
+    // A BRIDGE rectifier (part.internalConnection 'bridge'; SAS fc2d13a, TAS 533b921 / ABT
+    // #2709) states its printed current as electrical.rectifiedOutputCurrent — the whole
+    // bridge's average OUTPUT current, a package value — and SAS does not require a per-diode
+    // forwardCurrent for it. Its current rating is that output current (owner 2026-12-03, ABT
+    // #2768): it is carried in its own field, never copied into if_avg_rated nor divided into a
+    // per-diode figure. A bridge stating neither current stays unreadable (no fallback); V_F
+    // stays required per diode, as SAS requires it for a bridge.
+    const bool bridge = get_str(*part, "internalConnection").value_or("") == "bridge";
+    auto rectified_out = bridge ? get_num(*elec, "rectifiedOutputCurrent") : std::nullopt;
     if (!pos(vrrm)) return std::nullopt;
-    if (rectifier_like && (!pos(if_avg) || !pos(vf))) return std::nullopt;
+    if (rectifier_like && (!(pos(if_avg) || pos(rectified_out)) || !pos(vf)))
+        return std::nullopt;
 
     // Leave both ABSENT (NaN) when the record does not state them. The `: 0.0` this
     // replaces wrote a zero for a MISSING key, so a record carrying no recovery data at
@@ -1115,6 +1125,8 @@ std::optional<DiodeRow> extract_diode(const json& env) {
     // plausible-looking number where NaN is unmistakably absent. Same convention the
     // thermal fields in this struct already use.
     r.if_avg_rated = pos(if_avg) ? *if_avg : kNaN();
+    // v27 (ABT #2768): a bridge's stated output current, its own field; NaN when unstated.
+    r.rectified_output_current = pos(rectified_out) ? *rectified_out : kNaN();
     r.vf_typ = pos(vf) ? *vf : kNaN();
     if (qrr_o && *qrr_o >= 0) r.qrr = *qrr_o;
     if (trr_o && *trr_o >= 0) r.trr = *trr_o;

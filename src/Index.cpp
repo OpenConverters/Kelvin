@@ -189,7 +189,12 @@ constexpr char kCurveMagic[8] = {'K', 'E', 'L', 'V', 'C', 'R', 'V', '\1'};
 // lifetime.lifetimeEndurance; ABT #2676), before v26 shipped.
 // v26 also carries a magnetic's stated shielding (MagneticRow.shielded, MAS part.shielded,
 // "yes" / "no" / "" unstated; ABT #2665 follow-up), before v26 shipped.
-constexpr uint32_t kFormatVersion = 26;
+// v27 carries a bridge rectifier's rated output current (DiodeRow.rectified_output_current; SAS
+// fc2d13a electrical.rectifiedOutputCurrent; owner 2026-12-03, ABT #2768): TAS 533b921 (ABT
+// #2709) tagged 729 bridges part.internalConnection 'bridge' and moved their printed current out
+// of forwardCurrent, so a v26 extractor read none of them. Every v26 shard must be rebuilt and
+// all six consumers released together.
+constexpr uint32_t kFormatVersion = 27;
 
 // Identity of the code that produces rows, so a cached shard can be recognised as
 // having been built by a DIFFERENT extractor than the one running now (ABT #426).
@@ -489,6 +494,7 @@ void row_io(Ar& ar, DiodeRow& r) {
     ar.str(r.tvs_polarity);            // v25 (Qarlos r32: electrical.polarity)
     ar.dbl(r.vz_test_current);         // v25 (owner 2026-11-21, C3: electrical.zenerTestCurrent)
     ar.dbl(r.surge_current);           // v26 (owner 2026-11-29, ABT #2609: electrical.surgeCurrent)
+    ar.dbl(r.rectified_output_current);  // v27 (ABT #2768: electrical.rectifiedOutputCurrent)
     ar.boolean(r.is_production);
 }
 

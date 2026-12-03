@@ -560,6 +560,12 @@ struct DiodeRow : RowBase {
     // or duration for it (no basis field exists), so two stated values are compared as stated.
     // NaN = not stated; never 0 and never a "typical" value.
     double surge_current = kNaN();
+    // v27 (owner 2026-12-03, ABT #2768; SAS fc2d13a electrical.rectifiedOutputCurrent): a BRIDGE
+    // rectifier's (part.internalConnection 'bridge') maximum average rectified OUTPUT current, A,
+    // as the datasheet prints it — a package value, never per diode. It is the bridge's current
+    // rating and is compared bridge-vs-bridge only; it is never copied into if_avg_rated (the
+    // per-diode I_F(AV)) nor divided by the diode count. NaN = not stated; never 0.
+    double rectified_output_current = kNaN();
     bool is_production = false;
     bool no_thermal() const { return !present(rth_ja) || !present(tj_max); }
 };

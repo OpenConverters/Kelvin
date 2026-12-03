@@ -391,6 +391,11 @@ export const XREF = [
     // instead of at 0.9x Vrrm — otherwise 800 rows of wrong-voltage zeners fill the pool
     // and the genuine equivalents never reach the ranker.
     variantFor: (orig) => (orig?.technology === 'zener' ? ZENER_VARIANT : null),
+    // A bridge rectifier (internal_connection 'bridge') and a non-bridge diode are never
+    // substitutes either way: the ranker rejects the pair (owner 2026-12-03, ABT #2768), so a
+    // bridge original's pool is cut to stated bridges at that same edge. A non-bridge original
+    // keeps its pool (browse has no exclusion filter); the ranker rejects the bridges in it.
+    rangeFilters: (orig) => (orig?.internal_connection === 'bridge' ? { internal_connection: ['bridge'] } : {}),
     spec: (r) => ({ ...base(r), vrrm: nz(r.vrrm_rated), if_avg: nz(r.if_avg_rated), vf: nz(r.vf_typ),
       power_dissipation: nz(r.power_dissipation),
       qrr: r.qrr ?? null, trr: r.trr ?? null, technology: r.technology ?? '',
@@ -430,6 +435,10 @@ export const XREF = [
       // v26 (owner 2026-11-29, ABT #2609): the non-repetitive surge current I_FSM (A), graded
       // higher-is-better; null when unstated (UNVERIFIED in the ranker, never 0).
       surge_current: nz(r.surge_current),
+      // v27 (owner 2026-12-03, ABT #2768): a bridge rectifier's rated OUTPUT current (A, SAS
+      // electrical.rectifiedOutputCurrent), graded bridge-vs-bridge only; null when unstated,
+      // never 0 and never read as a per-diode if_avg.
+      rectified_output_current: nz(r.rectified_output_current),
       // v20 (Qarlos 2026-11-09): the junction temperature maximum, which the substitute must
       // reach (lower = FAIL), and the qualification the record states ('' = not stated =
       // UNKNOWN grade to the ranker, never "commercial").
@@ -437,6 +446,7 @@ export const XREF = [
     params: [
       { key: 'vrrm', label: 'Vrrm', row: 'vrrm_rated', unit: 'V' },
       { key: 'if_avg', label: 'If avg', row: 'if_avg_rated', unit: 'A' },
+      { key: 'rectified_output_current', label: 'Io bridge', row: 'rectified_output_current', unit: 'A' },
       { key: 'vf', label: 'Vf', row: 'vf_typ', unit: 'V' },
       { key: 'qrr', label: 'Qrr', row: 'qrr', unit: 'C' },
       { key: 'vz_tolerance_pct', label: 'Vbr tol', row: 'vz_tolerance', unit: '%', scale: 100 },
