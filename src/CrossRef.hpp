@@ -781,6 +781,11 @@ inline constexpr double kUnknownTempGradePenaltyPerC = 0.002;
 // numeric terms so no single categorical miss can outweigh the primary value.
 inline constexpr double kVerdictWarnPenalty = 0.5;
 inline constexpr double kVerdictFailPenalty = 3.0;
+// Chip-bead impedance at the rated frequency, substitute / original (owner 2026-12-03,
+// ABT #2774): [0.5, 2] passes, (2, 4] passes with a note, beyond either end WARNs (major_review).
+inline constexpr double kBeadImpedanceLowRatio = 0.5;
+inline constexpr double kBeadImpedanceHighRatio = 2.0;
+inline constexpr double kBeadImpedanceFarRatio = 4.0;
 // Owner 2026-11-21 (C5): two lands 2x or more apart in area (either way) are a footprint FAIL.
 inline constexpr double kFootprintAreaFailRatio = 2.0;
 // Gross over-rating (owner 2026-11-13, Y4; resistor power rating added by the owner
@@ -2477,6 +2482,26 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                                     str(cand, "technology"))
                           : TimingTechCross::Same;
     bool timebase_tech_major = false;
+    // A chip bead's impedance at its rated frequency (100 MHz), owner 2026-12-03 (ABT #2774:
+    // BLM03AG700SN1D, 70 ohm, took 1000 ohm MPZ2012S102A as a silent pass). The ratio
+    // substitute / original decides, both ways:
+    //   0.5x - 2x  -> PASS;
+    //   2x - 4x    -> PASS with a note;
+    //   > 4x or < 0.5x -> WARN with a note, capped at major_review (bead_impedance_far).
+    // Both records must state it; one side unstated keeps the table rule (exclude_missing_sub).
+    // A chip-bead original only: CMCs and cable cores ranked by this model keep the table band.
+    enum class BeadZBand { NotApplied, Pass, PassNoted, Far };
+    const auto bead_o_z = num(original, "impedance_100mhz"), bead_s_z = num(cand, "impedance_100mhz");
+    const BeadZBand bead_z_band = [&] {
+        if (cat != "chipBead" || str(original, "device_type") != "chipBead" || !bead_o_z ||
+            !bead_s_z)
+            return BeadZBand::NotApplied;
+        const double r = *bead_s_z / *bead_o_z;
+        if (r < kBeadImpedanceLowRatio || r > kBeadImpedanceFarRatio) return BeadZBand::Far;
+        if (r > kBeadImpedanceHighRatio) return BeadZBand::PassNoted;
+        return BeadZBand::Pass;
+    }();
+    bool bead_impedance_far = false;
     const ProgrammableFrequencyFit prog_freq =
         cat == "timeBase" ? programmable_frequency_fit(original, cand) : ProgrammableFrequencyFit{};
     // Set when prog_freq admits a blank for a fixed-frequency original (M0): caps minor_review.
@@ -3459,8 +3484,11 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             return o && s && std::fabs(*o - *s) > 1e-9 && num(original, spec.key.c_str()) &&
                    num(cand, spec.key.c_str());
         }();
+        const bool bead_z_row =
+            spec.key == "impedance_100mhz" && bead_z_band != BeadZBand::NotApplied;
         const ParamOutcome outcome =
             iso_duration_differs  ? ParamOutcome(UNVERIFIED)
+            : bead_z_row          ? ParamOutcome(bead_z_band == BeadZBand::Far ? WARN : PASS)
             : pin_field           ? ParamOutcome(connector_pitch.verdict)
             : curve_ov != curve_override.end() ? curve_ov->second.outcome
             : vz_grade_same       ? ParamOutcome(PASS)
@@ -3530,6 +3558,24 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                      : std::string(" — a temperature-compensated upgrade; its "
                                                    "supply current is not compared here, so "
                                                    "confirm the rail's current budget")));
+            }
+        }
+        if (bead_z_row && bead_z_band != BeadZBand::Pass) {
+            char buf[200];
+            std::snprintf(buf, sizeof buf,
+                          "bead impedance at 100 MHz is %.3gx the original's (%s against %s)",
+                          *bead_s_z / *bead_o_z, ohms(*bead_s_z).c_str(),
+                          ohms(*bead_o_z).c_str());
+            if (bead_z_band == BeadZBand::Far) {
+                bead_impedance_far = true;
+                notes.push_back(std::string(buf) +
+                                " — above 4x or below 0.5x: it filters the line very "
+                                "differently (signal edges, filter corner); not a "
+                                "drop-in, check the signal integrity and the intended filtering");
+            } else {
+                notes.push_back(std::string(buf) +
+                                " — more than twice the original's: check the signal integrity "
+                                "and the intended filtering");
             }
         }
         if (pin_field && verdict == UNVERIFIED) {
@@ -8324,6 +8370,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     //   timing technology MEMS <-> quartz XO (established,
     //     owner 2026-11-13; timebase_tech_major)              crossing   WARN, cap major_review
     //   timing technology TCXO for a quartz XO (upgrade)      crossing   WARN -> minor_review
+    //   chip-bead |Z| at 100 MHz above 4x or below 0.5x the
+    //     original's (owner 2026-12-03, ABT #2774;
+    //     bead_impedance_far)                                 established WARN, cap major_review
     //   programmable blank for a fixed-frequency original
     //     (owner 2026-11-13, M0; timebase_prog_order)          ordering   cap minor_review + note
     //   MOSFET Vgs(th) max, Coss, Qg and other secondary
@@ -8359,7 +8408,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                     cand_inferred_only;
     out["grade"] = grade_for(status, tier, any_warn, any_fail, primary_unverified,
                              missing_required_data || connector_identity_gaps_major ||
-                                 timebase_tech_major,
+                                 timebase_tech_major || bead_impedance_far,
                              hfit);
 
     // Direction: on the directional parameters we could actually compare, did

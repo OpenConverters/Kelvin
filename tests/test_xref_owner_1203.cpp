@@ -1,4 +1,5 @@
-// Owner-decided ranker rule of 2026-12-03 (Alf): ABT #2816 (MOSFET Vgs(th) is directional).
+// Owner-decided ranker rules of 2026-12-03 (Alf): ABT #2816 (MOSFET Vgs(th) is directional) and
+// #2774 (chip-bead impedance bands).
 // Real records, copied verbatim from the 2026-12-03 public
 // data into tests/fixtures/xref_<ticket>_*.ndjson, indexed by the real shard builder, read back
 // through browse_rows with their curves, turned into the ranker spec the way web/src/crossref.js
@@ -90,6 +91,34 @@ std::string verdict_of(const json& c, const std::string& name) {
         if (p.value("name", "") == name) return p.value("verdict", "");
     return "";
 }
+size_t rank_of(const json& result, const std::string& mpn) {
+    const json& cs = result.at("candidates");
+    for (size_t i = 0; i < cs.size(); ++i)
+        if (cs[i].value("mpn", "") == mpn) return i;
+    FAIL("candidate " << mpn << " not ranked");
+    return cs.size();
+}
+// const char*, not std::string: a temporary string argument makes GCC flag the returned
+// reference (into result) as possibly dangling.
+const json& cand(const json& result, const char* mpn) {
+    return result.at("candidates").at(rank_of(result, mpn));
+}
+// web/src/crossref.js BEAD_VARIANT spec() (the chip-bead view of the magnetic catalogue).
+json bead_spec(const json& r) {
+    json s = base(r);
+    for (const char* k : {"impedance_100mhz", "impedance_peak", "impedance_peak_freq", "srf",
+                          "dcr", "rated_current"})
+        s[k] = num_at(r, k);
+    s["temp_min_C"] = raw(r, "temp_min_c");
+    s["temp_max_C"] = raw(r, "temp_max_c");
+    s["device_type"] = r.value("device_type", "");
+    s["rated_current_points"] = raw(r, "rated_current_points");
+    for (const char* k : {"impedance_curve", "resistance_curve", "reactance_curve",
+                          "dm_impedance_curve", "cm_insertion_loss_curve",
+                          "dm_insertion_loss_curve"})
+        s[k] = raw(r, k);
+    return s;
+}
 bool has_note(const json& c, const std::string& needle) {
     if (!c.contains("notes") || !c["notes"].is_array()) return false;
     for (const auto& n : c["notes"])
@@ -126,4 +155,59 @@ TEST_CASE("ABT #2816: a MOSFET with a lower Vgs(th) max passes, with a noise-mar
     CHECK(verdict_of(c, "gate_drive") == "");
     // The rule: it is not silent.
     CHECK(has_note(c, "lower gate threshold than the original"));
+}
+
+// ABT #2774 (owner 2026-12-03): a chip bead's impedance at its rated frequency (100 MHz),
+// substitute / original: 0.5x-2x passes; 2x-4x passes with a note; above 4x or below 0.5x is a
+// WARN with a note, capped at major_review. Murata BLM03AG700SN1D (0201, 70 ohm) against five
+// live beads: Pulse BBSJ00060303750Y00 (75 ohm, 1.07x), TDK MAF0603FAL470BT000 (47 ohm, 0.67x;
+// a FAIL under the old 0.8x band), Pulse BBSJ00060303241Y00 (240 ohm, 3.43x), TDK MPZ2012S102A
+// (1000 ohm, 14.3x; a silent pass before) and Wurth 782219100 (10 ohm, 0.14x; a FAIL before).
+TEST_CASE("ABT #2774: chip-bead impedance at 100 MHz is judged on the owner's ratio bands",
+          "[abt-2774][crossref][chipBead]") {
+    const json rows = rows_by_mpn(
+        kelvin::build_magnetic_shard(fixture("xref_2774_bead_impedance_bands.ndjson")));
+    REQUIRE(rows.size() == 6);
+    const json orig = bead_spec(rows.at("BLM03AG700SN1D"));
+    REQUIRE(orig.at("device_type") == "chipBead");
+    REQUIRE(orig.at("impedance_100mhz") == 70.0);
+    json pool = json::array();
+    for (const char* m : {"BBSJ00060303750Y00", "MAF0603FAL470BT000", "BBSJ00060303241Y00",
+                          "MPZ2012S102A", "782219100"})
+        pool.push_back(bead_spec(rows.at(m)));
+    // Premise: each candidate states its 100 MHz impedance, at the ratio the case is about.
+    REQUIRE(pool[0].at("impedance_100mhz") == 75.0);
+    REQUIRE(pool[1].at("impedance_100mhz") == 47.0);
+    REQUIRE(pool[2].at("impedance_100mhz") == 240.0);
+    REQUIRE(pool[3].at("impedance_100mhz") == 1000.0);
+    REQUIRE(pool[4].at("impedance_100mhz") == 10.0);
+    kelvin::crossref::Options opt;
+    opt.original_verified = true;
+    opt.max_results = 12;
+    const json r = kelvin::crossref::cross_reference("chipBead", orig, pool, opt);
+    INFO(r.dump(1));
+    REQUIRE(r.at("candidates").size() == 5);
+    const std::string kNote = "bead impedance at 100 MHz is ";
+
+    const json& near_up = cand(r, "BBSJ00060303750Y00");
+    CHECK(verdict_of(near_up, "impedance_100mhz") == "pass");
+    CHECK_FALSE(has_note(near_up, kNote));
+
+    const json& near_down = cand(r, "MAF0603FAL470BT000");
+    CHECK(verdict_of(near_down, "impedance_100mhz") == "pass");
+    CHECK_FALSE(has_note(near_down, kNote));
+
+    const json& noted = cand(r, "BBSJ00060303241Y00");
+    CHECK(verdict_of(noted, "impedance_100mhz") == "pass");
+    CHECK(has_note(noted, kNote));
+
+    for (const char* m : {"MPZ2012S102A", "782219100"}) {
+        const json& far = cand(r, m);
+        INFO(m);
+        CHECK(verdict_of(far, "impedance_100mhz") == "warn");
+        CHECK(has_note(far, kNote));
+        const std::string g = far.at("grade");
+        CHECK(g != "drop_in");
+        CHECK(g != "minor_review");
+    }
 }
