@@ -1,5 +1,5 @@
-// Owner-decided ranker rules of 2026-12-03 (Alf): ABT #2816 (MOSFET Vgs(th) is directional) and
-// #2774 (chip-bead impedance bands).
+// Owner-decided ranker rules of 2026-12-03 (Alf): ABT #2816 (MOSFET Vgs(th) is directional),
+// #2774 (chip-bead impedance bands) and #2857 (connector pitch unstated by the substitute).
 // Real records, copied verbatim from the 2026-12-03 public
 // data into tests/fixtures/xref_<ticket>_*.ndjson, indexed by the real shard builder, read back
 // through browse_rows with their curves, turned into the ranker spec the way web/src/crossref.js
@@ -119,6 +119,33 @@ json bead_spec(const json& r) {
         s[k] = raw(r, k);
     return s;
 }
+// web/src/crossref.js XREF connector spec().
+json connector_spec(const json& r) {
+    json s = base(r);
+    s["family"] = r.value("family", "");
+    s["positions"] = num_at(r, "positions");
+    s["polarity"] = str_or_null(r, "polarity");
+    s["interface_standard"] = str_or_null(r, "interface_standard");
+    s["pitch_mm"] = r.contains("pitch") && r["pitch"].is_number() && r["pitch"].get<double>() > 0
+                        ? json(r["pitch"].get<double>() * 1e3)
+                        : json(nullptr);
+    s["rows"] = num_at(r, "rows");
+    s["rated_current_A"] = num_at(r, "rated_current");
+    s["rated_voltage_V"] = num_at(r, "rated_voltage");
+    s["current_ambient_curve"] = raw(r, "current_ambient_curve");
+    s["temp_min_C"] = raw(r, "temp_min_c");
+    s["temp_max_C"] = raw(r, "temp_max_c");
+    s["contact_plating"] = str_or_null(r, "contact_plating");
+    s["termination"] = str_or_null(r, "termination");
+    s["mounting"] = str_or_null(r, "mount");
+    s["orientation"] = str_or_null(r, "orientation");
+    const std::string pl = r.value("pluggable", "");
+    s["pluggable"] = pl == "true" ? json(true) : pl == "false" ? json(false) : json(nullptr);
+    for (const char* k : {"actuator_type", "shell_size", "coding", "coupling_type"})
+        s[k] = str_or_null(r, k);
+    s["mating_cycles"] = num_at(r, "mating_cycles");
+    return s;
+}
 bool has_note(const json& c, const std::string& needle) {
     if (!c.contains("notes") || !c["notes"].is_array()) return false;
     for (const auto& n : c["notes"])
@@ -210,4 +237,34 @@ TEST_CASE("ABT #2774: chip-bead impedance at 100 MHz is judged on the owner's ra
         CHECK(g != "drop_in");
         CHECK(g != "minor_review");
     }
+}
+
+// ABT #2857 (owner 2026-12-03; related ABT #558): the original states its contact pitch and the
+// substitute does not -> pitch UNVERIFIED with a note, capped at minor_review, and never
+// 'recommended'. Samtec TW-32-09-F-S-235-090 (2 mm, 32 positions) took TE 6600330-9 (no pitch
+// on record) as its top 'recommended' / minor_review candidate.
+TEST_CASE("ABT #2857: a connector whose record states no pitch against an original that does "
+          "is never 'recommended'",
+          "[abt-2857][crossref][connector]") {
+    const json rows = rows_by_mpn(
+        kelvin::build_connector_shard(fixture("xref_2857_connector_pitch_unstated.ndjson")));
+    REQUIRE(rows.size() == 2);
+    const json orig = connector_spec(rows.at("TW-32-09-F-S-235-090"));
+    const json sub = connector_spec(rows.at("6600330-9"));
+    // Premise: the original states a 2 mm pitch; the substitute's record states none.
+    REQUIRE(orig.at("pitch_mm").is_number());
+    REQUIRE(sub.at("pitch_mm").is_null());
+    kelvin::crossref::Options opt;
+    opt.original_verified = true;
+    opt.max_results = 12;
+    const json r = kelvin::crossref::cross_reference("connector", orig, json::array({sub}), opt);
+    INFO(r.dump(1));
+    REQUIRE(r.at("candidates").size() == 1);
+    const json& c = r.at("candidates").at(0);
+    CHECK(verdict_of(c, "pitch_mm") == "unverified");
+    CHECK(has_note(c, "contact pitch not established"));
+    const std::string g = c.at("grade");
+    CHECK(g != "drop_in");
+    // The rule: not 'recommended'.
+    CHECK(c.at("status") != "recommended");
 }

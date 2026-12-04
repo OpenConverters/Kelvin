@@ -4649,6 +4649,11 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             // Only an axis the ORIGINAL states and the substitute does not is a gap toward the
             // several-gaps cap (owner 2026-11-13, W1): stating extra data never hurts a candidate.
             if (os) connector_identity_gaps.push_back(a.what);
+            // The ORIGINAL states its pitch and the substitute does not (owner 2026-12-03,
+            // ABT #2857): capped at minor_review above, and never 'recommended' — the status
+            // is demoted. Samtec TW-32-09-F-S-235-090 (2 mm) took TE 6600330-9 (no pitch on
+            // record) as the top 'recommended' candidate. Related: ABT #558.
+            if (os && std::string(a.key) == "pitch_mm") demote();
             notes.push_back(std::string(a.what) + " not established (original: " +
                             said(original, a.key) + ", substitute: " + said(cand, a.key) +
                             ") — " + a.confirm + " from the datasheets");
