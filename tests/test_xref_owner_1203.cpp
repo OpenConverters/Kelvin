@@ -1,6 +1,6 @@
 // Owner-decided ranker rules of 2026-12-03 (Alf): ABT #2816 (MOSFET Vgs(th) is directional),
-// #2774 (chip-bead impedance bands) and #2857 (connector pitch unstated by the substitute).
-// Real records, copied verbatim from the 2026-12-03 public
+// #2774 (chip-bead impedance bands), #2857 (connector pitch unstated by the substitute) and
+// #1945 (three tiers within a grade). Real records, copied verbatim from the 2026-12-03 public
 // data into tests/fixtures/xref_<ticket>_*.ndjson, indexed by the real shard builder, read back
 // through browse_rows with their curves, turned into the ranker spec the way web/src/crossref.js
 // builds it, and ranked with the options the web passes.
@@ -267,4 +267,53 @@ TEST_CASE("ABT #2857: a connector whose record states no pitch against an origin
     CHECK(g != "drop_in");
     // The rule: not 'recommended'.
     CHECK(c.at("status") != "recommended");
+}
+
+// ABT #1945 follow-up (owner 2026-12-03): three tiers within a grade — every primary rating the
+// original states passes, then any unverified, then any failed. Infineon IAUZN04S7N032 (40 V,
+// 3.25 mOhm) against three live candidates of its major_review group: Infineon IAUZN04S7L019
+// (Vds and Rds(on) pass), Infineon IPB047N10N5 (every source retracted: Rds(on) unverified) and
+// Infineon IAUZN10S7N078 (7.8 mOhm: Rds(on) FAIL, nothing else off). By penalty the failed one
+// ranks ABOVE the unverified one, and the previous rule (only an unverified rating demoted) kept
+// it there; the three tiers put it last.
+TEST_CASE("ABT #1945 three tiers: a MOSFET with a failed primary rating sorts after an "
+          "unverified one in its grade",
+          "[abt-1945][abt-1945-tiers][crossref][mosfet][ranking]") {
+    const json rows =
+        rows_by_mpn(kelvin::build_mosfet_shard(fixture("xref_1945_mosfet_three_tiers.ndjson")));
+    REQUIRE(rows.size() == 4);
+    const json orig = mosfet_spec(rows.at("IAUZN04S7N032"));
+    REQUIRE(orig.at("vds").is_number());
+    REQUIRE(orig.at("rds_on").is_number());
+    json pool = json::array();
+    for (const char* m : {"IAUZN04S7L019", "IPB047N10N5", "IAUZN10S7N078"})
+        pool.push_back(mosfet_spec(rows.at(m)));
+    kelvin::crossref::Options opt;
+    opt.original_verified = true;  // what the web passes for this original (origVerified)
+    opt.max_results = 12;
+    const json r = kelvin::crossref::cross_reference("mosfet", orig, pool, opt);
+    INFO(r.dump(1));
+    REQUIRE(r.at("candidates").size() == 3);
+
+    const json& ok = cand(r, "IAUZN04S7L019");
+    const json& unv = cand(r, "IPB047N10N5");
+    const json& bad = cand(r, "IAUZN10S7N078");
+    // Premise: one group (grade, status, value tier), the verdicts the case is about, and the
+    // penalty order that put the failed candidate above the unverified one.
+    for (const json* c : {&ok, &unv, &bad}) {
+        REQUIRE(c->at("grade") == "major_review");
+        REQUIRE(c->at("status") == ok.at("status"));
+        REQUIRE(c->value("value_differs", false) == ok.value("value_differs", false));
+    }
+    REQUIRE(verdict_of(ok, "vds") == "pass");
+    REQUIRE(verdict_of(ok, "rds_on") == "pass");
+    REQUIRE(verdict_of(unv, "rds_on") == "unverified");
+    REQUIRE(verdict_of(bad, "rds_on") == "fail");
+    REQUIRE(verdict_of(bad, "vds") != "unverified");
+    REQUIRE(bad.at("penalty").get<double>() < unv.at("penalty").get<double>());
+
+    // The rule: pass, then unverified, then failed.
+    CHECK(rank_of(r, "IAUZN04S7L019") == 0);
+    CHECK(rank_of(r, "IPB047N10N5") == 1);
+    CHECK(rank_of(r, "IAUZN10S7N078") == 2);
 }
