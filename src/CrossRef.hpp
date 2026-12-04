@@ -499,6 +499,24 @@ inline std::vector<Rating> critical_ratings(const std::string& cat, bool bridge_
     return {};
 }
 
+// FEATURE rows (owner 2026-12-03, ABT #2803): a protective construction or a qualification the
+// original was chosen for, graded as its own row rather than as a rating. A FAIL on one of them
+// is a lost property, so the overall direction can never read 'upgrade' or 'equivalent' whatever
+// the ratings say: it reads 'mixed' (see the direction block of score_candidate). Decided on the row key
+// and its verdict enum only, every family.
+inline bool is_feature_row(const std::string& name) {
+    static const std::set<std::string> k = {
+        "sulfur_resistance",      // resistor anti-sulfuration class (ABT #518)
+        "current_sense",          // resistor stated function
+        "pulse_withstanding",     // resistor stated function (anti-surge)
+        "automotive_grade",       // AEC-Q qualification
+        "qualified_reliability",  // MIL established-reliability / QPL qualification
+        "safety_class",           // X / Y line-safety approval class
+        "shielded",               // magnetic shielding
+    };
+    return k.count(name) > 0;
+}
+
 // Parameters inside PARAM_SPECS whose FAIL is fatal rather than a demotion:
 // a severe shortfall on a magnetic's current rating, or a mismatch on an
 // IDENTITY parameter (a 6-position connector is not a 4-position one; a dual
@@ -8541,10 +8559,19 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // measured ratios rather than asserted. "equivalent" when neither side
     // clearly leads — including when there was nothing comparable to judge on,
     // which is honest rather than flattering.
-    const std::string dir = (worse > 0 && better == 0)   ? "downgrade"
-                            : (better > 0 && worse == 0) ? "upgrade"
-                            : (better > 0 && worse > 0)  ? "mixed"
-                                                         : "equivalent";
+    std::string dir = (worse > 0 && better == 0)   ? "downgrade"
+                      : (better > 0 && worse == 0) ? "upgrade"
+                      : (better > 0 && worse > 0)  ? "mixed"
+                                                   : "equivalent";
+    // A failed FEATURE row (is_feature_row; owner 2026-12-03, ABT #2803) is a lost property:
+    // ahead on the ratings, or level on them, and behind on it is 'mixed', never 'upgrade' or
+    // 'equivalent'.
+    if (dir == "upgrade" || dir == "equivalent")
+        for (const auto& p : params)
+            if (is_feature_row(p.value("name", "")) && p.value("verdict", "") == FAIL) {
+                dir = "mixed";
+                break;
+            }
     // With a hard axis unweighed (see direction_blind), the two REASSURING readings are the
     // ones that could be wrong: "upgrade" and "equivalent" both assert that nothing is behind,
     // on evidence that never covered the parameter the match turns on. A measured regression

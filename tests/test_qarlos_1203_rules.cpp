@@ -123,6 +123,54 @@ bool has_note(const json& c, const std::string& needle) {
 }
 }  // namespace
 
+// ── ABT #2803: a failed feature row blocks 'upgrade' ─────────────────────────
+// Panasonic ERJS02F1202X (anti-sulfurated thick film, 0.1 W) against YAGEO RC0402FR-7W12KL and
+// AC0402FR-7W12KL (0.125 W, no sulfur resistance stated). Ahead on power, behind on the
+// anti-sulfuration the original was chosen for: 'mixed', never 'upgrade' (owner 2026-12-03).
+TEST_CASE("ABT #2803: a failed sulfur_resistance row makes an upgrade read mixed",
+          "[qarlos-2803][crossref][resistor]") {
+    const json rows = rows_by_mpn(
+        kelvin::build_resistor_shard(fixture("qarlos_2803_resistor_sulfur_direction.ndjson")));
+    REQUIRE(rows.size() == 3);
+    const json r = kelvin::crossref::cross_reference(
+        "resistor", resistor_spec(rows.at("ERJS02F1202X")),
+        json::array({resistor_spec(rows.at("RC0402FR-7W12KL")),
+                     resistor_spec(rows.at("AC0402FR-7W12KL"))}));
+    for (const char* m : {"RC0402FR-7W12KL", "AC0402FR-7W12KL"}) {
+        const json* c = cand(r, m);
+        REQUIRE(c != nullptr);
+        INFO(m << " " << c->dump(1));
+        // Premise: the feature row fails and the power rating is a gain.
+        REQUIRE(verdict_of(*c, "sulfur_resistance") == "fail");
+        REQUIRE(verdict_of(*c, "power_rating") == "pass");
+        CHECK(c->value("direction", "") == "mixed");
+    }
+}
+
+// YAGEO AF0603FR-0718KL (anti-sulfurated) against RC0603FR-0718KL and AC0603FR-0718KL: the same
+// value, tolerance, power, voltage, range, derating and body, no sulfur resistance stated. Level
+// on every rating and behind on the anti-sulfuration: 'mixed', never 'equivalent' (owner
+// 2026-12-03).
+TEST_CASE("ABT #2803: a failed sulfur_resistance row makes an equivalent read mixed",
+          "[qarlos-2803][crossref][resistor]") {
+    const json rows = rows_by_mpn(
+        kelvin::build_resistor_shard(fixture("qarlos_2803_resistor_sulfur_equivalent.ndjson")));
+    REQUIRE(rows.size() == 3);
+    const json r = kelvin::crossref::cross_reference(
+        "resistor", resistor_spec(rows.at("AF0603FR-0718KL")),
+        json::array({resistor_spec(rows.at("RC0603FR-0718KL")),
+                     resistor_spec(rows.at("AC0603FR-0718KL"))}));
+    for (const char* m : {"RC0603FR-0718KL", "AC0603FR-0718KL"}) {
+        const json* c = cand(r, m);
+        REQUIRE(c != nullptr);
+        INFO(m << " " << c->dump(1));
+        // Premise: the feature row fails and every stated rating is level.
+        REQUIRE(verdict_of(*c, "sulfur_resistance") == "fail");
+        REQUIRE(verdict_of(*c, "power_rating") == "pass");
+        CHECK(c->value("direction", "") == "mixed");
+    }
+}
+
 // ── ABT #2790: a maximum temperature read from the derating curve ────────────
 // Vishay RH0102K000FE02 (wirewound, rated to 250 degC) against YAGEO MFR1WSFTE52-2K and
 // MFR3WSFTE73-2K, whose records state no operating temperature but derate to 0 W at 155 degC.
