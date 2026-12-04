@@ -1164,7 +1164,12 @@ struct PowerAtTemperature {
     // worse temperature above it and t_ref was moved there.
     bool at_rating_temperature = true;
     double rating_temperature = 0.0;  // degC, the original's rating temperature
+    // Owner 2026-12-03 (ABT #2790 / #2862): with a curve on BOTH records the power is also
+    // compared at 70 degC, from both curves (kPowerCompareTemperatureC). Set only then, and
+    // only when 70 degC lies on both curves.
+    std::optional<double> orig_at_70, subst_at_70;
 };
+inline constexpr double kPowerCompareTemperatureC = 70.0;
 
 namespace power_detail {
 // Reads a stated curve as two equal-length arrays. Absent/null -> empty. A malformed curve is
@@ -1234,6 +1239,13 @@ inline PowerAtTemperature power_at_rating_temperature(const json& original, cons
     r.t_ref = *t_ref;
     r.rating_temperature = *t_ref;
     r.orig = *o_p;
+    if (!ot.empty() && !st.empty()) {
+        const double x = kPowerCompareTemperatureC;
+        if (x >= ot.front() && x <= ot.back() && x >= st.front() && x <= st.back()) {
+            r.orig_at_70 = *o_p * amplitude_at(ot, oa, x);
+            r.subst_at_70 = *s_p * amplitude_at(st, sa, x);
+        }
+    }
     if (!st.empty()) {
         if (r.t_ref < st.front()) {
             r.how = "the substitute's derating curve starts at " + celsius(st.front()) +
@@ -3933,6 +3945,28 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             // Penalty and direction are about the power at T_ref too, not the nominal.
             o = power_t.orig;
             s = power_t.subst;
+            // At 70 degC from both curves (owner 2026-12-03, ABT #2862): a substitute delivering
+            // less than the original there is reported first, with both powers and the share —
+            // the verdict stays the one taken above (the worst temperature on both curves). The
+            // rating-temperature note below already says it when that IS 70 degC and the
+            // substitute derates before it.
+            const bool short_at_70 = power_t.subst && power_t.orig_at_70 &&
+                                     power_t.subst_at_70 && *power_t.orig_at_70 > 0.0 &&
+                                     *power_t.subst_at_70 < *power_t.orig_at_70 * (1.0 - 1e-9);
+            const bool said_at_rating =
+                power_t.at_rating_temperature &&
+                std::fabs(power_t.t_ref - kPowerCompareTemperatureC) < 1e-9 &&
+                *power_t.subst != s_nominal;
+            if (short_at_70 && !said_at_rating) {
+                char pct[32];
+                std::snprintf(pct, sizeof pct, "%.0f %%",
+                              100.0 * *power_t.subst_at_70 / *power_t.orig_at_70);
+                notes.push_back("power rating below the original's at " +
+                                celsius(kPowerCompareTemperatureC) + ": the substitute delivers " +
+                                watts(*power_t.subst_at_70) + " against the original's " +
+                                watts(*power_t.orig_at_70) + " (" + pct +
+                                ") there, read from both records' derating curves");
+            }
             if (power_nominal_short) {
                 // The nominal is the most the substitute can deliver at T_ref, so the
                 // downgrade is counted on it (the FAIL above does the demotion).
@@ -3951,6 +3985,14 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                 "temperature: the original is rated " + watts(*power_t.orig) +
                                 " at " + celsius(power_t.t_ref) + ", and " + power_t.how +
                                 " — confirm the substitute's derating from its datasheet");
+            } else if (!power_t.at_rating_temperature && short_at_70) {
+                // Already behind at 70 degC (the note above); a worse point elsewhere on the
+                // curves is named too.
+                if (std::fabs(power_t.t_ref - kPowerCompareTemperatureC) > 1e-9)
+                    notes.push_back("it also derates to " + watts(*power_t.subst) + " at " +
+                                    celsius(power_t.t_ref) +
+                                    ", where the original still delivers " +
+                                    watts(*power_t.orig));
             } else if (!power_t.at_rating_temperature) {
                 // The derating curves cross above the knee: name the temperature, both
                 // powers there, and the rating temperature they were level or ahead at.

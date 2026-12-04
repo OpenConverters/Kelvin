@@ -123,6 +123,29 @@ bool has_note(const json& c, const std::string& needle) {
 }
 }  // namespace
 
+// ── ABT #2862: power compared at 70 degC from both curves ────────────────────
+// Vishay TNPW040282K0DEED (0.13 W at 70 degC, curve to 175 degC) against YAGEO RP0402DRD0782KL
+// (0.063 W, curve to 155 degC). Behind at 70 degC and below, not only above the knee.
+TEST_CASE("ABT #2862: a substitute short of the original at 70 degC is reported there",
+          "[qarlos-2862][crossref][resistor]") {
+    const json rows = rows_by_mpn(
+        kelvin::build_resistor_shard(fixture("qarlos_2862_resistor_power_70c.ndjson")));
+    REQUIRE(rows.size() == 2);
+    const json r = kelvin::crossref::cross_reference(
+        "resistor", resistor_spec(rows.at("TNPW040282K0DEED")),
+        json::array({resistor_spec(rows.at("RP0402DRD0782KL"))}));
+    const json* c = cand(r, "RP0402DRD0782KL");
+    REQUIRE(c != nullptr);
+    INFO(c->dump(1));
+    REQUIRE(verdict_of(*c, "power_rating") == "fail");
+    CHECK(has_note(*c, "power rating below the original's at 70 degC: the substitute delivers "
+                       "0.063 W against the original's 0.13 W (48 %) there, read from both "
+                       "records' derating curves"));
+    CHECK(has_note(*c, "it also derates to 0 W at 155 degC, where the original still delivers "
+                       "0.0248 W"));
+    CHECK_FALSE(has_note(*c, "it derates more steeply above the original's knee"));
+}
+
 // ── ABT #2820: a small body within 0.1 mm is the same size ───────────────────
 // Johanson LRW0603WJ39NGG001E (drawn 1.397-1.803 x 0.838-1.245 mm: 1.6 x 1.04 mm) against Pulse
 // PM0603-39NJ-RC (1.65 x 1.05 mm nominal): +0.05 mm on a body under 2 mm.
