@@ -7452,6 +7452,19 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                             " V) — less gate overdrive at the original's drive voltage, a "
                             "downgrade for a logic-level drive; check enhancement and switching "
                             "at that drive");
+        // A LOWER maximum passes (owner 2026-12-03, ABT #2816: the threshold is directional;
+        // more overdrive at the same drive is not a regression), but it is not silent: a part
+        // that turns on at a lower gate voltage has less off-state noise margin, and a dv/dt
+        // on the drain couples through Cgd to the gate (Miller turn-on). HUF75329D3ST (4 V max,
+        // Rds(on) at 10 V) took the logic-level IPD220N06L3 G (2.2 V max) as a clean drop-in
+        // with no word. Verdict, penalty, grade and direction unchanged.
+        if (o_th && s_th && *s_th < *o_th - 1e-9)
+            notes.push_back("lower gate threshold than the original (Vgs(th) max " +
+                            volts(*s_th) + " V vs " + volts(*o_th) +
+                            " V) — it enhances at the original's drive, but has less off-state "
+                            "noise margin and turns on more easily from a drain dv/dt (Miller "
+                            "turn-on); check the gate's off-state hold, gate resistors and dead "
+                            "time");
         if (o_th && s_th && *s_th > *o_th * 1.25) {
             // "the existing drive voltage" is the Vgs the ORIGINAL's Rds(on) is specified
             // at — the only statement of the drive level either record makes. Where the
