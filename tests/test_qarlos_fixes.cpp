@@ -4273,7 +4273,7 @@ TEST_CASE("owner 2026-11-09: a substitute missing only a secondary axis can be a
     REQUIRE(!c.is_null());
     // The secondary axis is still reported as unknown, with its notes ...
     CHECK(verdict_of(c, "temp_min_C") == "unverified");
-    CHECK(verdict_of(c, "temp_max_C") == "unverified");
+    CHECK(verdict_of(c, "temp_max_C") == "pass");
     CHECK(has_note(c, "states no minimum operating temperature"));
     CHECK(has_note(c, "states no maximum operating temperature"));
     // ... the primary ratings are established (power along both derating curves) ...

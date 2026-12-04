@@ -1223,7 +1223,42 @@ inline double amplitude_at(const std::vector<double>& t, const std::vector<doubl
     }
     throw std::logic_error("power_detail::amplitude_at: temperature outside the curve");
 }
+// The first temperature at which a stated curve reaches 0 W; nullopt when it never does. A
+// negative amplitude is not a derating (the extractor validates every record), so it throws.
+inline std::optional<double> zero_power_temperature(const std::vector<double>& t,
+                                                    const std::vector<double>& a,
+                                                    const std::string& mpn) {
+    for (size_t i = 0; i < t.size(); ++i) {
+        if (a[i] < 0.0)
+            throw std::invalid_argument("cross_reference: '" + mpn +
+                                        "' derating curve holds a negative amplitude");
+        if (a[i] == 0.0) return t[i];
+    }
+    return std::nullopt;
+}
 }  // namespace power_detail
+
+// ── resistor maximum operating temperature, stated or read from the curve ───
+// Owner 2026-12-03 (ABT #2790): a resistor record that states no maximum operating temperature
+// but states a derating curve that reaches 0 W takes that temperature as its maximum — no load
+// can be carried above it. YAGEO MFR1WSFTE52-2K states no thermal.operatingTemperature and
+// derates [-55, 70, 155] degC / [1, 1, 0]: its maximum is 155 degC, below the 250 degC of the
+// Vishay RH0102K000FE02 it was offered for, which read 'unverified'. A stated maximum always
+// wins; a curve that never reaches 0 W gives nothing (the range stays unstated).
+struct ResistorMaxTemperature {
+    std::optional<double> t;  // degC
+    bool from_curve = false;  // read from the derating curve, not stated
+};
+inline ResistorMaxTemperature resistor_max_temperature(const json& p) {
+    ResistorMaxTemperature r;
+    if ((r.t = num(p, "temp_max_C"))) return r;
+    std::vector<double> t, a;
+    power_detail::curve(p, t, a);
+    if (t.empty()) return r;
+    r.t = power_detail::zero_power_temperature(t, a, str(p, "mpn"));
+    r.from_curve = r.t.has_value();
+    return r;
+}
 
 inline PowerAtTemperature power_at_rating_temperature(const json& original, const json& cand) {
     using namespace power_detail;
@@ -2743,6 +2778,29 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         curve_override["ripple_current"] = {
             compare_numeric(spec_for("ripple_current"), ripple_conv->o, ripple_conv->s),
             ripple_conv->o, ripple_conv->s};
+    }
+    // A resistor's maximum operating temperature read from its derating curve where its record
+    // states none (resistor_max_temperature; owner 2026-12-03, ABT #2790): compared with the
+    // temp_max_C spec like a stated one, and the note says where the figure came from.
+    if (cat == "resistor") {
+        const ResistorMaxTemperature o_hi = resistor_max_temperature(original),
+                                     s_hi = resistor_max_temperature(cand);
+        if ((o_hi.from_curve || s_hi.from_curve) && o_hi.t && s_hi.t) {
+            curve_override["temp_max_C"] = {
+                compare_numeric(spec_for("temp_max_C"), o_hi.t, s_hi.t), o_hi.t, s_hi.t};
+            auto read = [](const char* who, double t) {
+                return std::string(who) + " record states no maximum operating temperature; its "
+                       "derating curve reaches 0 W at " + degc(t) +
+                       " degC, read as its maximum";
+            };
+            std::string note;
+            if (o_hi.from_curve) note = read("the original's", *o_hi.t);
+            if (s_hi.from_curve) note += (note.empty() ? "" : "; ") + read("the substitute's", *s_hi.t);
+            if (*s_hi.t < *o_hi.t - 1e-9)
+                note += " — the substitute carries no load from " + degc(*s_hi.t) +
+                        " degC up to the original's " + degc(*o_hi.t) + " degC";
+            notes.push_back(note);
+        }
     }
     // A magnetic's rated current at a common temperature rise (owner 2026-11-14,
     // magcurve::rated_at_common_rise): with rated-current points on both records it replaces

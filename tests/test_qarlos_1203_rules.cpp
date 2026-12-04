@@ -123,6 +123,35 @@ bool has_note(const json& c, const std::string& needle) {
 }
 }  // namespace
 
+// ── ABT #2790: a maximum temperature read from the derating curve ────────────
+// Vishay RH0102K000FE02 (wirewound, rated to 250 degC) against YAGEO MFR1WSFTE52-2K and
+// MFR3WSFTE73-2K, whose records state no operating temperature but derate to 0 W at 155 degC.
+TEST_CASE("ABT #2790: a record with no maximum temperature takes its curve's 0 W point",
+          "[qarlos-2790][crossref][resistor]") {
+    const json rows = rows_by_mpn(
+        kelvin::build_resistor_shard(fixture("qarlos_2790_resistor_derating_tmax.ndjson")));
+    REQUIRE(rows.size() == 3);
+    const json r = kelvin::crossref::cross_reference(
+        "resistor", resistor_spec(rows.at("RH0102K000FE02")),
+        json::array({resistor_spec(rows.at("MFR1WSFTE52-2K")),
+                     resistor_spec(rows.at("MFR3WSFTE73-2K"))}));
+    for (const char* m : {"MFR1WSFTE52-2K", "MFR3WSFTE73-2K"}) {
+        // Premise: no stated maximum, a curve that reaches 0 W at 155 degC.
+        REQUIRE(rows.at(m).at("temp_max_c").is_null());
+        REQUIRE(rows.at(m).at("derating_amplitude").back().get<double>() == 0.0);
+        REQUIRE(rows.at(m).at("derating_temperature").back().get<double>() == 155.0);
+        const json* c = cand(r, m);
+        REQUIRE(c != nullptr);
+        INFO(m << " " << c->dump(1));
+        CHECK(verdict_of(*c, "temp_max_C") == "fail");
+        CHECK(has_note(*c, "the substitute's record states no maximum operating temperature; its "
+                           "derating curve reaches 0 W at +155 degC, read as its maximum — the "
+                           "substitute carries no load from +155 degC up to the original's +250 "
+                           "degC"));
+        CHECK_FALSE(has_note(*c, "no maximum operating temperature — confirm it from the datasheet"));
+    }
+}
+
 // ── ABT #2862: power compared at 70 degC from both curves ────────────────────
 // Vishay TNPW040282K0DEED (0.13 W at 70 degC, curve to 175 degC) against YAGEO RP0402DRD0782KL
 // (0.063 W, curve to 155 degC). Behind at 70 degC and below, not only above the knee.
