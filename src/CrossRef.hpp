@@ -6930,6 +6930,14 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             tier = FootprintTier::Fits;
             same_code_spread = true;
         }
+        // A small body within 0.1 mm of the original's is the same size (owner 2026-12-03, ABT
+        // #2820; small_body_within_spread), every family.
+        bool small_body_spread = false;
+        if (tier == FootprintTier::OneSizeLarger && o_dims && s_dims &&
+            small_body_within_spread(*o_dims, *s_dims)) {
+            tier = FootprintTier::Fits;
+            small_body_spread = true;
+        }
         // "One case size larger" describes a body that grew. One that overhangs the original
         // on one axis but is materially SHORTER on the other (below kUndersizeBand, the same
         // "materially smaller" line footprint_tier draws) did not grow: it is a different land.
@@ -6950,9 +6958,15 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         if (o_dims && has_any_land(*o_dims) && !out.contains("footprint")) {
             // A same-code spread scores as the fit it is: the strict_case Fits term (0 at the
             // same size, rising only for an undersize body), not the one-size-larger rung.
+            // A small-body spread scores as the fit it is too (footprint_penalty's Fits term).
             double fit_penalty =
                 same_code_spread
                     ? kUndersizeWeight * std::max(0.0, 1.0 - compare_land(*o_dims, *s_dims).lin)
+                : small_body_spread
+                    ? (strict_case
+                           ? kUndersizeWeight *
+                                 std::max(0.0, 1.0 - compare_land(*o_dims, *s_dims).lin)
+                           : kFitAreaWeight * compare_land(*o_dims, *s_dims).area)
                     : footprint_penalty(o_dims, s_dims, strict_case);
             // Same ladder rule as the case-code gate above: a body the compare has
             // ESTABLISHED not to match the pads (smaller than them, or overhanging
@@ -6981,6 +6995,11 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             // different outcomes used to carry the same sentence, so an engineer
             // could not tell a part that overhangs the pads from one that no longer
             // covers them (ABT #513).
+            if (small_body_spread)
+                notes.push_back("body slightly larger than the original's (" + land_mm(*s_dims) +
+                                " vs " + land_mm(*o_dims) +
+                                "), by at most 0.1 mm on a body under 2 mm: the same size, "
+                                "not a larger case");
             if (crossed_land) {
                 demote();
                 notes.push_back("different land, not a larger case (" + land_mm(*s_dims) +

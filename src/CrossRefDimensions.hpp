@@ -678,6 +678,31 @@ inline LandCompare compare_land(const Dims& source, const Dims& candidate) {
     return r;
 }
 
+// ── Small bodies: an absolute spread (owner 2026-12-03, ABT #2820) ──────────
+// On a small body the 2 % slack is a few hundredths of a millimetre, less than one vendor's
+// drawing spread: Pulse PM0603-39NJ-RC (1.65 x 1.05 mm nominal) against Johanson
+// LRW0603WJ39NGG001E (1.6 x 1.04 mm, the middle of its 1.397-1.803 x 0.838-1.245 mm drawing)
+// read "about one case size larger" at +3.1 %, while the next EIA size up is 2.0 x 1.25 mm.
+// Rule: on an original body under kSmallBodyLimitM (its longest land axis), a substitute that
+// exceeds it by at most kSmallBodyExcessM on every land axis is the same size: it passes, with
+// a note naming both bodies. Larger differences grade as before. Both land axes must be on
+// record on both sides (a half land cannot vouch for the axis nobody stated), and no axis may
+// be materially shorter (kUndersizeBand): that is a different land, not a spread.
+inline constexpr double kSmallBodyLimitM = 2.0e-3;
+inline constexpr double kSmallBodyExcessM = 0.1e-3;
+inline bool small_body_within_spread(const Dims& source, const Dims& candidate) {
+    if (!has_land(source) || !has_land(candidate)) return false;
+    const double s_long = std::max(*source.length, *source.width);
+    const double s_short = std::min(*source.length, *source.width);
+    const double c_long = std::max(*candidate.length, *candidate.width);
+    const double c_short = std::min(*candidate.length, *candidate.width);
+    if (!(s_long < kSmallBodyLimitM)) return false;
+    // A hair of slack for the metre / millimetre round trip of the drawn values.
+    const double limit = kSmallBodyExcessM + 1e-9;
+    return c_long - s_long <= limit && c_short - s_short <= limit &&
+           compare_land(source, candidate).lin >= kUndersizeBand;
+}
+
 // Categorise the fit of the LAND PATTERN. `strict_case` (magnetics/chip beads)
 // additionally splits out a materially SMALLER body as its own tier — the pads
 // won't match, so it is not a drop-in even though it physically fits inside the
