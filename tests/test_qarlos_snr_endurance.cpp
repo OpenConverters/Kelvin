@@ -351,10 +351,19 @@ TEST_CASE("ABT #2676: a capacitor's rated endurance is carried and graded, short
     INFO("MAL205923681E3 " << notes_of(*longer));
     CHECK(verdict_of(*longer, "endurance_h") == "pass");
     CHECK_FALSE(has_note(*longer, "rated endurance"));
-    // A 3000 h part ranks below a 5000 h one, all else being the same series of cans.
+    // A 3000 h part ranks below a 10000 h one, all else being the same series of cans.
+    // Owner 2026-12-04 (ABT #2824): the 10000 h part is 45 mm tall against the original's
+    // 35 mm. Its height penalty (1 + 2.5 x 0.286 = 1.71) sits under the known-overshoot floor,
+    // which rose from kUnknownDimPenalty to kEstablishedFootprintMismatchPenalty. The
+    // comparison takes that rise out so it still measures endurance (assertion rewritten as
+    // approved; records unchanged).
     const json* phm = cand(r, "MAL225923681E3");
     REQUIRE(phm != nullptr);
-    CHECK(phm->value("penalty", 0.0) > longer->value("penalty", 0.0));
+    REQUIRE(has_note(*longer, "taller than the original: 35 -> 45 mm"));
+    const double longer_before_2824 =
+        longer->value("penalty", 0.0) - (kelvin::crossref::kEstablishedFootprintMismatchPenalty -
+                                         kelvin::crossref::kUnknownDimPenalty);
+    CHECK(phm->value("penalty", 0.0) > longer_before_2824);
 
     // A different rated temperature (85 vs 105 degC) is no common basis: UNVERIFIED, both named.
     const json* hot = cand(r, "MAL210213681E3");

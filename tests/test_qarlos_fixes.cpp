@@ -7614,13 +7614,13 @@ TEST_CASE("qarlos r23r25 T7/T8: a timing case string establishes a different lan
     CHECK(has_note(same, "both records name the 2520 body"));
     CHECK(big.value("footprint", "") == "different_case");
     CHECK(small.value("footprint", "") == "different_case");
-    // owner 2026-11-13 (Y3): unknown = different case. The same named 2520 body is still
-    // UNVERIFIED (not an established land change, above), and an unverified footprint now costs
-    // exactly what the established 3225 / 2016 different case does: the three tie on penalty.
+    // owner 2026-12-04 (ABT #2824, reverses Y3): the same named 2520 body is still UNVERIFIED
+    // (not an established land change, above), and an unverified footprint now costs LESS than
+    // the established 3225 / 2016 different case.
     INFO("same " << same.value("footprint", "") << " " << same["penalty"] << " big "
                  << big["penalty"] << " small " << small["penalty"]);
-    CHECK(same["penalty"].get<double>() == big["penalty"].get<double>());
-    CHECK(same["penalty"].get<double>() == small["penalty"].get<double>());
+    CHECK(same["penalty"].get<double>() < big["penalty"].get<double>());
+    CHECK(same["penalty"].get<double>() < small["penalty"].get<double>());
 
     // T8: a generic package on the original establishes no land, so no different land either.
     const auto r8 = kelvin::crossref::cross_reference(
@@ -7991,11 +7991,13 @@ const char* kNSR0170HT1G = R"KSPEC({"mpn":"NSR0170HT1G","lifecycle_status":"prod
 const char* kBAS70LT1G = R"KSPEC({"mpn":"BAS70LT1G","lifecycle_status":"production","length_m":null,"width_m":null,"height_m":null,"case_code":"SOT-23 (TO-236) 2.90x1.30x1.00, 1.90P","mount":"","lead_pitch_m":null,"is_production":true,"provenance_retracted":false,"retracted_fields":[],"retraction_reason":"","box_axes_ambiguous":false,"vrrm":70,"if_avg":0.07,"vf":0.41,"power_dissipation":null,"qrr":null,"trr":null,"technology":"schottky","die_configuration":null,"internal_connection":null,"vz_min_V":null,"vz_max_V":null,"vz_tolerance_pct":null,"clamping_voltage":null,"clamping_current":null,"peak_pulse_power":null,"peak_pulse_current":null,"junction_capacitance":2e-12,"junction_capacitance_vr":null,"clamping_waveform":"","peak_pulse_power_waveform":"","peak_pulse_current_waveform":"","tj_max":null,"qualification":""})KSPEC";
 }  // namespace dec1113y
 
-TEST_CASE("owner 2026-11-13 Y3: an unknown footprint never outranks a known different case",
+// Owner 2026-12-04 (ABT #2824) reversed Y3: a known different case now ranks BELOW an unknown
+// footprint. Same records; only the ordering assertions are reversed (approved).
+TEST_CASE("owner 2026-12-04 #2824: a known different case ranks below an unknown footprint",
           "[qarlos][crossref][diode][dec-1113y]") {
     using namespace dec1113y;
-    STATIC_REQUIRE(kelvin::crossref::kUnknownDimPenalty >=
-                   kelvin::crossref::kEstablishedFootprintMismatchPenalty);
+    STATIC_REQUIRE(kelvin::crossref::kEstablishedFootprintMismatchPenalty >
+                   kelvin::crossref::kUnknownDimPenalty);
     const json r = kelvin::crossref::cross_reference(
         "diode", json::parse(kBAS70L),
         json::array({json::parse(kMBRS3200T3G), json::parse(kNSR0170HT1G),
@@ -8007,6 +8009,15 @@ TEST_CASE("owner 2026-11-13 Y3: an unknown footprint never outranks a known diff
     CHECK(find_mpn(r, "MBRS3200T3G")["footprint"] == "unknown");
     CHECK(find_mpn(r, "NSR0170HT1G")["footprint"] == "different_case");
     CHECK(find_mpn(r, "BAS70LT1G")["footprint"] == "different_case");
+    // MBRS3200T3G also pays two other owner penalties: no physical data at all (2026-11-14) and
+    // gross over-rating, 3 A vs 0.07 A (Y4). Those keep it last overall. With them taken out, its
+    // unknown footprint costs less than either known different case (owner 2026-12-04: assert
+    // the footprint term).
+    const double mbrs_footprint_basis = find_mpn(r, "MBRS3200T3G")["penalty"].get<double>() -
+                                        kelvin::crossref::kNoPhysicalDataPenalty -
+                                        kelvin::crossref::kGrossOverRatingPenalty;
+    CHECK(mbrs_footprint_basis < find_mpn(r, "NSR0170HT1G")["penalty"].get<double>());
+    CHECK(mbrs_footprint_basis < find_mpn(r, "BAS70LT1G")["penalty"].get<double>());
     CHECK(order.back() == "MBRS3200T3G");
 }
 

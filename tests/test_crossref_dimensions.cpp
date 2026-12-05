@@ -190,8 +190,9 @@ TEST_CASE("one stated land axis refutes a fit but never confirms one — ABT #51
     CHECK(footprint_tier(orig_len_only, c_0805, /*strict*/ true) == FootprintTier::Unknown);
     // A materially shorter body cannot reach the same pads — refuted from below.
     CHECK(footprint_tier(orig_len_only, c_0603, /*strict*/ true) == FootprintTier::Smaller);
-    // owner 2026-11-13 (Y3): unknown = different case. The established mismatch now costs
-    // exactly what the unverified one does (it used to cost more); the other terms decide.
+    // The raw land term: a 1206 on a 2 mm land is 1.0 + 2.5 x 0.6 = 2.5, the unverified rung.
+    // The ranker floors an established mismatch onto kEstablishedFootprintMismatchPenalty
+    // (3.0 since owner 2026-12-04, ABT #2824), above this unverified rung.
     CHECK_THAT(footprint_penalty(orig_len_only, c_1206, true),
                WithinRel(footprint_penalty(orig_len_only, c_0805, true), 1e-12));
     CHECK(footprint_penalty(orig_len_only, c_0805, true) == kUnknownDimPenalty);

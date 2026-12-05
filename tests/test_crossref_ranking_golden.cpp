@@ -314,9 +314,12 @@ TEST_CASE("golden: the footprint ladder is monotone — fits < unverified < esta
     // kNoPhysicalDataPenalty and ranks after DIFFERENT_CASE (approved rewrite of the former
     // tie assertion; fixture unchanged).
     CHECK(penalty_of("UNVERIFIED") == kUnknownDimPenalty + kNoPhysicalDataPenalty);
-    CHECK(penalty_of("DIFFERENT_CASE") == kUnknownDimPenalty);
+    // owner 2026-12-04 (ABT #2824, reverses Y3): the established different case costs the
+    // unverified rung plus a warn step, so it now ranks after UNVERIFIED (assertions reversed,
+    // fixture unchanged).
+    CHECK(penalty_of("DIFFERENT_CASE") == kEstablishedFootprintMismatchPenalty);
     const auto pos_unverified = std::find(o.begin(), o.end(), "UNVERIFIED") - o.begin();
-    CHECK(pos_unverified > std::find(o.begin(), o.end(), "DIFFERENT_CASE") - o.begin());
+    CHECK(pos_unverified < std::find(o.begin(), o.end(), "DIFFERENT_CASE") - o.begin());
     CHECK(pos_unverified >= 1);
     CHECK(pos_unverified <= 3);
     // The three established mismatches follow; a body that grossly overhangs the
@@ -326,9 +329,8 @@ TEST_CASE("golden: the footprint ladder is monotone — fits < unverified < esta
     CHECK(penalty_of("SMALLER_BODY") == penalty_of("DIFFERENT_CASE"));
     CHECK(std::find(o.begin(), o.end(), "SMALLER_BODY") > o.begin());
     CHECK(std::find(o.begin(), o.end(), "SMALLER_BODY") < o.begin() + 4);
-    // owner 2026-11-13 (Y3): unknown = different case; since 2026-11-14 UNVERIFIED (no
-    // physical data) ranks after DIFFERENT_CASE (above), which stays after the fit and ahead
-    // of the overhang.
+    // owner 2026-12-04 (ABT #2824): DIFFERENT_CASE now ranks after UNVERIFIED (above), and
+    // stays after the fit and ahead of the overhang.
     CHECK(std::find(o.begin(), o.end(), "DIFFERENT_CASE") > o.begin());
     CHECK(std::find(o.begin(), o.end(), "DIFFERENT_CASE") < o.begin() + 4);
     CHECK(o[4] == "OVERHANGS");
@@ -463,16 +465,13 @@ TEST_CASE("golden: one missing axis on the original does not blank the footprint
     // but "cannot tell" outranks "established different land pattern", and both now
     // carry a footprint verdict where the pair used to be indistinguishable.
     CHECK(same["footprint"] == "unknown");
-    // owner 2026-11-13 (Y3): unknown = different case. The unverified 0805 and the
-    // established one-size-larger 1206 now cost the same, and nothing else separates the two
-    // (same value, voltage and technology), so they tie. The ranker's stable sort then keeps
-    // input order, which is not a documented tie-break, so no order is pinned: both are
-    // returned, viable, on equal penalty.
-    CHECK(same["penalty"].get<double>() == big["penalty"].get<double>());
+    // owner 2026-12-04 (ABT #2824, reverses Y3): the unverified 0805 now costs less than the
+    // established one-size-larger 1206 and ranks first (assertions reversed, fixture unchanged).
+    CHECK(same["penalty"].get<double>() < big["penalty"].get<double>());
     auto o = order("capacitor", original, cands);
     REQUIRE(o.size() == 2);
-    CHECK(std::find(o.begin(), o.end(), "GRM2195C1H153JA01") != o.end());
-    CHECK(std::find(o.begin(), o.end(), "GRM3195C1H153JA01") != o.end());
+    CHECK(o[0] == "GRM2195C1H153JA01");
+    CHECK(o[1] == "GRM3195C1H153JA01");
 }
 
 TEST_CASE("golden: an original with no land pattern still reports the package axis — ABT #545",

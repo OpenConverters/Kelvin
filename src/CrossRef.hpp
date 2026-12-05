@@ -864,14 +864,14 @@ inline constexpr double kVzGradePrintResolutionPct = 0.01;
 // while the exact-value, exact-power 0402 thin films whose records merely omit a
 // width scored 2.0, and the re-layout parts headed the list (ABT #498).
 //
-// Owner 2026-11-13 (Y3) moved the hinge: the unverified rung now costs exactly the
-// established-mismatch rung (2.5, kUnknownDimPenalty in CrossRefDimensions.hpp), so an
-// unknown footprint never outranks a known different case on the footprint term; the ladder
-// is fits < unverified == established different case <= the continuous overhang / undersize
-// terms (floored at this value).
-inline constexpr double kEstablishedFootprintMismatchPenalty = kUnknownDimPenalty;
-static_assert(kUnknownDimPenalty >= kEstablishedFootprintMismatchPenalty,
-              "Y3: an unknown footprint must cost at least a known different case");
+// Owner 2026-11-13 (Y3) had set the unverified rung equal to the established-mismatch rung.
+// Owner 2026-12-04 (ABT #2824) reversed that: a footprint KNOWN not to match ranks below one
+// nobody could verify, in every family, so an established mismatch costs the unverified rung
+// plus a warn step (2.5 + 0.5). The ladder is fits < unverified < established different case
+// <= the continuous overhang / undersize terms (floored at this value).
+inline constexpr double kEstablishedFootprintMismatchPenalty = kUnknownDimPenalty + kVerdictWarnPenalty;
+static_assert(kEstablishedFootprintMismatchPenalty > kUnknownDimPenalty,
+              "ABT #2824: a known different footprint must cost more than an unknown one");
 
 // ── Match grade ──────────────────────────────────────────────────────────────
 // The industry cross-reference graders (SiliconExpert A / A-U / A-D / B / C / D
