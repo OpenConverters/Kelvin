@@ -6741,12 +6741,20 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                     if (const auto ol = timing_named_outline(sc)) s_pads = ol->terminals;
             }
             const bool pads_differ = o_pads && s_pads && *o_pads != *s_pads;
+            // ABT #2922 / #2923: the r34 rule above also holds when the contradicted side
+            // states NO case string at all, only its length and width. Suntsu
+            // SXT21410FD48-16.000M (no case string, a stated 2.0 x 1.6 mm body) took Abracon
+            // ABM10AIG-16.000MHZ-4Z-T "2520 4-SMD" as footprint 'unknown', "dimensions
+            // unavailable", because the gate demanded two case strings. The side whose case
+            // names the body always has a string; only the contradicted side may lack one.
+            const bool timing_dims_contradict = cat == "timeBase" && !contradicted_side.empty();
             if (magnetic_case ? magnetic_case_codes_differ(oc, sc)
-                              : (!oc.empty() && !sc.empty() &&
-                                 ((case_ids.first != case_ids.second &&
-                                   (!generic_side || !contradicted_side.empty()) &&
-                                   !same_timing_body && !same_can_diameter) ||
-                                  pads_differ))) {
+                              : ((!oc.empty() && !sc.empty() &&
+                                  ((case_ids.first != case_ids.second &&
+                                    (!generic_side || !contradicted_side.empty()) &&
+                                    !same_timing_body && !same_can_diameter) ||
+                                   pads_differ)) ||
+                                 timing_dims_contradict)) {
                 out["footprint"] = "different_case";
                 params.push_back({{"name", "footprint"}, {"verdict", WARN}});
                 demote();
@@ -6800,7 +6808,12 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                         }
                     bodies += ")";
                 }
-                notes.push_back("different package/case (" + oc + " -> " + sc + ")" + bodies +
+                // A side with no case string (ABT #2922: only its length and width) is
+                // named as such, never as an empty string.
+                auto shown = [](const std::string& c) {
+                    return c.empty() ? std::string("no case stated") : c;
+                };
+                notes.push_back("different package/case (" + shown(oc) + " -> " + shown(sc) + ")" + bodies +
                                 " — different land pattern; a substitute to re-lay-out, not a "
                                 "drop-in (verify pads/pinout)");
             } else if (!magnetic_case && same_timing_body && case_ids.first != case_ids.second) {

@@ -152,6 +152,7 @@ if (KELVIN_BUILD_TESTS AND NOT EMSCRIPTEN AND KELVIN_TOP)
         tests/test_xref_1945_all_families.cpp
         tests/test_qarlos_2827_2875.cpp
         tests/test_qarlos_1203_passives.cpp
+        tests/test_qarlos_r38_footprint.cpp
         tests/test_xref_owner_1203.cpp)
     target_compile_definitions(test_kelvin PRIVATE
         KELVIN_TEST_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
