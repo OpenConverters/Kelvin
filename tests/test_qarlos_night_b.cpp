@@ -395,6 +395,10 @@ TEST_CASE("owner B7: B1 caps an isolator only when its electricals are unverifie
     twin["isolation_voltage_V"] = nullptr;
     twin["temp_min_C"] = nullptr;
     twin["temp_max_C"] = nullptr;
+    // Owner 2026-12-06 (ABT #2935): an isolator's side-1 supply is now compared, so the twin
+    // blanks it too to keep "no electrical parameter could be compared" reachable.
+    twin["supply_min_V"] = nullptr;
+    twin["supply_max_V"] = nullptr;
     const json c = night_b_one(orig, twin);
     CHECK(night_b_verdict(c, "isolation_voltage_V") == "unverified");
     CHECK(c["grade"] == "minor_review");
