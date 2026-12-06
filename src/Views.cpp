@@ -2980,6 +2980,11 @@ std::optional<AnalogRow> extract_analog(const json& env) {
             set_if_pos(r.data_rate, get_num(*elec, "maximumDataRate"));
         // The -3 dB on-path bandwidth (ABT #2977), Hz: one AAS key on every subtype stating it.
         set_if_pos(r.bandwidth, get_num(*elec, "bandwidth"));
+        // A switch's / multiplexer's charge injection (ABT #2931), C: signed as printed (the
+        // sign is the polarity of the injected charge), so read as stated, not through
+        // set_if_pos; 0 is a stated value.
+        if (node->subtype == "analogSwitch" || node->subtype == "multiplexer")
+            if (auto q = get_num(*elec, "chargeInjection")) r.charge_injection = *q;
         // The specified gain range (owner 2026-11-21, B5): AAS instrumentationAmplifier
         // electrical.minimumGain / maximumGain, resolved with the canonical resolver.
         set_if_pos(r.minimum_gain, resolve_field(*elec, "minimumGain"));

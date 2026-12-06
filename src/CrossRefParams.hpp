@@ -1256,6 +1256,7 @@ inline std::string param_label(const std::string& key) {
         {"snr_db", "signal-to-noise ratio (SNR)"},
         {"data_rate", "maximum data rate"},
         {"bandwidth", "-3 dB bandwidth"},
+        {"charge_injection", "charge injection"},
         {"endurance_h", "rated endurance"},
     };
     for (const auto& [k, label] : kLabels)

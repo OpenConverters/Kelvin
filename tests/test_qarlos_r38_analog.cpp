@@ -85,6 +85,7 @@ json analog_spec(const json& r) {
     s["qualification"] = r.value("qualification", "");
     s["data_rate"] = num_at(r, "data_rate");  // v27 (ABT #2933)
     s["bandwidth"] = num_at(r, "bandwidth");  // v27 (ABT #2977)
+    s["charge_injection"] = raw(r, "charge_injection");  // v27 (ABT #2931), signed
     return s;
 }
 
@@ -257,4 +258,48 @@ TEST_CASE("ABT #2977: a switch's -3 dB bandwidth is carried, graded and disclose
         CHECK(has_note(*none, "the original's -3 dB on-path bandwidth is 200 MHz; the "
                               "substitute's record states none"));
     }
+}
+
+// ABT #2931. Vishay DG604E (4:1 multiplexer) states electrical.chargeInjection -0.3 pC; Analog
+// Devices ADG5404F states 680 pC, about 2000x more, and nothing compared or mentioned it: the
+// row dropped the field. No rule grades charge injection (no band is set), so it is carried and
+// DISCLOSED: an UNVERIFIED charge_injection row and a note naming both figures; TI TMUX1204
+// (none stated) gets the row and a note that it states none. The disclosure changes no grade.
+TEST_CASE("ABT #2931: a multiplexer's charge injection is carried and disclosed, not graded",
+          "[qarlos-2931][crossref][analog]") {
+    const json rows = rows_by_mpn(
+        kelvin::build_analog_shard(fixture("qarlos_2931_mux_charge_injection.ndjson")));
+    REQUIRE(rows.size() == 3);
+    REQUIRE(rows.at("DG604E").value("charge_injection", 0.0) == -3e-13);
+    REQUIRE(rows.at("ADG5404F").value("charge_injection", 0.0) == 6.8e-10);
+    REQUIRE(rows.at("TMUX1204").at("charge_injection").is_null());
+
+    const json r = kelvin::crossref::cross_reference(
+        "analog", analog_spec(rows.at("DG604E")),
+        json::array({analog_spec(rows.at("ADG5404F")), analog_spec(rows.at("TMUX1204"))}));
+    const json* big = cand(r, "ADG5404F");
+    REQUIRE(big != nullptr);
+    {
+        INFO(big->dump(1));
+        CHECK(verdict_of(*big, "charge_injection") == "unverified");
+        CHECK(has_note(*big, "charge injection not graded (no rule is set for it): the original "
+                             "states -0.3 pC, the substitute 680 pC, 2267x the original's "
+                             "magnitude"));
+    }
+    const json* none = cand(r, "TMUX1204");
+    REQUIRE(none != nullptr);
+    {
+        INFO(none->dump(1));
+        CHECK(verdict_of(*none, "charge_injection") == "unverified");
+        CHECK(has_note(*none, "the original states a charge injection of -0.3 pC; the "
+                              "substitute's record states none"));
+    }
+    // Disclosure only: the same pair ranked without the field reaches the same grade.
+    json o = analog_spec(rows.at("DG604E")), s = analog_spec(rows.at("ADG5404F"));
+    o["charge_injection"] = nullptr;
+    s["charge_injection"] = nullptr;
+    const json bare = kelvin::crossref::cross_reference("analog", o, json::array({s}));
+    REQUIRE(bare.at("candidates").size() == 1);
+    CHECK(bare["candidates"][0].value("grade", "") == big->value("grade", ""));
+    CHECK(bare["candidates"][0].value("direction", "") == big->value("direction", ""));
 }

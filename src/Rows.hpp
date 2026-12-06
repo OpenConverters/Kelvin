@@ -1012,6 +1012,11 @@ struct AnalogRow : RowBase {
     // switch / multiplexer records and 23 amplifiers (2026-12-05); NaN when unstated. The
     // ranker compares it for a switch / multiplexer original.
     double bandwidth = kNaN();
+    // v27 (ABT #2931): a switch's / multiplexer's charge injection Q_INJ (AAS
+    // electrical.chargeInjection, C), signed as the datasheet prints it; NaN when unstated (0 is
+    // a stated value). Stated by 391 switch / multiplexer records (2026-12-05). No rule grades
+    // it: the ranker discloses it, never passes or fails it.
+    double charge_injection = kNaN();
     bool is_production = false;
 };
 

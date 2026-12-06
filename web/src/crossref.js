@@ -607,7 +607,11 @@ export const XREF = [
       data_rate: nz(r.data_rate),
       // v27 (ABT #2977): the -3 dB on-path bandwidth (Hz), graded higher-is-better with the
       // GBW's rule for a switch / multiplexer original. Null when unstated.
-      bandwidth: nz(r.bandwidth) }),
+      bandwidth: nz(r.bandwidth),
+      // v27 (ABT #2931): a switch's / multiplexer's charge injection (C), raw, NOT through nz():
+      // signed as the datasheet prints it, and 0 is stated. Disclosed by the ranker, never
+      // graded (no rule is set for it).
+      charge_injection: r.charge_injection ?? null }),
     // For an ADC original the architecture is a hard key too, so an ADC that does not state it
     // is not a verified original (the FAE honesty rule); for a switch or a multiplexer the
     // configuration is. Other subtypes compare neither.
@@ -651,6 +655,7 @@ export const XREF = [
       { key: 'snr_db', label: 'SNR', row: 'snr', unit: 'dB' },
       { key: 'data_rate', label: 'data rate', row: 'data_rate', unit: 'bit/s' },
       { key: 'bandwidth', label: 'BW', row: 'bandwidth', unit: 'Hz' },
+      { key: 'charge_injection', label: 'Qinj', row: 'charge_injection', unit: 'C' },
     ],
   },
   {

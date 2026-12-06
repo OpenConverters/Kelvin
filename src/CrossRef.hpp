@@ -424,6 +424,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "sample_rate") return {"electrical.sampleRate"};
         if (name == "data_rate") return {"electrical.maximumDataRate"};  // ABT #2933
         if (name == "bandwidth") return {"electrical.bandwidth"};        // ABT #2977
+        if (name == "charge_injection") return {"electrical.chargeInjection"};  // ABT #2931
         if (name == "on_resistance") return {"electrical.onResistance"};
         if (name == "architecture") return {"electrical.architecture"};
         if (name == "gain_min") return {"electrical.minimumGain"};
@@ -5287,6 +5288,42 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                           "record states none",
                           *o_bw / 1e6);
             notes.push_back(std::string(b) + " — confirm it from the datasheet");
+        }
+    }
+    // A switch's / multiplexer's charge injection (ABT #2931: DG604E, -0.3 pC, took ADG5404F,
+    // 680 pC, with no word). No rule grades it (no band has been set for it), so it is
+    // DISCLOSED, never judged: stated by either record of a switch / multiplexer original, it
+    // is an UNVERIFIED row outside kAnalog (no demotion, no penalty, no cap, and it does not
+    // count toward the all-electricals-unverified cap), and a note names what each record
+    // states. Compared as magnitudes in the note: the sign is the polarity of the charge.
+    if (cat == "analog" &&
+        (str(original, "subtype") == "analogSwitch" || str(original, "subtype") == "multiplexer")) {
+        const auto o_q = num(original, "charge_injection"), s_q = num(cand, "charge_injection");
+        if (o_q || s_q) {
+            params.push_back({{"name", "charge_injection"}, {"verdict", UNVERIFIED}});
+            char b[320];
+            if (o_q && s_q) {
+                const double ao = std::fabs(*o_q), as = std::fabs(*s_q);
+                char ratio[64] = "";
+                if (ao > 0.0)
+                    std::snprintf(ratio, sizeof ratio,
+                                  as / ao >= 1000.0 ? ", %.0fx the original's magnitude"
+                                                    : ", %.3gx the original's magnitude",
+                                  as / ao);
+                std::snprintf(b, sizeof b,
+                              "charge injection not graded (no rule is set for it): the original "
+                              "states %g pC, the substitute %g pC%s",
+                              *o_q * 1e12, *s_q * 1e12, ratio);
+                notes.push_back(std::string(b) +
+                                " — confirm the load (sample-and-hold, integrator, high-impedance "
+                                "node) tolerates the substitute's");
+            } else if (o_q) {
+                std::snprintf(b, sizeof b,
+                              "the original states a charge injection of %g pC; the substitute's "
+                              "record states none",
+                              *o_q * 1e12);
+                notes.push_back(std::string(b) + " — not compared; confirm it from the datasheet");
+            }
         }
     }
     // A capacitor's rated endurance (endurance_h in kCapacitor; ABT #2676). A WARN / FAIL is
