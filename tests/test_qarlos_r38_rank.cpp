@@ -212,3 +212,26 @@ TEST_CASE("ABT #2966: a resistor whose grade no record states is unverified on a
         CHECK(c->value("status", "") != "recommended");
     }
 }
+
+// ABT #2943. Vishay VJ0402D2R1CLBAP states C0G; KEMET CBR04C209A2GAC's record states no
+// dielectric code. The dielectric_code row was UNVERIFIED, but the candidate came back
+// recommended / drop_in with no word on it. The dielectric is a secondary axis (owner
+// 2026-11-09): noted, no demotion, no cap, so the grade is unchanged and the note is new.
+TEST_CASE("ABT #2943: a C0G original and a substitute stating no dielectric code: the "
+          "unverified dielectric is noted",
+          "[qarlos-2943][crossref][capacitor]") {
+    const json rows =
+        rows_by_mpn(kelvin::build_capacitor_shard(fixture("qarlos_2943_c0g_dielectric.ndjson")));
+    REQUIRE(rows.size() == 2);
+    REQUIRE(rows.at("VJ0402D2R1CLBAP").value("dielectric_code", "") == "C0G");
+    REQUIRE(rows.at("CBR04C209A2GAC").value("dielectric_code", "") == "");
+    const json r = kelvin::crossref::cross_reference(
+        "capacitor", capacitor_spec(rows.at("VJ0402D2R1CLBAP")),
+        json::array({capacitor_spec(rows.at("CBR04C209A2GAC"))}));
+    const json* c = cand(r, "CBR04C209A2GAC");
+    REQUIRE(c != nullptr);
+    INFO(c->dump(1));
+    CHECK(verdict_of(*c, "dielectric_code") == "unverified");
+    CHECK(has_note(*c, "the original's dielectric is C0G; the substitute's record states no "
+                       "dielectric code"));
+}

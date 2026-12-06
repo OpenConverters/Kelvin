@@ -7579,6 +7579,16 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                 ") and their temperature characteristics could not be compared "
                                 "— confirm the substitute's dielectric from its datasheet");
             }
+            // The original states its code and the substitute's record states none (ABT #2943):
+            // the same unverified axis, and the same rule — noted, no demotion, no cap. KEMET
+            // CBR04C209A2GAC (no dielectric on record) came back recommended / drop_in for
+            // Vishay's C0G VJ0402D2R1CLBAP without a word (Qarlos r38 seed 38274497).
+            if (!ok.empty() && sk.empty() && unverified) {
+                notes.push_back("the original's dielectric is " + ok +
+                                "; the substitute's record states no dielectric code, so its "
+                                "temperature characteristic could not be compared — confirm "
+                                "the substitute's dielectric from its datasheet");
+            }
         }
         // A BX original (MIL-PRF-39014 / -55681) compares to an EIA class-2 code on its
         // temperature band only (owner decision 2026-11-29, ABT #2606). BX also limits the
