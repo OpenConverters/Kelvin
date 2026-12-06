@@ -2121,6 +2121,9 @@ std::optional<BjtRow> extract_bjt(const json& env) {
     if (auto pd = get_num(*refs->elec, "powerDissipation"); pos(pd)) r.power_dissipation = *pd;
     r.technology = get_str(*refs->part, "technology").value_or("");
     r.polarity = polarity;
+    // The stated qualification (v27, ABT #2990), verbatim; "" = not stated (the ranker reads that
+    // as an UNKNOWN grade, never commercial), as for the MOSFET / diode / analog rows.
+    r.qualification = get_str(*refs->part, "qualification").value_or("");
     // fT, Hz (v24). Unstated stays NaN: unknown, never 0.
     if (auto ft = get_num(*refs->elec, "transitionFrequency"); ft && *ft > 0)
         r.transition_frequency = *ft;

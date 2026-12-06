@@ -201,6 +201,8 @@ constexpr char kCurveMagic[8] = {'K', 'E', 'L', 'V', 'C', 'R', 'V', '\1'};
 // esdVoltageAir; ABT #2855), before v27 shipped.
 // v27 also carries an analog IC's stated qualification (AnalogRow.qualification; PEAS
 // part.qualification; ABT #2875), before v27 shipped.
+// v27 also carries a BJT's stated qualification (BjtRow.qualification; PEAS part.qualification;
+// ABT #2990), before v27 shipped.
 constexpr uint32_t kFormatVersion = 27;
 
 // Identity of the code that produces rows, so a cached shard can be recognised as
@@ -595,6 +597,7 @@ void row_io(Ar& ar, BjtRow& r) {
     ar.dbl(r.bias_r1);               // v25
     ar.dbl(r.bias_r2);               // v25
     ar.boolean(r.bias_r2_open);      // v25
+    ar.str(r.qualification);         // v27 (ABT #2990: part.qualification)
     ar.boolean(r.is_production);
 }
 

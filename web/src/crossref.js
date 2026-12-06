@@ -663,6 +663,9 @@ export const XREF = [
       // Raw, NOT through nz(): 0 degC would be a stated value. Absent -> null.
       tj_max: r.tj_max ?? null,
       technology: r.technology ?? '',
+      // v27 (ABT #2990): the qualification the record states, verbatim ('' = not stated = an
+      // UNKNOWN grade to the ranker, never commercial), as for the MOSFET / diode / analog rows.
+      qualification: r.qualification ?? '',
       // Built-in bias resistors (v25, ABT #2445): a pre-biased ("digital") transistor is not a
       // drop-in for a plain one, nor for one with other R1 / R2 (CrossRef.hpp). prebiased is
       // stated either way by the record (the block's presence); null only when the row carries

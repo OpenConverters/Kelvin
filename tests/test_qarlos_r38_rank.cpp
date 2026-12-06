@@ -1,0 +1,186 @@
+// Qarlos round 38 (Kelvin v27 e20d913), ranking and grading batch. Real catalogue records, copied
+// verbatim from the live data (tools/qarlos/bench/refresh-1203/public-data) into
+// tests/fixtures/qarlos_r38_*.ndjson / qarlos_29*.ndjson. Each is extracted into a shard, browsed
+// (the row the web receives), turned into the ranker spec the way web/src/crossref.js builds
+// it, and ranked.
+#include <map>
+#include <string>
+
+#include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+
+#include "Browse.hpp"
+#include "CrossRef.hpp"
+#include "Index.hpp"
+
+using nlohmann::json;
+
+namespace {
+std::string fixture(const char* f) { return std::string(KELVIN_TEST_DIR) + "/fixtures/" + f; }
+
+json nz(const json& v) { return v.is_number() && v.get<double>() > 0 ? v : json(nullptr); }
+json raw(const json& r, const char* k) {
+    return r.contains(k) && !r[k].is_null() ? r[k] : json(nullptr);
+}
+json str_or_null(const json& r, const char* k) {
+    const std::string v = r.contains(k) && r[k].is_string() ? r[k].get<std::string>() : "";
+    return v.empty() ? json(nullptr) : json(v);
+}
+json num_at(const json& r, const char* k) { return r.contains(k) ? nz(r[k]) : json(nullptr); }
+
+// web/src/crossref.js base().
+json base(const json& r) {
+    json s;
+    s["mpn"] = r.at("mpn");
+    s["length_m"] = num_at(r, "lengthM");
+    s["width_m"] = num_at(r, "widthM");
+    s["height_m"] = num_at(r, "heightM");
+    s["case_code"] = r.value("caseCode", "");
+    s["mount"] = r.value("mount", "");
+    s["lead_pitch_m"] = num_at(r, "leadPitchM");
+    s["is_production"] = raw(r, "is_production");
+    s["lifecycle_status"] = raw(r, "lifecycleStatus");
+    s["provenance_retracted"] = r.value("provenanceRetracted", false);
+    s["provenance_inferred_only"] = r.value("provenanceInferredOnly", false);
+    s["retracted_fields"] = r.contains("provenanceRetractedFields") &&
+                                    r["provenanceRetractedFields"].is_array()
+                                ? r["provenanceRetractedFields"]
+                                : json::array();
+    s["retraction_reason"] = r.value("provenanceRetractionReason", "");
+    s["box_axes_ambiguous"] = r.value("boxAxesAmbiguous", false);
+    return s;
+}
+
+// web/src/crossref.js XREF bjt spec().
+json bjt_spec(const json& r) {
+    json s = base(r);
+    s["vceo"] = num_at(r, "vceo_rated");
+    s["ic"] = num_at(r, "ic_continuous");
+    s["hfe_min"] = num_at(r, "hfe_min");
+    s["hfe_ic"] = num_at(r, "hfe_ic");
+    s["transition_frequency"] = num_at(r, "transition_frequency");
+    s["power_dissipation"] = num_at(r, "power_dissipation");
+    s["polarity"] = str_or_null(r, "polarity");
+    s["vce_sat"] = num_at(r, "vce_sat");
+    s["vce_sat_ic"] = num_at(r, "vce_sat_ic");
+    s["tj_max"] = raw(r, "tj_max");
+    s["technology"] = r.value("technology", "");
+    s["qualification"] = r.value("qualification", "");  // v27 (ABT #2990)
+    s["prebiased"] = r.contains("prebiased") && r["prebiased"].is_boolean() ? r["prebiased"]
+                                                                           : json(nullptr);
+    s["bias_r1"] = num_at(r, "bias_r1");
+    s["bias_r2"] = num_at(r, "bias_r2");
+    s["bias_r2_open"] = r.value("bias_r2_open", false) == true;
+    return s;
+}
+
+// web/src/crossref.js XREF resistor spec().
+json resistor_spec(const json& r) {
+    json s = base(r);
+    s["value_si"] = num_at(r, "resistance");
+    s["power_rating"] = num_at(r, "power_rating");
+    s["tolerance_pct"] = r.contains("tolerance") && r["tolerance"].is_number() &&
+                                 r["tolerance"].get<double>() > 0
+                             ? json(r["tolerance"].get<double>() * 100)
+                             : json(nullptr);
+    s["family"] = r.value("family", "");
+    s["power_rating_temperature"] = raw(r, "power_rating_temperature");
+    s["derating_temperature"] = raw(r, "derating_temperature");
+    s["derating_amplitude"] = raw(r, "derating_amplitude");
+    s["technology"] = r.value("technology", "");
+    s["tcr"] = raw(r, "tcr");
+    s["temp_min_C"] = raw(r, "temp_min_c");
+    s["temp_max_C"] = raw(r, "temp_max_c");
+    s["current_sense"] = r.value("current_sense", false) == true;
+    s["pulse_withstanding"] = r.value("pulse_withstanding", false) == true;
+    s["max_voltage_V"] = num_at(r, "max_voltage");
+    s["number_of_elements"] = num_at(r, "number_of_elements");
+    s["internal_connection"] = str_or_null(r, "internal_connection");
+    return s;
+}
+
+// web/src/crossref.js XREF capacitor spec().
+json capacitor_spec(const json& r) {
+    json s = base(r);
+    s["value_si"] = num_at(r, "capacitance");
+    s["voltage"] = num_at(r, "v_rated");
+    s["esr"] = num_at(r, "esr");
+    s["ripple_current"] = num_at(r, "ripple_current_rms");
+    s["technology"] = r.value("technology", "");
+    s["dielectric_code"] = r.value("dielectric_code", "");
+    s["family"] = r.value("family", "");
+    s["voltage_ac"] = num_at(r, "v_rated_ac");
+    s["esr_frequency"] = num_at(r, "esr_frequency");
+    s["temp_min_C"] = raw(r, "temp_min_c");
+    s["temp_max_C"] = raw(r, "temp_max_c");
+    s["ripple_current_frequency"] = num_at(r, "ripple_current_frequency");
+    s["ripple_current_temperature"] = raw(r, "ripple_current_temperature");
+    s["safety_class"] = str_or_null(r, "safety_class");
+    for (const char* k : {"esr_curve", "impedance_curve", "capacitance_frequency_curve",
+                          "esl_curve", "capacitance_bias_curve", "ripple_f_curve",
+                          "ripple_t_curve"})
+        s[k] = raw(r, k);
+    s["esr_from_curve"] = r.value("esr_from_curve", false);
+    s["capacitance_min"] = num_at(r, "capacitance_min");
+    s["capacitance_max"] = num_at(r, "capacitance_max");
+    s["lead_form"] = str_or_null(r, "lead_form");
+    s["qualified_spec"] = str_or_null(r, "qualified_spec");
+    s["qualified_grade"] = str_or_null(r, "qualified_grade");
+    s["qualified_failure_rate"] = raw(r, "qualified_failure_rate");
+    s["height_max"] = num_at(r, "height_max");
+    s["endurance_h"] = num_at(r, "lifetime_endurance");
+    return s;
+}
+
+template <class Shard>
+json rows_by_mpn(const Shard& sh) {
+    json m = json::object();
+    const json b = kelvin::browse::browse_rows(sh, json{{"limit", 100}});
+    for (const auto& r : b.at("rows")) m[r.at("mpn").get<std::string>()] = r;
+    return m;
+}
+
+const json* cand(const json& result, const std::string& mpn) {
+    for (const auto& c : result.at("candidates"))
+        if (c.value("mpn", "") == mpn) return &c;
+    return nullptr;
+}
+std::string verdict_of(const json& c, const std::string& name) {
+    for (const auto& p : c.at("params"))
+        if (p.value("name", "") == name) return p.value("verdict", "");
+    return "";
+}
+bool has_note(const json& c, const std::string& needle) {
+    if (!c.contains("notes") || !c["notes"].is_array()) return false;
+    for (const auto& n : c["notes"])
+        if (n.get<std::string>().find(needle) != std::string::npos) return true;
+    return false;
+}
+}  // namespace
+
+// ABT #2990. ROHM SSTA06HZGT116 states part.qualification "Automotive (AEC-Q101)". BjtRow never
+// carried it, so the original read as a commercial part and onsemi MMBTA06LT1G (no
+// qualification on record) came back a clean recommended drop-in. With it carried, the
+// automotive-grade gate engages: the substitute's grade is UNVERIFIED (its record states none,
+// which is unknown, never commercial), demoted, with the "confirm AEC-Q" note.
+TEST_CASE("ABT #2990: a BJT's qualification is carried, an AEC-Q101 original engages the "
+          "automotive-grade gate",
+          "[qarlos-2990][crossref][bjt]") {
+    const json rows =
+        rows_by_mpn(kelvin::build_bjt_shard(fixture("qarlos_2990_bjt_qualification.ndjson")));
+    REQUIRE(rows.size() == 2);
+    REQUIRE(rows.at("SSTA06HZGT116").value("qualification", "") == "Automotive (AEC-Q101)");
+    REQUIRE(rows.at("MMBTA06LT1G").value("qualification", "") == "");
+
+    const json r = kelvin::crossref::cross_reference(
+        "bjt", bjt_spec(rows.at("SSTA06HZGT116")),
+        json::array({bjt_spec(rows.at("MMBTA06LT1G"))}));
+    const json* c = cand(r, "MMBTA06LT1G");
+    REQUIRE(c != nullptr);
+    INFO(c->dump(1));
+    CHECK(verdict_of(*c, "automotive_grade") == "unverified");
+    CHECK(has_note(*c, "original is an automotive (AEC-Q) grade part; the substitute's record "
+                       "states no qualification"));
+    CHECK(c->value("grade", "") != "drop_in");
+    CHECK(c->value("status", "") != "recommended");
+}

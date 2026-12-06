@@ -247,7 +247,8 @@ inline const FieldTable<BjtRow>& fields<BjtRow>() {
          {"body_width", &BjtRow::width_m},
          {"body_height", &BjtRow::height_m}},  // v25
         {{"technology", &BjtRow::technology},
-         {"polarity", &BjtRow::polarity}},
+         {"polarity", &BjtRow::polarity},
+         {"qualification", &BjtRow::qualification}},  // v27 (ABT #2990)
         {{"is_production", &BjtRow::is_production},
          {"prebiased", &BjtRow::prebiased},         // v25
          {"bias_r2_open", &BjtRow::bias_r2_open}},  // v25

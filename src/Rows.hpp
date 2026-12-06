@@ -791,6 +791,11 @@ struct BjtRow : RowBase {
     double bias_r1 = kNaN();
     double bias_r2 = kNaN();
     bool bias_r2_open = false;
+    // v27 (ABT #2990): PEAS part.qualification, verbatim ("" = not stated, never "commercial"),
+    // as the MOSFET / diode / analog rows carry it. Not carried, ROHM SSTA06HZGT116 ("Automotive
+    // (AEC-Q101)") took onsemi MMBTA06LT1G (no qualification on record) as a clean drop-in with
+    // no automotive-grade word. 95 of 6,419 BJT records state it (2026-12-05).
+    std::string qualification;
     bool is_production = false;
     bool no_thermal() const { return !present(tj_max); }
 };

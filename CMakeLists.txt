@@ -148,6 +148,7 @@ if (KELVIN_BUILD_TESTS AND NOT EMSCRIPTEN AND KELVIN_TOP)
         tests/test_qarlos_2768_bridge.cpp
         tests/test_qarlos_1203_rules.cpp
         tests/test_xref_2611_vce_sat_basis.cpp
+        tests/test_qarlos_r38_rank.cpp
         tests/test_xref_1945_unverified_order.cpp
         tests/test_xref_1945_all_families.cpp
         tests/test_qarlos_2827_2875.cpp
