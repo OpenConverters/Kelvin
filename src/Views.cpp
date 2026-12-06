@@ -2976,8 +2976,11 @@ std::optional<AnalogRow> extract_analog(const json& env) {
         // the delay was never compared (ABT #2934). The canonical resolver reads both shapes.
         set_if_pos(r.propagation_delay, resolve_field(*elec, "propagationDelay"));
         // A digital isolator's maximum data rate per channel (ABT #2933), bit/s.
-        if (node->subtype == "digitalIsolator")
+        if (node->subtype == "digitalIsolator") {
             set_if_pos(r.data_rate, get_num(*elec, "maximumDataRate"));
+            // Its output level with the input side unpowered or open (ABT #2932), as stated.
+            r.default_output_state = get_str(*elec, "defaultOutputState").value_or("");
+        }
         // The -3 dB on-path bandwidth (ABT #2977), Hz: one AAS key on every subtype stating it.
         set_if_pos(r.bandwidth, get_num(*elec, "bandwidth"));
         // A switch's / multiplexer's charge injection (ABT #2931), C: signed as printed (the

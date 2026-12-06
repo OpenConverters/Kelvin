@@ -117,6 +117,9 @@ json spec_for(const std::string& cat, const json& row) {
         o["bandwidth"] = num("bandwidth");
         // v27 (ABT #2931): synced with crossref.js — the charge injection, raw (signed)
         o["charge_injection"] = raw("charge_injection");
+        // v27 (ABT #2932): synced with crossref.js — an isolator's default output state
+        o["default_output_state"] =
+            s("default_output_state").empty() ? json(nullptr) : json(s("default_output_state"));
     } else if (cat == "igbt") {
         // web/src/crossref.js XREF igbt (owner 2026-11-15)
         o["vces"] = num("vces_rated"); o["ic"] = num("ic_continuous");

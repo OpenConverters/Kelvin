@@ -425,6 +425,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "data_rate") return {"electrical.maximumDataRate"};  // ABT #2933
         if (name == "bandwidth") return {"electrical.bandwidth"};        // ABT #2977
         if (name == "charge_injection") return {"electrical.chargeInjection"};  // ABT #2931
+        if (name == "default_output_state") return {"electrical.defaultOutputState"};  // #2932
         if (name == "on_resistance") return {"electrical.onResistance"};
         if (name == "architecture") return {"electrical.architecture"};
         if (name == "gain_min") return {"electrical.minimumGain"};
@@ -5324,6 +5325,33 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                               *o_q * 1e12);
                 notes.push_back(std::string(b) + " — not compared; confirm it from the datasheet");
             }
+        }
+    }
+    // A digital isolator's default output state (ABT #2932: TD541S-41H5, default high, took
+    // ISOW7741FDFMR, default low, with no word). Owner 2026-12-05: two different stated levels
+    // are a WARN (demoted, the warn penalty) with a note naming both — the receiving side sees
+    // the other level whenever side 1 is unpowered or its input open. A level stated by one
+    // record only is an UNVERIFIED row and a note (no demotion, no penalty, no cap). The same
+    // level on both records adds nothing.
+    if (cat == "analog" && str(original, "subtype") == "digitalIsolator") {
+        const std::string o_d = str(original, "default_output_state"),
+                          s_d = str(cand, "default_output_state");
+        if (!o_d.empty() && !s_d.empty() && o_d != s_d) {
+            params.push_back({{"name", "default_output_state"}, {"verdict", WARN}});
+            demote();
+            penalty += opt.gate_weight * kVerdictWarnPenalty;
+            notes.push_back("default output state differs: with its input side unpowered or open "
+                            "the original's outputs go " + o_d + ", the substitute's " + s_d +
+                            " — confirm the level the receiving side needs while side 1 is down");
+        } else if (o_d.empty() != s_d.empty()) {
+            params.push_back({{"name", "default_output_state"}, {"verdict", UNVERIFIED}});
+            notes.push_back(!o_d.empty()
+                                ? "with its input side unpowered or open the original's outputs "
+                                  "go " + o_d + "; the substitute's record states no default "
+                                  "output state — confirm it from the datasheet"
+                                : "with its input side unpowered or open the substitute's outputs "
+                                  "go " + s_d + "; the original's record states no default "
+                                  "output state — confirm the level the design relies on");
         }
     }
     // A capacitor's rated endurance (endurance_h in kCapacitor; ABT #2676). A WARN / FAIL is

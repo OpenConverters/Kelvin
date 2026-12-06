@@ -86,6 +86,7 @@ json analog_spec(const json& r) {
     s["data_rate"] = num_at(r, "data_rate");  // v27 (ABT #2933)
     s["bandwidth"] = num_at(r, "bandwidth");  // v27 (ABT #2977)
     s["charge_injection"] = raw(r, "charge_injection");  // v27 (ABT #2931), signed
+    s["default_output_state"] = str_or_null(r, "default_output_state");  // v27 (ABT #2932)
     return s;
 }
 
@@ -302,4 +303,39 @@ TEST_CASE("ABT #2931: a multiplexer's charge injection is carried and disclosed,
     REQUIRE(bare.at("candidates").size() == 1);
     CHECK(bare["candidates"][0].value("grade", "") == big->value("grade", ""));
     CHECK(bare["candidates"][0].value("direction", "") == big->value("direction", ""));
+}
+
+// ABT #2932. Mornsun TD541S-41H5 states electrical.defaultOutputState "high"; TI ISOW7741FDFMR
+// (the F suffix) states "low" and was offered with no word: the row dropped the field. Owner
+// 2026-12-05: two different stated levels are a WARN with a note naming both, so the pair is no
+// drop-in. ISOW7741DFMR (also "high") adds neither; ISOW7841AQDWEQ1 (none stated) is UNVERIFIED
+// with a note.
+TEST_CASE("ABT #2932: an isolator's default output state is carried and a different one warns",
+          "[qarlos-2932][crossref][analog]") {
+    const json rows = isolators();
+    REQUIRE(rows.at("TD541S-41H5").value("default_output_state", "") == "high");
+    REQUIRE(rows.at("ISOW7741FDFMR").value("default_output_state", "") == "low");
+    REQUIRE(rows.at("ISOW7741DFMR").value("default_output_state", "") == "high");
+
+    const json r = kelvin::crossref::cross_reference(
+        "analog", analog_spec(rows.at("TD541S-41H5")),
+        json::array({analog_spec(rows.at("ISOW7741FDFMR")),
+                     analog_spec(rows.at("ISOW7741DFMR"))}));
+    const json* low = cand(r, "ISOW7741FDFMR");
+    REQUIRE(low != nullptr);
+    {
+        INFO(low->dump(1));
+        CHECK(verdict_of(*low, "default_output_state") == "warn");
+        CHECK(has_note(*low, "default output state differs: with its input side unpowered or "
+                             "open the original's outputs go high, the substitute's low"));
+        CHECK(low->value("grade", "") != "drop_in");
+        CHECK(low->value("status", "") != "recommended");
+    }
+    const json* high = cand(r, "ISOW7741DFMR");
+    REQUIRE(high != nullptr);
+    {
+        INFO(high->dump(1));
+        CHECK(verdict_of(*high, "default_output_state") == "");
+        CHECK_FALSE(has_note(*high, "default output state"));
+    }
 }

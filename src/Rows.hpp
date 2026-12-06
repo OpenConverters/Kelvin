@@ -1017,6 +1017,11 @@ struct AnalogRow : RowBase {
     // a stated value). Stated by 391 switch / multiplexer records (2026-12-05). No rule grades
     // it: the ranker discloses it, never passes or fails it.
     double charge_injection = kNaN();
+    // v27 (ABT #2932): a digital isolator's output level when its input side loses power or its
+    // input is open (AAS digitalIsolator electrical.defaultOutputState: "high" / "low"), as
+    // stated; "" when unstated, never a default level. Stated by 96 of the 144 isolator records
+    // (2026-12-05). Two different stated levels WARN (owner 2026-12-05).
+    std::string default_output_state;
     bool is_production = false;
 };
 

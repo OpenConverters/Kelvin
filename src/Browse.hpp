@@ -356,7 +356,8 @@ inline const FieldTable<AnalogRow>& fields<AnalogRow>() {
          {"rail_to_rail_output", &AnalogRow::rail_to_rail_output},
          {"output_stage", &AnalogRow::output_stage},
          {"configuration", &AnalogRow::configuration},
-         {"qualification", &AnalogRow::qualification}},  // v27 (ABT #2875)
+         {"qualification", &AnalogRow::qualification},  // v27 (ABT #2875)
+         {"default_output_state", &AnalogRow::default_output_state}},  // v27 (ABT #2932)
         {{"is_production", &AnalogRow::is_production}},
         {}};
     return t;

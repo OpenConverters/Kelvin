@@ -211,6 +211,8 @@ constexpr char kCurveMagic[8] = {'K', 'E', 'L', 'V', 'C', 'R', 'V', '\1'};
 // ABT #2977), in the same unreleased v27 revision.
 // v27 also carries a switch's / multiplexer's charge injection (AnalogRow.charge_injection; AAS
 // electrical.chargeInjection; ABT #2931), in the same unreleased v27 revision.
+// v27 also carries a digital isolator's default output state (AnalogRow.default_output_state;
+// AAS electrical.defaultOutputState; ABT #2932), in the same unreleased v27 revision.
 constexpr uint32_t kFormatVersion = 27;
 
 // Identity of the code that produces rows, so a cached shard can be recognised as
@@ -707,6 +709,7 @@ void row_io(Ar& ar, AnalogRow& r) {
     ar.dbl(r.data_rate);             // v27 (ABT #2933: electrical.maximumDataRate)
     ar.dbl(r.bandwidth);             // v27 (ABT #2977: electrical.bandwidth)
     ar.dbl(r.charge_injection);      // v27 (ABT #2931: electrical.chargeInjection)
+    ar.str(r.default_output_state);  // v27 (ABT #2932: electrical.defaultOutputState)
     ar.boolean(r.is_production);
 }
 

@@ -611,7 +611,10 @@ export const XREF = [
       // v27 (ABT #2931): a switch's / multiplexer's charge injection (C), raw, NOT through nz():
       // signed as the datasheet prints it, and 0 is stated. Disclosed by the ranker, never
       // graded (no rule is set for it).
-      charge_injection: r.charge_injection ?? null }),
+      charge_injection: r.charge_injection ?? null,
+      // v27 (ABT #2932): a digital isolator's default output state ('high' / 'low'), '' -> null,
+      // NOT '' (ABT #505). Two different stated levels WARN (owner 2026-12-05).
+      default_output_state: r.default_output_state || null }),
     // For an ADC original the architecture is a hard key too, so an ADC that does not state it
     // is not a verified original (the FAE honesty rule); for a switch or a multiplexer the
     // configuration is. Other subtypes compare neither.
@@ -656,6 +659,7 @@ export const XREF = [
       { key: 'data_rate', label: 'data rate', row: 'data_rate', unit: 'bit/s' },
       { key: 'bandwidth', label: 'BW', row: 'bandwidth', unit: 'Hz' },
       { key: 'charge_injection', label: 'Qinj', row: 'charge_injection', unit: 'C' },
+      { key: 'default_output_state', label: 'default out', row: 'default_output_state', str: true },
     ],
   },
   {
