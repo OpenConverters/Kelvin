@@ -1,0 +1,144 @@
+// Qarlos round 38 analog batch (ABT #2931, #2932, #2933, #2934, #2935, #2949, #2977). Real
+// catalogue records, copied verbatim from the live data
+// (tools/qarlos/bench/refresh-1203/public-data) into tests/fixtures/qarlos_29*.ndjson. Each is
+// extracted into a shard, browsed (the row the web receives), turned into the ranker spec the way
+// web/src/crossref.js builds it, and ranked.
+#include <string>
+
+#include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+
+#include "Browse.hpp"
+#include "CrossRef.hpp"
+#include "Index.hpp"
+
+using nlohmann::json;
+
+namespace {
+std::string fixture(const char* f) { return std::string(KELVIN_TEST_DIR) + "/fixtures/" + f; }
+
+json nz(const json& v) { return v.is_number() && v.get<double>() > 0 ? v : json(nullptr); }
+json raw(const json& r, const char* k) {
+    return r.contains(k) && !r[k].is_null() ? r[k] : json(nullptr);
+}
+json str_or_null(const json& r, const char* k) {
+    const std::string v = r.contains(k) && r[k].is_string() ? r[k].get<std::string>() : "";
+    return v.empty() ? json(nullptr) : json(v);
+}
+json num_at(const json& r, const char* k) { return r.contains(k) ? nz(r[k]) : json(nullptr); }
+
+// web/src/crossref.js base().
+json base(const json& r) {
+    json s;
+    s["mpn"] = r.at("mpn");
+    s["length_m"] = num_at(r, "lengthM");
+    s["width_m"] = num_at(r, "widthM");
+    s["height_m"] = num_at(r, "heightM");
+    s["case_code"] = r.value("caseCode", "");
+    s["mount"] = r.value("mount", "");
+    s["lead_pitch_m"] = num_at(r, "leadPitchM");
+    s["is_production"] = raw(r, "is_production");
+    s["lifecycle_status"] = raw(r, "lifecycleStatus");
+    s["provenance_retracted"] = r.value("provenanceRetracted", false);
+    s["provenance_inferred_only"] = r.value("provenanceInferredOnly", false);
+    s["retracted_fields"] = r.contains("provenanceRetractedFields") &&
+                                    r["provenanceRetractedFields"].is_array()
+                                ? r["provenanceRetractedFields"]
+                                : json::array();
+    s["retraction_reason"] = r.value("provenanceRetractionReason", "");
+    s["box_axes_ambiguous"] = r.value("boxAxesAmbiguous", false);
+    return s;
+}
+
+// web/src/crossref.js XREF analog spec().
+json analog_spec(const json& r) {
+    json s = base(r);
+    s["subtype"] = str_or_null(r, "device_type");
+    s["channels"] = num_at(r, "channels");
+    s["supply_min_V"] = num_at(r, "vsupply_min");
+    s["supply_max_V"] = num_at(r, "vsupply_max");
+    s["gbw"] = num_at(r, "gain_bandwidth");
+    s["slew_rate"] = num_at(r, "slew_rate");
+    s["input_offset_voltage"] = raw(r, "input_offset_voltage");
+    s["input_bias_current"] = raw(r, "input_bias_current");
+    s["cmrr_db"] = num_at(r, "cmrr");
+    s["resolution"] = num_at(r, "resolution");
+    s["sample_rate"] = num_at(r, "sample_rate");
+    s["offset_drift"] = num_at(r, "offset_drift");
+    s["quiescent_current"] = num_at(r, "quiescent_current");
+    s["propagation_delay"] = num_at(r, "propagation_delay");
+    s["on_resistance"] = num_at(r, "on_resistance");
+    for (const char* k : {"rail_to_rail_input", "rail_to_rail_output", "output_stage",
+                          "architecture", "configuration"})
+        s[k] = str_or_null(r, k);
+    s["forward_channels"] = raw(r, "forward_channels");
+    s["reverse_channels"] = raw(r, "reverse_channels");
+    s["gain_min"] = num_at(r, "minimum_gain");
+    s["gain_max"] = num_at(r, "maximum_gain");
+    s["isolation_voltage_V"] = num_at(r, "isolation_voltage_rms");
+    s["isolation_duration_s"] = num_at(r, "isolation_duration_s");
+    s["temp_min_C"] = raw(r, "temp_min_c");
+    s["temp_max_C"] = raw(r, "temp_max_c");
+    s["fixed_gain"] = num_at(r, "fixed_gain");
+    s["snr_db"] = num_at(r, "snr");
+    s["snr_frequency"] = raw(r, "snr_frequency");
+    s["qualification"] = r.value("qualification", "");
+    return s;
+}
+
+template <class Shard>
+json rows_by_mpn(const Shard& sh) {
+    json m = json::object();
+    const json b = kelvin::browse::browse_rows(sh, json{{"limit", 100}});
+    for (const auto& r : b.at("rows")) m[r.at("mpn").get<std::string>()] = r;
+    return m;
+}
+
+const json* cand(const json& result, const std::string& mpn) {
+    for (const auto& c : result.at("candidates"))
+        if (c.value("mpn", "") == mpn) return &c;
+    return nullptr;
+}
+std::string verdict_of(const json& c, const std::string& name) {
+    for (const auto& p : c.at("params"))
+        if (p.value("name", "") == name) return p.value("verdict", "");
+    return "";
+}
+bool has_note(const json& c, const std::string& needle) {
+    if (!c.contains("notes") || !c["notes"].is_array()) return false;
+    for (const auto& n : c["notes"])
+        if (n.get<std::string>().find(needle) != std::string::npos) return true;
+    return false;
+}
+
+json isolators() {
+    return rows_by_mpn(kelvin::build_analog_shard(fixture("qarlos_2932_isolators.ndjson")));
+}
+}  // namespace
+
+// ABT #2934. Mornsun TD541S-41H5 states electrical.propagationDelay {nominal 8 ns, maximum 13 ns}
+// (AAS digitalIsolator: a PEAS dimensionWithTolerance). The extractor read it with a scalar-only
+// getter, so the row carried none and the delay was never compared against TI ISOW7841AQDWEQ1
+// ({nominal 13 ns, maximum 17.6 ns}) or ISOW7741DFMR ({7.6, 10.7, 15.7 ns}). Resolved with the
+// canonical resolver (nominal), the kAnalog propagation_delay row grades both (lower is better,
+// up to 2x warns).
+TEST_CASE("ABT #2934: an isolator's propagation delay stated as {nominal, maximum} is extracted "
+          "and compared",
+          "[qarlos-2934][crossref][analog]") {
+    const json rows = isolators();
+    REQUIRE(rows.size() == 4);
+    REQUIRE(rows.at("TD541S-41H5").value("propagation_delay", 0.0) == 8e-9);
+    REQUIRE(rows.at("ISOW7841AQDWEQ1").value("propagation_delay", 0.0) == 1.3e-8);
+    REQUIRE(rows.at("ISOW7741DFMR").value("propagation_delay", 0.0) == 1.07e-8);
+
+    const json r = kelvin::crossref::cross_reference(
+        "analog", analog_spec(rows.at("TD541S-41H5")),
+        json::array({analog_spec(rows.at("ISOW7841AQDWEQ1")),
+                     analog_spec(rows.at("ISOW7741DFMR"))}));
+    for (const char* mpn : {"ISOW7841AQDWEQ1", "ISOW7741DFMR"}) {
+        const json* c = cand(r, mpn);
+        REQUIRE(c != nullptr);
+        INFO(c->dump(1));
+        CHECK(verdict_of(*c, "propagation_delay") == "warn");
+    }
+}

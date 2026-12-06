@@ -2970,7 +2970,11 @@ std::optional<AnalogRow> extract_analog(const json& env) {
         set_if_pos(r.sample_rate, get_num(*elec, "sampleRate"));
         set_if_pos(r.on_resistance, get_num(*elec, "onResistance"));
         set_if_pos(r.offset_drift, get_num(*elec, "inputOffsetVoltageDrift"));
-        set_if_pos(r.propagation_delay, get_num(*elec, "propagationDelay"));
+        // A comparator states its propagation delay as a number, a digital isolator as a PEAS
+        // dimensionWithTolerance ({nominal, maximum}, AAS digitalIsolator: nominal = typical);
+        // get_num read the object as absent, so all 82 isolators stating one carried none and
+        // the delay was never compared (ABT #2934). The canonical resolver reads both shapes.
+        set_if_pos(r.propagation_delay, resolve_field(*elec, "propagationDelay"));
         // The specified gain range (owner 2026-11-21, B5): AAS instrumentationAmplifier
         // electrical.minimumGain / maximumGain, resolved with the canonical resolver.
         set_if_pos(r.minimum_gain, resolve_field(*elec, "minimumGain"));
