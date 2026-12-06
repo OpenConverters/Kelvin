@@ -3323,17 +3323,25 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             constexpr double kVaristorClampCurrentBand = 1.1;
             const auto o = num(original, "clamping_voltage"), s = num(cand, "clamping_voltage");
             const auto oi = num(original, "clamping_current"), si = num(cand, "clamping_current");
+            // Neither record stating its test current is no common basis either (owner
+            // 2026-12-05, ABT #2975): a varistor's clamping voltage is quoted at a current that
+            // scales with the disc (Littelfuse V07E510P, 7 mm, against the 10 mm 821KD10J), so
+            // two bare figures say nothing about each other. UNVERIFIED with a note, no grade
+            // cap (the note-only rule above, as for Vce(sat), ABT #2611).
             const bool same_basis =
-                (!oi && !si) ||
-                (oi && si && std::max(*oi, *si) <= kVaristorClampCurrentBand * std::min(*oi, *si));
+                oi && si && std::max(*oi, *si) <= kVaristorClampCurrentBand * std::min(*oi, *si);
             if (o && s && !same_basis) {
                 varistor_clamp_basis_unverified = true;
                 params.push_back({{"name", "clamping_voltage_basis"}, {"verdict", UNVERIFIED}});
                 auto at = [&](const std::optional<double>& i) {
                     return i ? "at " + g(*i) + " A" : std::string("at no stated test current");
                 };
-                notes.push_back("clamping voltage stated at different test currents (" + g(*o) +
-                                " V " + at(oi) + " on the original, " + g(*s) + " V " + at(si) +
+                notes.push_back(std::string(!oi && !si ? "clamping voltage stated with no test "
+                                                         "current on either record ("
+                                                       : "clamping voltage stated at different "
+                                                         "test currents (") +
+                                g(*o) + " V " + at(oi) + " on the original, " + g(*s) + " V " +
+                                at(si) +
                                 " on the substitute) — not comparable, the clamping voltage "
                                 "rises with the current; confirm the substitute's clamping "
                                 "voltage at the original's current from its datasheet");

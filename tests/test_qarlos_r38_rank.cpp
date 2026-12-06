@@ -169,6 +169,24 @@ json analog_spec(const json& r) {
     return s;
 }
 
+// web/src/crossref.js XREF varistor spec().
+json varistor_spec(const json& r) {
+    json s = base(r);
+    s["value_si"] = num_at(r, "varistor_voltage");
+    s["clamping_voltage"] = num_at(r, "clamping_voltage");
+    s["peak_surge_current"] = num_at(r, "peak_surge_current");
+    s["max_continuous_dc_voltage"] = num_at(r, "max_continuous_dc_voltage");
+    s["capacitance"] = num_at(r, "capacitance");
+    s["max_continuous_ac_voltage"] = num_at(r, "max_continuous_ac_voltage");
+    s["energy_absorption"] = num_at(r, "energy_absorption");
+    s["surge_waveform"] = r.value("surge_waveform", "");
+    s["clamping_current"] = num_at(r, "clamping_current");
+    s["temp_min_C"] = raw(r, "temp_min_c");
+    s["temp_max_C"] = raw(r, "temp_max_c");
+    s["technology"] = r.value("technology", "");
+    return s;
+}
+
 template <class Shard>
 json rows_by_mpn(const Shard& sh) {
     json m = json::object();
@@ -373,4 +391,29 @@ TEST_CASE("ABT #2939: an unverified hFE is a primary rating: not recommended, ra
         CHECK(cs[0].value("mpn", "") == "BC846BLT1G");
         CHECK(cs[1].value("mpn", "") == "BSS64LT1G");
     }
+}
+
+// ABT #2975 (owner 2026-12-05). YAGEO 821KD10J (10 mm disc) states a 1355 V clamping voltage,
+// Littelfuse V07E510P (7 mm) one too, and neither states the test current. The row PASSED, so
+// the smaller disc read as clamping like the original. With no current on either side the
+// row is UNVERIFIED with a note, and the grade is not capped (note-only).
+TEST_CASE("ABT #2975: a varistor clamping voltage with no test current on either side is "
+          "unverified, noted, not capped",
+          "[qarlos-2975][crossref][varistor]") {
+    const json rows = rows_by_mpn(
+        kelvin::build_varistor_shard(fixture("qarlos_2975_varistor_clamp_basis.ndjson")));
+    REQUIRE(rows.size() == 2);
+    const json o = varistor_spec(rows.at("821KD10J"));
+    const json s = varistor_spec(rows.at("V07E510P"));
+    REQUIRE(o.at("clamping_voltage").is_number());
+    REQUIRE(s.at("clamping_voltage").is_number());
+    REQUIRE(o.at("clamping_current").is_null());
+    REQUIRE(s.at("clamping_current").is_null());
+    const json r = kelvin::crossref::cross_reference("varistor", o, json::array({s}));
+    const json* c = cand(r, "V07E510P");
+    REQUIRE(c != nullptr);
+    INFO(c->dump(1));
+    CHECK(verdict_of(*c, "clamping_voltage") == "unverified");
+    CHECK(verdict_of(*c, "clamping_voltage_basis") == "unverified");
+    CHECK(has_note(*c, "clamping voltage stated with no test current on either record"));
 }
