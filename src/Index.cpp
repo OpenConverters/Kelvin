@@ -203,6 +203,8 @@ constexpr char kCurveMagic[8] = {'K', 'E', 'L', 'V', 'C', 'R', 'V', '\1'};
 // part.qualification; ABT #2875), before v27 shipped.
 // v27 also carries a BJT's stated qualification (BjtRow.qualification; PEAS part.qualification;
 // ABT #2990), before v27 shipped.
+// v27 also carries an IGBT's turn-off energy (IgbtRow.eoff; SAS electrical.turnOffEnergy; owner
+// 2026-12-05, ABT #2958), appended to the IGBT row.
 constexpr uint32_t kFormatVersion = 27;
 
 // Identity of the code that produces rows, so a cached shard can be recognised as
@@ -577,6 +579,7 @@ void row_io(Ar& ar, IgbtRow& r) {
     ar.str(r.technology);
     ar.dbl(r.vce_sat_ic);  // v24
     ar.boolean(r.is_production);
+    ar.dbl(r.eoff);  // v27 (ABT #2958)
 }
 
 template <class Ar>

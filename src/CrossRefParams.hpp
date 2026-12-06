@@ -10,6 +10,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -796,6 +797,14 @@ inline const std::vector<ParamSpec>& params_for(const std::string& category) {
         {"vce_sat", D::Lower, 1.2, std::nullopt, false, false, nullptr},
         {"tj_max", D::Higher, 0.0, 0.0, false, false, nullptr},
         {"rth_jc", D::Lower, 1.25, std::nullopt, false, false, nullptr},
+        // Turn-off energy Eoff (owner 2026-12-05, ABT #2958): lower or equal passes, ANY higher
+        // value WARNs (no FAIL band: an infinite ceiling), the switching loss it adds is the
+        // application's to weigh. Stated by one record only -> UNVERIFIED with a note naming
+        // the stated value, no cap (CrossRef.hpp). SAS states no test conditions (Vce, Ic, Rg,
+        // Tj) for electrical.turnOffEnergy, so none can differ; the two figures are compared
+        // as stated.
+        {"eoff", D::Lower, std::numeric_limits<double>::infinity(), std::nullopt, false, false,
+         nullptr},
     };
     // A BJT (owner 2026-11-15), on the IGBT / MOSFET pattern: Vceo / Ic are critical_ratings
     // (CrossRef.hpp); the polarity is an identity like the MOSFET channel (an NPN is never a
@@ -1216,6 +1225,7 @@ inline std::string param_label(const std::string& key) {
         {"vz_tolerance_pct", "breakdown-voltage tolerance"},
         {"vce_sat", "collector-emitter saturation voltage"},
         {"rth_jc", "junction-to-case thermal resistance Rth(j-c)"},
+        {"eoff", "turn-off energy Eoff"},
         {"hfe_min", "minimum DC current gain (hFE)"},
         {"transition_frequency", "transition frequency (fT)"},
         {"max_continuous_dc_voltage", "maximum continuous DC voltage"},

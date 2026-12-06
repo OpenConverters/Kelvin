@@ -755,6 +755,10 @@ struct IgbtRow : RowBase {
     // A — the collector current Vce(sat) is stated at (electrical.collectorEmitterSaturationIc);
     // NaN when unstated. v24: the cross-reference compares two Vce(sat) only at one current.
     double vce_sat_ic = kNaN();
+    // J — the turn-off energy Eoff (electrical.turnOffEnergy; v27, owner 2026-12-05, ABT
+    // #2958). NaN when unstated. SAS states no test conditions (Vce, Ic, Rg, Tj) for it, so
+    // none is carried.
+    double eoff = kNaN();
     std::string technology;  // Si / SiC (part.technology)
     bool is_production = false;
     bool no_thermal() const { return !present(tj_max); }

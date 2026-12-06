@@ -2079,6 +2079,8 @@ std::optional<IgbtRow> extract_igbt(const json& env) {
     // The current Vce(sat) is stated at (v24). Unstated stays NaN: unknown, never 0.
     if (auto ic_sat = get_num(*refs->elec, "collectorEmitterSaturationIc"); pos(ic_sat))
         r.vce_sat_ic = *ic_sat;
+    // Turn-off energy (ABT #2958). Unstated stays NaN: unknown, never 0.
+    if (auto eoff = get_num(*refs->elec, "turnOffEnergy"); pos(eoff)) r.eoff = *eoff;
     r.technology = get_str(*refs->part, "technology").value_or("");
     auto st = get_str(*refs->mi, "status");
     r.is_production = st && *st == "production";

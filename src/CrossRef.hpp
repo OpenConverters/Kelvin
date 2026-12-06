@@ -362,6 +362,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
                     "electrical.collectorEmitterSaturationIc"};
         if (name == "tj_max") return {"thermal.junctionTemperatureMax"};
         if (name == "rth_jc") return {"thermal.thermalResistanceJunctionCase"};
+        if (name == "eoff") return {"electrical.turnOffEnergy"};
         if (name == "process") return {"part.technology"};
         return {};
     }
@@ -3624,6 +3625,33 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                             (o_has ? "the original only" : "the substitute only") +
                             " — whether the substitute runs its junction hotter at the same "
                             "loss is unknown; confirm it from both datasheets");
+        }
+        // IGBT turn-off energy (owner 2026-12-05, ABT #2958): a higher Eoff WARNs, one stated
+        // by one record only is UNVERIFIED; both say so in a note that names the stated values.
+        if (cat == "igbt" && spec.key == "eoff" && (verdict == UNVERIFIED || verdict == WARN)) {
+            const auto o_e = num(original, "eoff"), s_e = num(cand, "eoff");
+            char buf[400];
+            if (verdict == WARN && o_e && s_e)
+                std::snprintf(buf, sizeof buf,
+                              "turn-off energy Eoff %.3g mJ against the original's %.3g mJ "
+                              "(%+.0f %%) — more switching loss at the same frequency; confirm "
+                              "the converter's loss and thermal budget, and that both figures "
+                              "are at the same test conditions (Vce, Ic, Rg, Tj), from the "
+                              "datasheets",
+                              *s_e * 1e3, *o_e * 1e3, (*s_e / *o_e - 1.0) * 100.0);
+            else if (o_e)
+                std::snprintf(buf, sizeof buf,
+                              "turn-off energy Eoff stated by the original only (%.3g mJ) — the "
+                              "substitute's switching loss is unknown; confirm its Eoff at the "
+                              "original's test conditions from its datasheet",
+                              *o_e * 1e3);
+            else
+                std::snprintf(buf, sizeof buf,
+                              "turn-off energy Eoff stated by the substitute only (%.3g mJ) — "
+                              "the original's is not in its record; confirm both from the "
+                              "datasheets",
+                              *s_e * 1e3);
+            notes.push_back(buf);
         }
         if (timebase_tech_allowed && verdict == WARN) {
             const std::string o_t = str(original, "technology"), s_t = str(cand, "technology");

@@ -227,6 +227,7 @@ inline const FieldTable<IgbtRow>& fields<IgbtRow>() {
          {"rth_jc", &IgbtRow::rth_jc},
          {"tj_max", &IgbtRow::tj_max},
          {"vce_sat_ic", &IgbtRow::vce_sat_ic},
+         {"eoff", &IgbtRow::eoff},
          {"body_length", &IgbtRow::length_m},
          {"body_width", &IgbtRow::width_m},
          {"body_height", &IgbtRow::height_m}},
