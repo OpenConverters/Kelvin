@@ -714,7 +714,11 @@ _CANDIDATE_FIELDS = frozenset({
     "params", "notes", "margins", "row", "sortKey", "evidence", "record",
 })
 # Row keys that identify or locate a part rather than describing it — never spec columns.
-_ROW_INTERNALS = ("lineno", "line", "srcOffset", "srcLength")
+# orderCodes / matchedOrderCodes (shard v28) are the orderable codes the maker lists under the
+# part and the ones a browse matched; matchedBy / matchedOrderCode say how part_details
+# identified it (_exact_hits). Identity, not specs: they travel as `_`-keys on the candidate.
+_ROW_INTERNALS = ("lineno", "line", "srcOffset", "srcLength", "orderCodes", "matchedOrderCodes",
+                  "matchedBy", "matchedOrderCode")
 
 
 def _no_nulls(obj: dict) -> dict:
@@ -1442,12 +1446,40 @@ def search_parts(family: str, filters: dict | None = None, sort: dict | None = N
     }))
 
 
+# How a part_details exact hit identified its row (the candidate's `_match`). An enum, so a
+# caller branches on it and never on the text.
+MATCH_MPN = "mpn"
+MATCH_ORDER_CODE = "orderCode"
+
+
+def _exact_hits(rows: list[dict], wanted: str) -> list[dict]:
+    """The rows `wanted` names exactly: by MPN, or by one of the orderable codes the maker lists
+    under the part (shard v28 orderCodes). Case is ignored; punctuation is not, because a hyphen
+    can be identity (LM324N is an orderable code of LM324, LM324-N another device).
+
+    Every row that claims the key is returned: an MPN hit does not outrank a code hit, and two
+    parts listing the same code stay two answers (ambiguous, never one picked). Each hit is
+    tagged `matchedBy` (MATCH_MPN / MATCH_ORDER_CODE) and, for a code, `matchedOrderCode`, the
+    code as printed."""
+    want = wanted.strip().lower()
+    hits = []
+    for r in rows:
+        if (r.get("mpn") or "").lower() == want:
+            hits.append({**r, "matchedBy": MATCH_MPN})
+            continue
+        code = next((c for c in r.get("orderCodes") or [] if c.lower() == want), None)
+        if code is not None:
+            hits.append({**r, "matchedBy": MATCH_ORDER_CODE, "matchedOrderCode": code})
+    return hits
+
+
 @_sync_tool(
     annotations=_READ_NOTES,
     title="Look up one part",
     description=(
-        "One part by MPN: its extracted specs and, optionally, the full TAS catalogue record "
-        "behind them (datasheet URL, mechanical drawing, provenance)."
+        "One part by MPN, or by an orderable code its maker lists under it (the base part "
+        "comes back with the code that matched): its extracted specs and, optionally, the full "
+        "TAS catalogue record behind them (datasheet URL, mechanical drawing, provenance)."
     ),
     structured_output=False,
 )
@@ -1456,7 +1488,8 @@ def part_details(family: str, mpn: str, manufacturer: str | None = None,
     """One part, by MPN.
 
     Args:
-        mpn: the manufacturer part number (substring match; an exact hit wins).
+        mpn: the manufacturer part number, or one of the orderable codes the maker lists
+            under it (substring match; an exact hit on an MPN or a code wins).
         manufacturer: needed only when two vendors ship the same MPN string.
         include_record: include the raw TAS record, not just the extracted specs.
     """
@@ -1466,7 +1499,7 @@ def part_details(family: str, mpn: str, manufacturer: str | None = None,
     if manufacturer:
         want = manufacturer.strip().lower()
         rows = [r for r in rows if want in (r.get("manufacturer") or "").lower()]
-    exact = [r for r in rows if (r.get("mpn") or "").lower() == mpn.strip().lower()]
+    exact = _exact_hits(rows, mpn)
     rows = exact or rows
     if not rows:
         raise ValueError(
@@ -1477,7 +1510,10 @@ def part_details(family: str, mpn: str, manufacturer: str | None = None,
         # An ambiguous MPN is a short search, not a broken lookup — so it comes back as one,
         # with the same candidate type, instead of a bespoke {ambiguous: true} shape the
         # caller would have to learn.
-        listing = "\n".join(f"  {r['mpn']} — {r['manufacturer']}" for r in rows[:15])
+        listing = "\n".join(f"  {r['mpn']} — {r['manufacturer']}"
+                            + (f" (orderable code {r['matchedOrderCode']})"
+                               if r.get("matchedOrderCode") else "")
+                            for r in rows[:15])
         return _result(
             f"{len(rows)} {key}s match {mpn!r} — name the exact MPN (or the manufacturer):\n"
             + listing,
@@ -1496,7 +1532,9 @@ def part_details(family: str, mpn: str, manufacturer: str | None = None,
     specs = "\n".join(f"  {n}: {_eng(row.get(n))}" for n in numeric if row.get(n) is not None)
     cats = ", ".join(f"{n}={row[n]}" for n in kelvin.family_fields(key)["string"] if row.get(n))
     return _result(
-        f"{row['mpn']} ({row['manufacturer']}) — {key}\n{specs}"
+        f"{row['mpn']} ({row['manufacturer']}) — {key}"
+        + (f" (orderable code {row['matchedOrderCode']})" if row.get("matchedOrderCode") else "")
+        + f"\n{specs}"
         + (f"\n  {cats}" if cats else "")
         + (f"\n  case {row.get('caseCode')}" if row.get("caseCode") else "")
         + ("\n(the full TAS record is in the structured output)" if include_record else ""),

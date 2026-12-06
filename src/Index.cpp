@@ -215,7 +215,12 @@ constexpr char kCurveMagic[8] = {'K', 'E', 'L', 'V', 'C', 'R', 'V', '\1'};
 // AAS electrical.defaultOutputState; ABT #2932), in the same unreleased v27 revision.
 // v27 also carries the number of shutdown pins in a stated pinout (AnalogRow.shutdown_pins;
 // PEAS datasheetInfo.pinout; ABT #2949), in the same unreleased v27 revision.
-constexpr uint32_t kFormatVersion = 27;
+// v28 carries, on EVERY family's row, the orderable codes the maker lists under the part
+// (RowBase.order_codes; PEAS manufacturerInfo.orderableCodes[].code, exactly as printed; Alf
+// approved 2026-12-06, TAS docs/proposals/orderable_codes_2026-12-05). The browse mpn filter and
+// the MCP part_details find a part by one of its codes. Every v27 shard must be rebuilt and all
+// consumers (Kelvin web, Kirchhoff's deps/Kelvin, the MCPs) released together.
+constexpr uint32_t kFormatVersion = 28;
 
 // Identity of the code that produces rows, so a cached shard can be recognised as
 // having been built by a DIFFERENT extractor than the one running now (ABT #426).
@@ -449,6 +454,7 @@ void io_base(Ar& ar, RowBase& r) {
     ar.str(r.retraction_reason);         // v22
     ar.str(r.status);                    // v24 (owner 2026-11-15, every family)
     ar.boolean(r.provenance_inferred_only);  // v26 (owner 2026-11-29, ABT #2608)
+    ar.strvec(r.order_codes);                // v28 (Alf 2026-12-06, orderableCodes)
 }
 
 template <class Ar>

@@ -752,6 +752,31 @@ std::string normalize_ctas_topology(const std::string& name) {
     return out;
 }
 
+std::vector<std::string> read_orderable_codes(const json& mi, const std::string& mpn) {
+    using R = MalformedOrderableCodes::Reason;
+    std::vector<std::string> out;
+    const json* list = obj_get(mi, "orderableCodes");
+    if (!list) return out;  // the record lists no codes
+    if (!list->is_array())
+        throw MalformedOrderableCodes(R::NotAnArray, mpn, 0, "is not an array");
+    if (list->empty()) throw MalformedOrderableCodes(R::Empty, mpn, 0, "is an empty array");
+    out.reserve(list->size());
+    for (size_t i = 0; i < list->size(); ++i) {
+        const json& e = (*list)[i];
+        if (!e.is_object())
+            throw MalformedOrderableCodes(R::EntryNotAnObject, mpn, i, "is not an object");
+        const auto c = e.find("code");
+        if (c == e.end()) throw MalformedOrderableCodes(R::CodeMissing, mpn, i, "has no code");
+        if (!c->is_string())
+            throw MalformedOrderableCodes(R::CodeNotAString, mpn, i, "code is not a string");
+        const std::string& code = c->get_ref<const std::string&>();
+        if (code.find_first_not_of(" \t\r\n\v\f") == std::string::npos)
+            throw MalformedOrderableCodes(R::CodeBlank, mpn, i, "code is blank");
+        out.push_back(code);  // as printed: never trimmed, case-folded or de-hyphenated
+    }
+    return out;
+}
+
 std::optional<MosfetRow> extract_mosfet(const json& env) {
     const json* semi = obj_get(env, "semiconductor");
     if (!semi) return std::nullopt;
@@ -870,6 +895,7 @@ std::optional<MosfetRow> extract_mosfet(const json& env) {
 
     MosfetRow r;
     r.mpn = *mpn;
+    r.order_codes = read_orderable_codes(*mi, *mpn);  // v28
     r.manufacturer = *manuf;
     fill_dimensions(r, *di, *part);
     r.vds_rated = *vds;
@@ -1121,6 +1147,7 @@ std::optional<DiodeRow> extract_diode(const json& env) {
 
     DiodeRow r;
     r.mpn = *mpn;
+    r.order_codes = read_orderable_codes(*mi, *mpn);  // v28
     r.manufacturer = *manuf;
     fill_dimensions(r, *di, *part);
     r.vrrm_rated = *vrrm;
@@ -1589,6 +1616,7 @@ std::optional<CapacitorRow> extract_capacitor(const json& env) {
 
     CapacitorRow r;
     r.mpn = *mpn;
+    r.order_codes = read_orderable_codes(*mi, *mpn);  // v28
     r.manufacturer = *manuf;
     // An AXIAL body lies on the board with its axis parallel to it: CAS states its body as
     // dimensions.length (the axis, lead exit to lead exit) and dimensions.diameter, so the
@@ -1882,6 +1910,7 @@ std::optional<ResistorRow> extract_resistor(const json& env) {
 
     ResistorRow r;
     r.mpn = *mpn;
+    r.order_codes = read_orderable_codes(*mi, *mpn);  // v28
     r.manufacturer = get_str(*mi, "name").value_or("");
     // A resistor that states a diameter is an axial or MELF body, which lies on the board.
     fill_dimensions(r, *di, *part, /*lies_flat=*/true);
@@ -2008,6 +2037,7 @@ std::optional<ControllerRow> extract_controller(const json& env) {
 
     ControllerRow r;
     r.mpn = *mpn;
+    r.order_codes = read_orderable_codes(*mi, *mpn);  // v28
     r.manufacturer = *manuf;
     fill_dimensions(r, *ds, *part);
     r.status = get_str(*mi, "status").value_or("");  // "" = not stated (v24, every family)
@@ -2068,6 +2098,7 @@ std::optional<IgbtRow> extract_igbt(const json& env) {
     if (!pos(vces) || !pos(ic)) return std::nullopt;
     IgbtRow r;
     r.mpn = *mpn;
+    r.order_codes = read_orderable_codes(*refs->mi, *mpn);  // v28
     r.manufacturer = *manuf;
     const json* dinfo_dims = obj_get(*refs->mi, "datasheetInfo");
     if (dinfo_dims) fill_dimensions(r, *dinfo_dims, *refs->part);
@@ -2111,6 +2142,7 @@ std::optional<BjtRow> extract_bjt(const json& env) {
     if (!pos(vceo) || !pos(ic)) return std::nullopt;
     BjtRow r;
     r.mpn = *mpn;
+    r.order_codes = read_orderable_codes(*refs->mi, *mpn);  // v28
     r.manufacturer = *manuf;
     const json* dinfo_dims = obj_get(*refs->mi, "datasheetInfo");
     if (dinfo_dims) fill_dimensions(r, *dinfo_dims, *refs->part);
@@ -2193,6 +2225,7 @@ std::optional<VaristorRow> extract_varistor(const json& env) {
     if (!pos(vnom)) return std::nullopt;
     VaristorRow r;
     r.mpn = *mpn;
+    r.order_codes = read_orderable_codes(*mi, *mpn);  // v28
     r.manufacturer = *manuf;
     fill_dimensions(r, *di, *part);
     r.varistor_voltage = *vnom;
@@ -2612,6 +2645,7 @@ std::optional<MagneticRow> extract_magnetic(const json& env) {
 
     MagneticRow r;
     r.mpn = *mpn;
+    r.order_codes = read_orderable_codes(*mi, *mpn);  // v28
     r.manufacturer = *manuf;
     // MAS states the board attach as mechanical.mounting (the PEAS connectionType enum: smt /
     // tht / ...), a key fill_dimensions does not read: 9,083 magnetic records state it (survey
@@ -2928,6 +2962,7 @@ std::optional<AnalogRow> extract_analog(const json& env) {
 
     AnalogRow r;
     r.mpn = *mpn;
+    r.order_codes = read_orderable_codes(*node->mi, *mpn);  // v28
     r.manufacturer = *manuf;
     fill_dimensions(r, *di, *part);
     r.device_type = node->subtype;
@@ -3084,6 +3119,7 @@ std::optional<TimingRow> extract_timing(const json& env) {
 
     TimingRow r;
     r.mpn = *mpn;
+    r.order_codes = read_orderable_codes(*node->mi, *mpn);  // v28
     r.manufacturer = *manuf;
     fill_dimensions(r, *di, *part);
     r.device_type = node->subtype;
@@ -3148,6 +3184,7 @@ std::optional<ConnectorRow> extract_connector(const json& env) {
 
     ConnectorRow r;
     r.mpn = *mpn;
+    r.order_codes = read_orderable_codes(*mi, *mpn);  // v28
     r.manufacturer = *manuf;
     fill_dimensions(r, *di, *part);
 

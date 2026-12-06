@@ -110,17 +110,40 @@ def run(query, limit=10, data_dir=TAS):
             "samples": samples}
 
 
+def order_codes(mi):
+    """manufacturerInfo.orderableCodes[].code, exactly as printed and in record order (PEAS,
+    2026-12-06): the codes the maker lists under this part. [] when the record lists none.
+    A malformed list raises: a sample is never reported from half a list."""
+    codes = mi.get("orderableCodes")
+    if codes is None:
+        return []
+    if not isinstance(codes, list) or not codes:
+        raise ValueError(f"{mi.get('reference')}: manufacturerInfo.orderableCodes is not a "
+                         f"non-empty array")
+    out = []
+    for i, e in enumerate(codes):
+        code = e.get("code") if isinstance(e, dict) else None
+        if not isinstance(code, str) or not code.strip():
+            raise ValueError(f"{mi.get('reference')}: manufacturerInfo.orderableCodes[{i}] "
+                             f"has no code")
+        out.append(code)
+    return out
+
+
 def _ref(rec):
-    """'<vendor>/<part number>' for a sample line. Not every catalogue fills
-    manufacturerInfo.reference, so fall back to the datasheet part number rather than
-    printing a list of 'Vendor/None' that identifies nothing."""
+    """'<vendor>/<part number>' for a sample line, with the part's orderable codes after it
+    when the record lists any ('TI/LM324 [LM324N, LM324DR]'), so a population sample names
+    every code a defect reaches. Not every catalogue fills manufacturerInfo.reference, so fall
+    back to the datasheet part number rather than printing a list of 'Vendor/None' that
+    identifies nothing."""
     for _ in range(3):
         if isinstance(rec, dict) and "manufacturerInfo" in rec:
             mi = rec["manufacturerInfo"]
             pn = (mi.get("reference")
                   or dig(mi, "datasheetInfo.part.partNumber")
                   or mi.get("orderCode") or "?")
-            return f"{mi.get('name')}/{pn}"
+            codes = order_codes(mi)
+            return f"{mi.get('name')}/{pn}" + (f" [{', '.join(codes)}]" if codes else "")
         if isinstance(rec, dict) and rec:
             rec = next(iter(rec.values()))
         else:

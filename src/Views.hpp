@@ -5,7 +5,9 @@
 // These are the SINGLE extraction point shared by the streaming path and the index builder,
 // so the two agree by construction (the [equiv] test guards it).
 #pragma once
+#include <cstddef>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -91,6 +93,37 @@ struct ResistorFunction {
 };
 ResistorFunction resistor_function_class(const std::string& technology,
                                          const std::vector<std::string>& class_texts);
+
+// A manufacturerInfo.orderableCodes list that does not have the PEAS shape (an array of at
+// least one object, each with a non-blank string `code`). Thrown by every extractor, so the
+// index build stops on it: a malformed list is never skipped and never read in part.
+// Callers branch on `reason`, never on the message.
+struct MalformedOrderableCodes : std::runtime_error {
+    enum class Reason {
+        NotAnArray,        // orderableCodes is not an array
+        Empty,             // an empty array (PEAS minItems 1)
+        EntryNotAnObject,  // an entry is not an object
+        CodeMissing,       // an entry has no `code`
+        CodeNotAString,    // `code` is not a string
+        CodeBlank,         // `code` holds no non-space character (PEAS pattern \S)
+    };
+    Reason reason;
+    std::string mpn;   // the record's MPN
+    size_t index = 0;  // the offending entry (0 for NotAnArray / Empty)
+    MalformedOrderableCodes(Reason r, std::string m, size_t i, const std::string& what)
+        : std::runtime_error(m + ": manufacturerInfo.orderableCodes" +
+                             (r == Reason::NotAnArray || r == Reason::Empty
+                                  ? std::string()
+                                  : "[" + std::to_string(i) + "]") +
+                             " " + what),
+          reason(r), mpn(std::move(m)), index(i) {}
+};
+
+// manufacturerInfo.orderableCodes[].code of one record, as printed and in record order (RowBase
+// order_codes, v28). Empty when the record states no list; throws MalformedOrderableCodes on a
+// malformed one.
+std::vector<std::string> read_orderable_codes(const json& manufacturer_info,
+                                              const std::string& mpn);
 
 // Extractors. Locator fields (lineno/src_offset/src_length) are left default; the caller sets them.
 std::optional<MosfetRow> extract_mosfet(const json& env);

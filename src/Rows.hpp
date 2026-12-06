@@ -372,6 +372,13 @@ struct RowBase {
     // keeps it as one more UNVERIFIED item. is_production (status == "production") cannot tell
     // those two apart.
     std::string status;
+    // v28 (Alf 2026-12-06, PEAS manufacturerInfo.orderableCodes) — every orderable code the
+    // maker lists under this part, other than the MPN, EXACTLY as printed and in record order:
+    // a hyphen can be identity (TI's LM324N is an orderable code of LM324, while LM324-N is
+    // another device), so nothing here is normalised. Empty when the record states none;
+    // never derived from the MPN. read_orderable_codes (Views.hpp) fills it and throws a
+    // typed MalformedOrderableCodes on a malformed list.
+    std::vector<std::string> order_codes;
 };
 
 struct MosfetRow : RowBase {

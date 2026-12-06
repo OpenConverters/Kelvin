@@ -10,6 +10,7 @@
 // Query (all keys optional):
 //   { "filters": { "<numField>": {"min":x,"max":y}, "<strField>": ["v1","v2"],
 //                  "<boolField>": true, "mpn": "substr" },
+//     ("mpn" matches the MPN or any of the row's orderable codes, v28)
 //     "sort": {"field": "<numField>|mpn|manufacturer|lineno", "dir": "asc"|"desc"}
 //          or {"field": "random", "seed": <integer>}
 //          or {"field": "<numField>", "near": <positive number>},
@@ -36,7 +37,7 @@
 //
 // Result:
 //   { "family", "rowCount", "total", "rows": [ {mpn, manufacturer, lineno, srcOffset,
-//     srcLength, <fields...>} ], and with withFacets: "facets": { "<strField>":
+//     srcLength, orderCodes?, matchedOrderCodes?, <fields...>} ], and with withFacets: "facets": { "<strField>":
 //     {"values": [[value,count]...], "omitted": N}, ... }, "ranges": { "<numField>":
 //     {"min", "max", "present"} } }
 #pragma once
@@ -802,10 +803,27 @@ struct Skip {
     size_t index = 0;
 };
 
+// The row's orderable codes (v28, RowBase.order_codes) that contain the lowercased `substr`,
+// compared case-insensitively like the MPN, punctuation kept: as printed, in record order.
+inline std::vector<std::string> order_codes_containing(const std::vector<std::string>& codes,
+                                                       const std::string& substr) {
+    std::vector<std::string> hit;
+    for (const auto& c : codes)
+        if (lower(c).find(substr) != std::string::npos) hit.push_back(c);
+    return hit;
+}
+
 template <class Row>
 bool matches(const Row& row, const FieldTable<Row>& t, const Query<Row>& q, const Skip& skip) {
+    // The mpn filter finds a part by its MPN or by one of the orderable codes its maker lists
+    // under it (v28): the base part is the row, and the row says which code matched.
     if (!q.mpn_substr.empty()) {
-        if (lower(row.mpn).find(q.mpn_substr) == std::string::npos) return false;
+        if (lower(row.mpn).find(q.mpn_substr) == std::string::npos) {
+            bool code_hit = false;
+            for (const auto& c : row.order_codes)
+                if (lower(c).find(q.mpn_substr) != std::string::npos) { code_hit = true; break; }
+            if (!code_hit) return false;
+        }
     }
     if (!(skip.kind == 3) && !q.manufacturers.empty()) {
         bool any = false;
@@ -965,6 +983,16 @@ json browse_rows(const Shard<Row>& shard, const json& query) {
         // The reason, for a per-field and for a whole-record retraction alike.
         if (!r.retraction_reason.empty()) o["provenanceRetractionReason"] = r.retraction_reason;
     if (r.box_axes_ambiguous) o["boxAxesAmbiguous"] = true;       // v20, see RowBase
+        // v28: the orderable codes the maker lists under this part, as printed; absent when
+        // the record lists none. Under an mpn filter, matchedOrderCodes names the codes that
+        // contain it (absent when none does): the row is the base part either way.
+        if (!r.order_codes.empty()) {
+            o["orderCodes"] = r.order_codes;
+            if (!q.mpn_substr.empty()) {
+                auto hit = detail::order_codes_containing(r.order_codes, q.mpn_substr);
+                if (!hit.empty()) o["matchedOrderCodes"] = std::move(hit);
+            }
+        }
         // manufacturerInfo.status as stated, null when the record states none (v24, owner
         // 2026-11-15): the cross-reference tells "status not stated" from a stated
         // non-production status, which is_production cannot. Not "status": that name is the
