@@ -886,10 +886,31 @@ inline bool names_sot227(const std::string& upper_package) {
     return upper_package.find("SOT-227") != std::string::npos ||
            upper_package.find("SOT227") != std::string::npos;
 }
+// Two NXP / Philips "SOT" outline numbers are through-hole power packages, not the SMD outlines
+// the "SOT" token stands for: SOT-93 (the 3-lead TO-218 class body, 82 BJT records, Bourns
+// BUV48 / TIP35 / TIP36) and SOT-32 (the TO-126 outline; owner 2026-11-21, A10, folded it into
+// the TO-126 identity group, 26 BJT records, ST BD135-BD140). Read as SMD, Bourns BUV48
+// "SOT-93" was "substitute: smd" in the mount note against onsemi NJL3281DG (ABT #2936), and a
+// stated-tht TO-218 / TO-126 original would reject it as a different board process. Matched
+// as a WHOLE outline name only: "SOT-323" (SC-70) and "SOT-93x" are not "SOT-32" / "SOT-93".
+inline bool names_through_hole_sot(const std::string& upper_package) {
+    const std::string& p = upper_package;
+    auto alnum = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0; };
+    for (const char* name : {"SOT-93", "SOT93", "SOT-32", "SOT32"}) {
+        const std::string n(name);
+        for (std::size_t at = p.find(n); at != std::string::npos; at = p.find(n, at + 1)) {
+            if (at > 0 && alnum(p[at - 1])) continue;
+            if (at + n.size() < p.size() && alnum(p[at + n.size()])) continue;
+            return true;
+        }
+    }
+    return false;
+}
 inline bool is_smd(const std::string& package) {
     if (wide_terminal_chip_code(package)) return true;
     const std::string p = dims_detail::upper(package);
     if (names_sot227(p)) return false;
+    if (names_through_hole_sot(p)) return false;
     for (const auto& tok : smd_tokens())
         if (p.find(tok) != std::string::npos) return true;
     return package_says_smd_word(p);
@@ -897,6 +918,7 @@ inline bool is_smd(const std::string& package) {
 
 inline bool is_leaded(const std::string& package) {
     const std::string p = dims_detail::upper(package);
+    if (names_through_hole_sot(p)) return true;
     for (const auto& tok : leaded_tokens())
         if (p.find(tok) != std::string::npos) return true;
     return false;

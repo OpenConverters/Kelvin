@@ -1,4 +1,4 @@
-// Footprint, case and package fixes from Qarlos round 38 (Kelvin v27 e20d913; ABT #2922 / #2923, #2954, #2957).
+// Footprint, case and package fixes from Qarlos round 38 (Kelvin v27 e20d913; ABT #2922 / #2923, #2954, #2957, #2936).
 // Every case runs on REAL catalogue records, copied verbatim from the
 // 2026-12-05 public data into tests/fixtures/qarlos_29xx_*.ndjson, indexed by the real shard
 // builder, read back through browse_rows (the row the web receives), turned into the ranker
@@ -132,6 +132,28 @@ json igbt_spec(const json& r) {
     return s;
 }
 
+// web/src/crossref.js XREF bjt spec().
+json bjt_spec(const json& r) {
+    json s = base(r);
+    s["vceo"] = num_at(r, "vceo_rated");
+    s["ic"] = num_at(r, "ic_continuous");
+    s["hfe_min"] = num_at(r, "hfe_min");
+    s["hfe_ic"] = num_at(r, "hfe_ic");
+    s["transition_frequency"] = num_at(r, "transition_frequency");
+    s["power_dissipation"] = num_at(r, "power_dissipation");
+    s["polarity"] = str_or_null(r, "polarity");
+    s["vce_sat"] = num_at(r, "vce_sat");
+    s["vce_sat_ic"] = num_at(r, "vce_sat_ic");
+    s["tj_max"] = raw(r, "tj_max");
+    s["technology"] = r.value("technology", "");
+    s["prebiased"] = r.contains("prebiased") && r["prebiased"].is_boolean() ? r["prebiased"]
+                                                                           : json(nullptr);
+    s["bias_r1"] = num_at(r, "bias_r1");
+    s["bias_r2"] = num_at(r, "bias_r2");
+    s["bias_r2_open"] = r.value("bias_r2_open", false) == true;
+    return s;
+}
+
 template <class Shard>
 json rows_by_mpn(const Shard& sh) {
     json m = json::object();
@@ -261,4 +283,46 @@ TEST_CASE("ABT #2957: TO-263AA is the D2PAK / TO-263 outline",
     CHECK(c.value("footprint", "") != "different_case");
     CHECK(verdict_of(c, "footprint") != "warn");
     CHECK_FALSE(has_note(c, "different package/case"));
+}
+// ABT #2936: Bourns BUV48 / TIP35A state case "SOT-93", the through-hole TO-218 class body, and
+// ST BD139-16 "SOT-32" (the TO-126 outline); the "SOT" token made them SMD. "SOT-323" stays SMD.
+TEST_CASE("ABT #2936: SOT-93 and SOT-32 are through-hole outlines, not SMD",
+          "[qarlos][crossref][bjt][mount][abt2936]") {
+    using kelvin::crossref::mount_class;
+    CHECK(mount_class("", "SOT-93") == "leaded");
+    CHECK(mount_class("", "SOT-32") == "leaded");
+    CHECK(mount_class("", "SOT-323") == "smd");
+    CHECK(mount_class("", "SOT-323 (SC-70)") == "smd");
+    CHECK(mount_class("", "SOT-23") == "smd");
+
+    const json rows =
+        rows_by_mpn(kelvin::build_bjt_shard(fixture("qarlos_2936_bjt_sot_through_hole.ndjson")));
+    REQUIRE(rows.size() == 6);
+    REQUIRE(rows.at("BUV48").value("caseCode", "") == "SOT-93");
+    REQUIRE(rows.at("TIP35A").value("caseCode", "") == "SOT-93");
+    REQUIRE(rows.at("TIP35C").value("caseCode", "") == "TO-218");
+    REQUIRE(rows.at("BD139-16").value("caseCode", "") == "SOT-32");
+    REQUIRE(rows.at("BD139-10").value("caseCode", "") == "TO-126");
+
+    // The ticket's pair: the mount note no longer calls BUV48 SMD.
+    {
+        const json r = kelvin::crossref::cross_reference(
+            "bjt", bjt_spec(rows.at("NJL3281DG")), json::array({bjt_spec(rows.at("BUV48"))}));
+        const json& c = only_cand(r, "BUV48");
+        INFO(notes_of(c));
+        CHECK_FALSE(has_note(c, "substitute: smd"));
+    }
+    // A stated-tht TO-218 original against a SOT-93 and a TO-126 one against a SOT-32: the same
+    // through-hole board process, never an established mount mismatch.
+    const std::pair<const char*, const char*> pairs[] = {{"TIP35C", "TIP35A"},
+                                                         {"BD139-10", "BD139-16"}};
+    for (const auto& [o, s] : pairs) {
+        REQUIRE(rows.at(o).value("mount", "") == "tht");
+        const json r = kelvin::crossref::cross_reference(
+            "bjt", bjt_spec(rows.at(o)), json::array({bjt_spec(rows.at(s))}));
+        const json& c = only_cand(r, s);
+        INFO(o << " -> " << s << " " << notes_of(c));
+        CHECK(verdict_of(c, "mounting") != "fail");
+        CHECK_FALSE(has_note(c, "smd"));
+    }
 }

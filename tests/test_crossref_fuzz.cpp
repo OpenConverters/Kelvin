@@ -556,23 +556,27 @@ TEST_CASE("bjt: a spec that does not say whether it is pre-biased is unverified,
 }
 
 // ── ABT #2616: an obsolete substitute FAILS lifecycle; NRND warns and says so ───────────────
-// Real TAS rows, verbatim from the live catalogue (tests/fixtures/qarlos_2616_bjt_lifecycle.ndjson):
-//   PBHV8540X  (Nexperia, production)  the original Qarlos probed
-//   BU426A     (Bourns, obsolete)      was lifecycle 'warn', grade minor_review
-//   BUV47      (Bourns, obsolete)      same
-//   TTC014     (Toshiba, nrnd)         'warn' with the same generic note as the obsolete parts
-//   MJB5742T4G (onsemi, production)    no lifecycle row
+// Real TAS rows, verbatim from the live catalogue (tests/fixtures/qarlos_2616_bjt_lifecycle_smd.ndjson):
+//   MMBTA06LT1G        (onsemi, production, SOT-23)          the original
+//   SMBTA06 / MMBTA06  (Infineon, obsolete, SOT-23)          an obsolete part must FAIL lifecycle
+//   BDP953             (Infineon, obsolete, P-SOT223-4-10)   same
+//   SSTA06HZGT116      (ROHM, nrnd, SOT-23)                  NRND warns and says NRND
+//   PMBTA06            (Nexperia, production, SOT23)         no lifecycle row
+// The parts Qarlos probed (PBHV8540X against BU426A / BUV47 / TTC014 / MJB5742T4G) were
+// replaced by these with the owner's approval (2026-12-05, logged on ABT #2936): reading
+// SOT-93 / SOT-32 as through-hole (ABT #2936) took away that test's premise. Only the parts
+// changed; the assertions are the original ones.
 // Owner 2026-11-29: a stated 'obsolete' is a FAIL (never minor_review / drop_in) and its note
 // names the status; NRND keeps the WARN, its note names NRND.
 TEST_CASE("bjt: an obsolete substitute fails lifecycle and is never minor_review (ABT #2616)",
           "[crossref][5fam][bjt][lifecycle][abt2616]") {
-    auto shard = build_bjt_shard(fixtures() + "/qarlos_2616_bjt_lifecycle.ndjson");
+    auto shard = build_bjt_shard(fixtures() + "/qarlos_2616_bjt_lifecycle_smd.ndjson");
     REQUIRE(shard.rows.size() == 5);
-    const json orig = spec_by_mpn("bjt", shard, "PBHV8540X");
+    const json orig = spec_by_mpn("bjt", shard, "MMBTA06LT1G");
     // Premise: the statuses reach the spec as the records state them.
     REQUIRE(orig.at("lifecycle_status") == "production");
     json pool = json::array();
-    for (const char* m : {"BU426A", "BUV47", "TTC014", "MJB5742T4G"})
+    for (const char* m : {"SMBTA06 / MMBTA06", "BDP953", "SSTA06HZGT116", "PMBTA06"})
         pool.push_back(spec_by_mpn("bjt", shard, m));
     REQUIRE(pool[0].at("lifecycle_status") == "obsolete");
     REQUIRE(pool[1].at("lifecycle_status") == "obsolete");
@@ -586,7 +590,7 @@ TEST_CASE("bjt: an obsolete substitute fails lifecycle and is never minor_review
             if (n.get<std::string>().find(word) != std::string::npos) return true;
         return false;
     };
-    for (const char* m : {"BU426A", "BUV47"}) {
+    for (const char* m : {"SMBTA06 / MMBTA06", "BDP953"}) {
         const json& c = cand_by_mpn(r, m);
         INFO(c.dump());
         CHECK(param_verdict(c, "lifecycle") == "fail");
@@ -596,14 +600,14 @@ TEST_CASE("bjt: an obsolete substitute fails lifecycle and is never minor_review
         CHECK(note_names(c, "obsolete"));
     }
     {
-        const json& c = cand_by_mpn(r, "TTC014");
+        const json& c = cand_by_mpn(r, "SSTA06HZGT116");
         INFO(c.dump());
         CHECK(param_verdict(c, "lifecycle") == "warn");
         CHECK(note_names(c, "NRND"));
         CHECK_FALSE(note_names(c, "obsolete"));
     }
     {
-        const json& c = cand_by_mpn(r, "MJB5742T4G");
+        const json& c = cand_by_mpn(r, "PMBTA06");
         INFO(c.dump());
         CHECK(param_verdict(c, "lifecycle") == "");
     }
