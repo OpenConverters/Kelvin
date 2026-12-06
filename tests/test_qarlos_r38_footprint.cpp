@@ -1,4 +1,4 @@
-// Footprint, case and package fixes from Qarlos round 38 (Kelvin v27 e20d913; ABT #2922 / #2923).
+// Footprint, case and package fixes from Qarlos round 38 (Kelvin v27 e20d913; ABT #2922 / #2923, #2954).
 // Every case runs on REAL catalogue records, copied verbatim from the
 // 2026-12-05 public data into tests/fixtures/qarlos_29xx_*.ndjson, indexed by the real shard
 // builder, read back through browse_rows (the row the web receives), turned into the ranker
@@ -84,6 +84,41 @@ json timing_spec(const json& r) {
     return s;
 }
 
+// web/src/crossref.js XREF diode spec().
+json diode_spec(const json& r) {
+    json s = base(r);
+    s["vrrm"] = num_at(r, "vrrm_rated");
+    s["if_avg"] = num_at(r, "if_avg_rated");
+    s["vf"] = num_at(r, "vf_typ");
+    s["power_dissipation"] = num_at(r, "power_dissipation");
+    s["qrr"] = raw(r, "qrr");
+    s["trr"] = raw(r, "trr");
+    s["technology"] = r.value("technology", "");
+    s["die_configuration"] = str_or_null(r, "die_configuration");
+    s["internal_connection"] = str_or_null(r, "internal_connection");
+    s["number_of_elements"] = num_at(r, "number_of_elements");
+    s["vz_min_V"] = num_at(r, "vz_min");
+    s["vz_max_V"] = num_at(r, "vz_max");
+    s["vz_tolerance_pct"] = r.contains("vz_tolerance") && r["vz_tolerance"].is_number()
+                                ? json(r["vz_tolerance"].get<double>() * 100)
+                                : json(nullptr);
+    for (const char* k : {"clamping_voltage", "clamping_current", "peak_pulse_power",
+                          "peak_pulse_current", "junction_capacitance"})
+        s[k] = num_at(r, k);
+    s["junction_capacitance_vr"] = raw(r, "junction_capacitance_vr");
+    s["vf_test_current"] = num_at(r, "vf_test_current");
+    for (const char* k : {"vf_curve", "ir_curve", "cj_curve"}) s[k] = raw(r, k);
+    for (const char* k : {"clamping_waveform", "peak_pulse_power_waveform",
+                          "peak_pulse_current_waveform"})
+        s[k] = r.value(k, "");
+    s["tvs_polarity"] = str_or_null(r, "tvs_polarity");
+    s["vz_test_current"] = num_at(r, "vz_test_current");
+    s["surge_current"] = num_at(r, "surge_current");
+    s["tj_max"] = raw(r, "tj_max");
+    s["qualification"] = r.value("qualification", "");
+    return s;
+}
+
 template <class Shard>
 json rows_by_mpn(const Shard& sh) {
     json m = json::object();
@@ -155,4 +190,38 @@ TEST_CASE("ABT #2922: a 2520 case against an original stating only a 2.0 x 1.6 m
     INFO(notes_of(c));
     CHECK(c.value("footprint", "") != "different_case");
     CHECK(has_note(c, "names the 2016 body and the original's record states that body"));
+}
+
+// ABT #2954: Bourns CD1005-Z3 states case "1005", which the Bourns CD0603/1005-Z datasheet prints
+// as "1005(2512)", 2.4-2.6 x 1.1-1.3 mm. It was read as the metric 1005 chip (1.0 x 0.5 mm), and
+// BZX384C3V0 (SOD-323, 1.7 x 1.25 mm table outline) was failed as "4.25x larger".
+TEST_CASE("ABT #2954: a diode's bare 1005 case is not read as the metric 1005 chip",
+          "[qarlos][crossref][diode][footprint][abt2954]") {
+    using kelvin::crossref::resolve_dimensions;
+    CHECK_FALSE(resolve_dimensions("1005", "diode").has_value());
+    // The imperial reading of the diode chip codes, and the metric reading elsewhere, stay.
+    REQUIRE(resolve_dimensions("0603", "diode").has_value());
+    CHECK(std::fabs(*resolve_dimensions("0603", "diode")->length - 1.6e-3) < 1e-9);
+    REQUIRE(resolve_dimensions("1005", "capacitor").has_value());
+    CHECK(std::fabs(*resolve_dimensions("1005", "capacitor")->length - 1.0e-3) < 1e-9);
+
+    const json rows =
+        rows_by_mpn(kelvin::build_diode_shard(fixture("qarlos_2954_diode_bourns_1005.ndjson")));
+    REQUIRE(rows.size() == 3);
+    REQUIRE(rows.at("CD1005-Z3").value("caseCode", "") == "1005");
+    REQUIRE(rows.at("CD1005-Z3")["lengthM"].is_null());
+    REQUIRE(rows.at("BZX384C3V0").value("caseCode", "") == "SOD-323");
+    const json r = kelvin::crossref::cross_reference(
+        "diode", diode_spec(rows.at("CD1005-Z3")),
+        json::array({diode_spec(rows.at("BZX384C3V0")), diode_spec(rows.at("CD0603-Z3"))}));
+    const json& c = only_cand(r, "BZX384C3V0");
+    INFO(notes_of(c));
+    CHECK_FALSE(has_note(c, "1 x 0.5 mm"));
+    CHECK_FALSE(has_note(c, "footprint area"));
+    CHECK(verdict_of(c, "footprint") != "fail");
+    CHECK(c.value("footprint", "") == "different_case");
+    // The Bourns 0603 sibling is still a different, sized case.
+    const json& s = only_cand(r, "CD0603-Z3");
+    INFO(notes_of(s));
+    CHECK(s.value("footprint", "") == "different_case");
 }

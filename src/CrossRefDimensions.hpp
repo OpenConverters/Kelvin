@@ -565,9 +565,19 @@ inline std::optional<Dims> resolve_dimensions(const std::string& case_code,
             if (side >= 0.5 && side <= 30 && hgt >= 0.3 && hgt <= 25)
                 return to_metres(LWH{side, side, hgt});
         }
-        // 4c) Metric chip code.
-        auto met = chip_metric().find(code);
-        if (met != chip_metric().end()) return to_metres(met->second);
+        // 4c) Metric chip code — never for a diode (ABT #2954). The diode catalogue's bare
+        //     four-digit cases are Bourns chip-diode sizes in the IMPERIAL scheme (0402, 0603,
+        //     0805, 1206, 1005, 1607, 2320; Taiwan Semiconductor's 0603 / 0805): its 45
+        //     CD1005-Z records state "1005", which the Bourns CD0603/1005-Z datasheet prints as
+        //     "1005(2512)", a 2.40-2.60 x 1.10-1.30 mm body, and this step read it as the
+        //     metric 1005 (1.0 x 0.5 mm): CD1005-Z3 against BZX384C3V0 (SOD-323) was given a
+        //     1 x 0.5 mm land and a "4.25x larger" area FAIL. No diode record states a metric
+        //     chip code, so the metric reading is a guess here; the body stays unresolved
+        //     (footprint UNVERIFIED unless the case strings decide it), never a wrong size.
+        if (cat != "diode") {
+            auto met = chip_metric().find(code);
+            if (met != chip_metric().end()) return to_metres(met->second);
+        }
         // 4d) Tantalum metric footprint, with optional "-NN" height suffix.
         if (cat == "capacitor") {
             auto tan = tantalum_metric().find(code);
