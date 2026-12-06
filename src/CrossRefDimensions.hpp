@@ -1596,6 +1596,14 @@ struct TimingNamedOutline {
     int terminals;
     double length_mm, width_mm;  // the standard outline's approximate body, not a record's
 };
+// A record that states only its length and width, against a side whose case string names a
+// standard holder outline (timing_named_outline), is a DIFFERENT case only when its stated
+// body is more than this factor smaller or larger than the outline's approximate body on
+// either (sorted) axis (ABT #2986, decided 2026-12-05, modelled on kMagneticCodeBodyBand).
+// Inside the band nothing is established either way: UNVERIFIED, never 'fits'. The outline's
+// body is a standard approximate size, so kTimingBodyTolMm (0.2 mm) does not apply: it would
+// call a real 11.4 x 4.7 mm HC-49/US record a different case from the 11 x 4.7 mm outline.
+inline constexpr double kTimingOutlineBodyBand = 1.5;
 inline std::optional<TimingNamedOutline> timing_named_outline(const std::string& code) {
     static const std::regex hc49(
         R"(^\s*HC-?49\s*/?\s*(US|U)(\s+SMD)?(\s+\d+(\.\d+)?\s*mm\s+Height)?\s*$)",

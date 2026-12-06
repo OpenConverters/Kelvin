@@ -1,4 +1,4 @@
-// Footprint, case and package fixes from Qarlos round 38 (Kelvin v27 e20d913; ABT #2922 / #2923, #2954, #2957, #2936).
+// Footprint, case and package fixes from Qarlos round 38 (Kelvin v27 e20d913; ABT #2922 / #2923, #2954, #2957, #2936, #2986).
 // Every case runs on REAL catalogue records, copied verbatim from the
 // 2026-12-05 public data into tests/fixtures/qarlos_29xx_*.ndjson, indexed by the real shard
 // builder, read back through browse_rows (the row the web receives), turned into the ranker
@@ -325,4 +325,66 @@ TEST_CASE("ABT #2936: SOT-93 and SOT-32 are through-hole outlines, not SMD",
         CHECK(verdict_of(c, "mounting") != "fail");
         CHECK_FALSE(has_note(c, "smd"));
     }
+}
+
+// ABT #2986: Suntsu SXT21418FB07-24.000M states no case string, only a 2.0 x 1.6 mm body.
+// Abracon ABLS-24.000MHZ-D-R60-1-W-T states "HC-49/US SMD 4.5mm Height" and no dimensions: its
+// case names the HC-49/US holder outline (about 11 x 4.7 mm), which the original's stated body
+// is far outside, yet it came back minor_review with the footprint only 'unknown'. Decided
+// 2026-12-05: outside a 1.5x band on either axis of the outline's body it is a different case;
+// inside the band it stays unverified. Control: CTS ATS240 (no case string, a stated
+// 10.85 x 4.5 mm HC-49/US-sized body) is inside the band and is not called a different case.
+TEST_CASE("ABT #2986: a named HC-49/US outline against an original stating only a 2.0 x 1.6 mm "
+          "body is a different case",
+          "[qarlos][crossref][timing][footprint][abt2986]") {
+    const json rows = rows_by_mpn(
+        kelvin::build_timing_shard(fixture("qarlos_2986_timing_named_outline_vs_dims.ndjson")));
+    REQUIRE(rows.size() == 3);
+    // Premise: the original and the control state no case string, only a length and width.
+    REQUIRE(rows.at("SXT21418FB07-24.000M").value("caseCode", "") == "");
+    REQUIRE(rows.at("SXT21418FB07-24.000M").value("lengthM", 0.0) == 0.002);
+    REQUIRE(rows.at("SXT21418FB07-24.000M").value("widthM", 0.0) == 0.0016);
+    REQUIRE(rows.at("ATS240").value("caseCode", "") == "");
+    REQUIRE(rows.at("ATS240").value("lengthM", 0.0) == 0.01085);
+    REQUIRE(rows.at("ATS240").value("widthM", 0.0) == 0.0045);
+    // The substitute names the HC-49/US outline and states no dimensions.
+    const char* hc49 = "ABLS-24.000MHZ-D-R60-1-W-T";
+    REQUIRE(rows.at(hc49).value("caseCode", "") == "HC-49/US SMD 4.5mm Height");
+    REQUIRE(rows.at(hc49)["lengthM"].is_null());
+    REQUIRE(kelvin::crossref::timing_named_outline("HC-49/US SMD 4.5mm Height"));
+
+    const json r = kelvin::crossref::cross_reference(
+        "timeBase", timing_spec(rows.at("SXT21418FB07-24.000M")),
+        json::array({timing_spec(rows.at(hc49))}));
+    const json& c = only_cand(r, hc49);
+    INFO(notes_of(c));
+    CHECK(c.value("footprint", "") == "different_case");
+    CHECK(verdict_of(c, "footprint") == "warn");
+    // An established land-pattern change: the footprint WARN plus
+    // kEstablishedFootprintMismatchPenalty, never a clean drop-in.
+    CHECK(c.value("grade", "") != "drop_in");
+    CHECK(has_note(c, "different package/case (no case stated -> HC-49/US SMD 4.5mm Height)"));
+    CHECK(has_note(c, "the substitute's case names the HC-49/US, a 2-lead crystal holder of "
+                      "about 11 x 4.7 mm"));
+    CHECK(has_note(c, "the original's record states 2 x 1.6 mm"));
+    CHECK_FALSE(has_note(c, "mechanical dimensions unavailable"));
+
+    // The mirror image: the HC-49/US part as the original, the 2.0 x 1.6 mm part as the
+    // substitute.
+    const json m = kelvin::crossref::cross_reference(
+        "timeBase", timing_spec(rows.at(hc49)),
+        json::array({timing_spec(rows.at("SXT21418FB07-24.000M"))}));
+    const json& mc = only_cand(m, "SXT21418FB07-24.000M");
+    INFO(notes_of(mc));
+    CHECK(mc.value("footprint", "") == "different_case");
+    CHECK(has_note(mc, "the original's case names the HC-49/US"));
+    CHECK(has_note(mc, "the substitute's record states 2 x 1.6 mm"));
+
+    // Control: an HC-49/US-sized original (inside the band) is not a different case.
+    const json same = kelvin::crossref::cross_reference(
+        "timeBase", timing_spec(rows.at("ATS240")), json::array({timing_spec(rows.at(hc49))}));
+    const json& sc = only_cand(same, hc49);
+    INFO(notes_of(sc));
+    CHECK(sc.value("footprint", "") != "different_case");
+    CHECK_FALSE(has_note(sc, "different package/case"));
 }

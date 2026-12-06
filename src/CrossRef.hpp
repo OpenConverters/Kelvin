@@ -6748,13 +6748,46 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             // unavailable", because the gate demanded two case strings. The side whose case
             // names the body always has a string; only the contradicted side may lack one.
             const bool timing_dims_contradict = cat == "timeBase" && !contradicted_side.empty();
+            // ABT #2986 (decided 2026-12-05): one side's case string names a standard holder
+            // outline (timing_named_outline: HC-49/U, HC-49/US, about 11 x 4.7 mm) and the
+            // other side states NO case string, only its length and width. The outline's body
+            // is a standard approximate size, not a drawing, so the stated body establishes a
+            // different case only when it is more than kTimingOutlineBodyBand smaller or larger
+            // on either (sorted) axis; inside the band nothing is established (UNVERIFIED).
+            // Suntsu SXT21418FB07-24.000M (2.0 x 1.6 mm) took Abracon
+            // ABLS-24.000MHZ-D-R60-1-W-T "HC-49/US SMD 4.5mm Height" as minor_review with the
+            // footprint only 'unknown'.
+            enum class OutlineContradicted { None, Original, Substitute };
+            OutlineContradicted outline_contradicted = OutlineContradicted::None;
+            std::optional<TimingNamedOutline> named_outline;  // the other side's outline
+            if (cat == "timeBase" && !timing_dims_contradict && !o_body && !s_body) {
+                auto outside_band = [](const TimingNamedOutline& ol, const json& p) {
+                    const auto l = num(p, "length_m"), w = num(p, "width_m");
+                    if (!l || !w) return false;
+                    const double r_long = std::max(*l, *w) * 1e3 / ol.length_mm;
+                    const double r_short = std::min(*l, *w) * 1e3 / ol.width_mm;
+                    return r_long > kTimingOutlineBodyBand || r_short > kTimingOutlineBodyBand ||
+                           r_long < 1.0 / kTimingOutlineBodyBand ||
+                           r_short < 1.0 / kTimingOutlineBodyBand;
+                };
+                const auto o_ol = timing_named_outline(oc), s_ol = timing_named_outline(sc);
+                if (s_ol && oc.empty() && outside_band(*s_ol, original)) {
+                    outline_contradicted = OutlineContradicted::Original;
+                    named_outline = s_ol;
+                } else if (o_ol && sc.empty() && outside_band(*o_ol, cand)) {
+                    outline_contradicted = OutlineContradicted::Substitute;
+                    named_outline = o_ol;
+                }
+            }
+            const bool outline_dims_contradict =
+                outline_contradicted != OutlineContradicted::None;
             if (magnetic_case ? magnetic_case_codes_differ(oc, sc)
                               : ((!oc.empty() && !sc.empty() &&
                                   ((case_ids.first != case_ids.second &&
                                     (!generic_side || !contradicted_side.empty()) &&
                                     !same_timing_body && !same_can_diameter) ||
                                    pads_differ)) ||
-                                 timing_dims_contradict)) {
+                                 timing_dims_contradict || outline_dims_contradict)) {
                 out["footprint"] = "different_case";
                 params.push_back({{"name", "footprint"}, {"verdict", WARN}});
                 demote();
@@ -6787,6 +6820,22 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                               "'s case names the " +
                               (contradicted_side == "original" ? *s_body : *o_body) +
                               " body; the " + contradicted_side + "'s record states " + db + ")";
+                }
+                if (outline_dims_contradict) {
+                    const bool orig_states = outline_contradicted == OutlineContradicted::Original;
+                    const json& p = orig_states ? original : cand;
+                    char db[400];
+                    std::snprintf(db, sizeof db,
+                                  " (the %s's case names the %s, a %d-lead crystal holder of "
+                                  "about %g x %g mm, a standard outline size, not one the record "
+                                  "states; the %s's record states %g x %g mm, more than %gx "
+                                  "smaller or larger on an axis)",
+                                  orig_states ? "substitute" : "original", named_outline->name,
+                                  named_outline->terminals, named_outline->length_mm,
+                                  named_outline->width_mm, orig_states ? "original" : "substitute",
+                                  *num(p, "length_m") * 1e3, *num(p, "width_m") * 1e3,
+                                  kTimingOutlineBodyBand);
+                    bodies += db;
                 }
                 if (pads_differ) {
                     bodies += " — " + std::to_string(*o_pads) + " pads against " +
