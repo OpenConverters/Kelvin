@@ -1,4 +1,4 @@
-// Footprint, case and package fixes from Qarlos round 38 (Kelvin v27 e20d913; ABT #2922 / #2923, #2954).
+// Footprint, case and package fixes from Qarlos round 38 (Kelvin v27 e20d913; ABT #2922 / #2923, #2954, #2957).
 // Every case runs on REAL catalogue records, copied verbatim from the
 // 2026-12-05 public data into tests/fixtures/qarlos_29xx_*.ndjson, indexed by the real shard
 // builder, read back through browse_rows (the row the web receives), turned into the ranker
@@ -119,6 +119,19 @@ json diode_spec(const json& r) {
     return s;
 }
 
+// web/src/crossref.js XREF igbt spec().
+json igbt_spec(const json& r) {
+    json s = base(r);
+    s["vces"] = num_at(r, "vces_rated");
+    s["ic"] = num_at(r, "ic_continuous");
+    s["vce_sat"] = num_at(r, "vce_sat");
+    s["vce_sat_ic"] = num_at(r, "vce_sat_ic");
+    s["technology"] = r.value("technology", "");
+    s["rth_jc"] = num_at(r, "rth_jc");
+    s["tj_max"] = raw(r, "tj_max");
+    return s;
+}
+
 template <class Shard>
 json rows_by_mpn(const Shard& sh) {
     json m = json::object();
@@ -224,4 +237,28 @@ TEST_CASE("ABT #2954: a diode's bare 1005 case is not read as the metric 1005 ch
     const json& s = only_cand(r, "CD0603-Z3");
     INFO(notes_of(s));
     CHECK(s.value("footprint", "") == "different_case");
+}
+
+// ABT #2957: Littelfuse IXYA50N65C3 "TO-263" against its own tape-and-reel IXYS IXYA50N65C3-TRL
+// "TO-263AA" was "a different land pattern". TO-263AA is IXYS's name for the D2PAK.
+TEST_CASE("ABT #2957: TO-263AA is the D2PAK / TO-263 outline",
+          "[qarlos][crossref][igbt][footprint][abt2957]") {
+    using kelvin::crossref::canonical_transistor_case;
+    CHECK(canonical_transistor_case("TO-263AA") == canonical_transistor_case("TO-263"));
+    CHECK(canonical_transistor_case("TO-263AA") == canonical_transistor_case("D2PAK"));
+    CHECK(canonical_transistor_case("TO-263AC") != canonical_transistor_case("TO-263"));
+
+    const json rows =
+        rows_by_mpn(kelvin::build_igbt_shard(fixture("qarlos_2957_igbt_to263aa.ndjson")));
+    REQUIRE(rows.size() == 2);
+    REQUIRE(rows.at("IXYA50N65C3").value("caseCode", "") == "TO-263");
+    REQUIRE(rows.at("IXYA50N65C3-TRL").value("caseCode", "") == "TO-263AA");
+    const json r = kelvin::crossref::cross_reference(
+        "igbt", igbt_spec(rows.at("IXYA50N65C3")),
+        json::array({igbt_spec(rows.at("IXYA50N65C3-TRL"))}));
+    const json& c = only_cand(r, "IXYA50N65C3-TRL");
+    INFO(notes_of(c));
+    CHECK(c.value("footprint", "") != "different_case");
+    CHECK(verdict_of(c, "footprint") != "warn");
+    CHECK_FALSE(has_note(c, "different package/case"));
 }

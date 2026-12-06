@@ -1061,7 +1061,7 @@ inline std::string canonical_case_in(const std::vector<std::vector<std::string>>
 // came back "different package/case ... a substitute to re-lay-out". Each group is one
 // outline; only names that ARE that outline are listed:
 //   DPAK   = TO-252 / TO-252AA / DPAK-3 / TO-252-3 / PG-TO252-3 / D-PAK
-//   D2PAK  = TO-263 / TO-263AB / D2PAK-3 / TO-263-3 / TO-263-2 / PG-TO263-3 (the 2-lead
+//   D2PAK  = TO-263 / TO-263AB / TO-263AA (IXYS) / D2PAK-3 / TO-263-3 / TO-263-2 / PG-TO263-3 (the 2-lead
 //            and 3-lead D2PAK share the land: two leads plus the tab; the catalogue's own
 //            'D2PAK-3 / TO-263-2' record states the equivalence)
 //   IPAK   = TO-251 / TO-251AA;  I2PAK = TO-262 / TO-262-3
@@ -1107,7 +1107,13 @@ inline const std::vector<std::string>& sot227_group() {
 inline const std::vector<std::vector<std::string>>& mosfet_case_groups() {
     static const std::vector<std::vector<std::string>> kGroups = {
         {"DPAK", "TO252", "TO252AA", "DPAK3", "TO2523", "PGTO2523"},
-        {"D2PAK", "TO263", "TO263AB", "D2PAK3", "TO2633", "TO2632", "PGTO2633"},
+        // TO-263AA is IXYS / Littelfuse's name for its D2PAK (ABT #2957): IXYA50N65C3 "TO-263"
+        // against its own tape-and-reel IXYA50N65C3-TRL "TO-263AA" was "a different land
+        // pattern". Digi-Key lists that part as supplier package "TO-263AA", Package / Case
+        // "TO-263-3, D2PAK (2 Leads + Tab), TO-263AB"; the catalogue's 2 TO-263AA records
+        // (IXYA15N65C3D1, IXYA50N65C3-TRL) carry the same 3-lead + tab land as the TO-263 /
+        // TO-263AB ones. Vishay's TO-263AC is the SMPD diode outline and stays apart.
+        {"D2PAK", "TO263", "TO263AB", "TO263AA", "D2PAK3", "TO2633", "TO2632", "PGTO2633"},
         {"IPAK", "TO251", "TO251AA"},
         {"I2PAK", "TO262", "TO2623"},
         {"TO220", "TO2203", "TO220AB", "PGTO2203"},
