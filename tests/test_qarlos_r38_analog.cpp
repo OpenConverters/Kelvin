@@ -142,3 +142,39 @@ TEST_CASE("ABT #2934: an isolator's propagation delay stated as {nominal, maximu
         CHECK(verdict_of(*c, "propagation_delay") == "warn");
     }
 }
+
+// ABT #2935. A digital isolator states no electrical.supply: AAS digitalIsolator gives each side
+// of the barrier its own window (side1Supply / side2Supply). Mornsun TD541S-41H5 states side 1 as
+// 4.75-5.25 V, TI ISOW7841AQDWEQ1 as 3.0-5.5 V; neither reached the row, so the supply range was
+// null and never checked. Read, the supply rows grade the pair (3.0-5.5 V covers 4.75-5.25 V),
+// and ISOW7741DFMR, stating no side supply, is the one-sided primary axis it is everywhere else.
+TEST_CASE("ABT #2935: an isolator's side-1 supply window is the row's supply range and is checked",
+          "[qarlos-2935][crossref][analog]") {
+    const json rows = isolators();
+    REQUIRE(rows.at("TD541S-41H5").value("vsupply_min", 0.0) == 4.75);
+    REQUIRE(rows.at("TD541S-41H5").value("vsupply_max", 0.0) == 5.25);
+    REQUIRE(rows.at("ISOW7841AQDWEQ1").value("vsupply_min", 0.0) == 3.0);
+    REQUIRE(rows.at("ISOW7841AQDWEQ1").value("vsupply_max", 0.0) == 5.5);
+    REQUIRE(rows.at("ISOW7741DFMR").at("vsupply_min").is_null());
+
+    const json r = kelvin::crossref::cross_reference(
+        "analog", analog_spec(rows.at("TD541S-41H5")),
+        json::array({analog_spec(rows.at("ISOW7841AQDWEQ1")),
+                     analog_spec(rows.at("ISOW7741DFMR"))}));
+    const json* wide = cand(r, "ISOW7841AQDWEQ1");
+    REQUIRE(wide != nullptr);
+    {
+        INFO(wide->dump(1));
+        CHECK(verdict_of(*wide, "supply_min_V") == "pass");
+        CHECK(verdict_of(*wide, "supply_max_V") == "pass");
+    }
+    const json* none = cand(r, "ISOW7741DFMR");
+    REQUIRE(none != nullptr);
+    {
+        INFO(none->dump(1));
+        CHECK(verdict_of(*none, "supply_min_V") == "unverified");
+        CHECK(has_note(*none, "supply range stated by one record only: the original's record "
+                              "states 4.75-5.25 V"));
+        CHECK(none->value("grade", "") != "drop_in");
+    }
+}

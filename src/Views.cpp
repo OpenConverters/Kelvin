@@ -2996,6 +2996,18 @@ std::optional<AnalogRow> extract_analog(const json& env) {
             set_if_pos(r.vsupply_max, get_num(*supply, "maximumSupplyVoltage"));
             set_if_pos(r.quiescent_current, get_num(*supply, "quiescentCurrentPerChannel"));
         }
+        // A digital isolator states no electrical.supply: each side of the barrier has its own
+        // window (AAS digitalIsolator side1Supply / side2Supply, isolatorSideSupply). Not read,
+        // the supply range of all 109 isolators stating side1Supply was null and never checked
+        // (ABT #2935). The row's supply window is side 1's (VCC1 / VDD1). Side 2 is not read:
+        // every isolator record stating it states the same window as side 1 (87 of 87,
+        // 2026-12-05).
+        if (node->subtype == "digitalIsolator") {
+            if (const json* s1 = obj_get(*elec, "side1Supply"); s1 && s1->is_object()) {
+                set_if_pos(r.vsupply_min, get_num(*s1, "minimumSupplyVoltage"));
+                set_if_pos(r.vsupply_max, get_num(*s1, "maximumSupplyVoltage"));
+            }
+        }
         r.architecture = get_str(*elec, "architecture").value_or("");
         r.input_stage = get_str(*elec, "inputStage").value_or("");
         r.output_stage = get_str(*elec, "outputStage").value_or("");
