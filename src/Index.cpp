@@ -213,6 +213,8 @@ constexpr char kCurveMagic[8] = {'K', 'E', 'L', 'V', 'C', 'R', 'V', '\1'};
 // electrical.chargeInjection; ABT #2931), in the same unreleased v27 revision.
 // v27 also carries a digital isolator's default output state (AnalogRow.default_output_state;
 // AAS electrical.defaultOutputState; ABT #2932), in the same unreleased v27 revision.
+// v27 also carries the number of shutdown pins in a stated pinout (AnalogRow.shutdown_pins;
+// PEAS datasheetInfo.pinout; ABT #2949), in the same unreleased v27 revision.
 constexpr uint32_t kFormatVersion = 27;
 
 // Identity of the code that produces rows, so a cached shard can be recognised as
@@ -710,6 +712,7 @@ void row_io(Ar& ar, AnalogRow& r) {
     ar.dbl(r.bandwidth);             // v27 (ABT #2977: electrical.bandwidth)
     ar.dbl(r.charge_injection);      // v27 (ABT #2931: electrical.chargeInjection)
     ar.str(r.default_output_state);  // v27 (ABT #2932: electrical.defaultOutputState)
+    ar.dbl(r.shutdown_pins);         // v27 (ABT #2949: pinout[].function == "shutdown")
     ar.boolean(r.is_production);
 }
 

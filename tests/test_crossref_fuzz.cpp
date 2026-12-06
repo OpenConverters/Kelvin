@@ -120,6 +120,8 @@ json spec_for(const std::string& cat, const json& row) {
         // v27 (ABT #2932): synced with crossref.js — an isolator's default output state
         o["default_output_state"] =
             s("default_output_state").empty() ? json(nullptr) : json(s("default_output_state"));
+        // v27 (ABT #2949): synced with crossref.js — the shutdown pins of a stated pinout, raw
+        o["shutdown_pins"] = raw("shutdown_pins");
     } else if (cat == "igbt") {
         // web/src/crossref.js XREF igbt (owner 2026-11-15)
         o["vces"] = num("vces_rated"); o["ic"] = num("ic_continuous");

@@ -3055,6 +3055,14 @@ std::optional<AnalogRow> extract_analog(const json& env) {
             if (auto v = get_num(*t, "maximum")) r.temp_max_c = *v;
         }
     }
+    // The shutdown pins in a stated pinout (ABT #2949): a count, 0 included, only when the record
+    // states a pinout (PEAS datasheetInfo.pinout); a record without one says nothing about them.
+    if (const json* po = obj_get(*di, "pinout"); po && po->is_array() && !po->empty()) {
+        double n = 0.0;
+        for (const auto& pin : *po)
+            if (pin.is_object() && get_str(pin, "function").value_or("") == "shutdown") n += 1.0;
+        r.shutdown_pins = n;
+    }
     auto status = get_str(*node->mi, "status");
     r.is_production = status.has_value() && *status == "production";
     r.status = status.value_or("");  // "" = not stated (v24)

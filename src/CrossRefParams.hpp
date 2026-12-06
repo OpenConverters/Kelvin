@@ -1258,6 +1258,7 @@ inline std::string param_label(const std::string& key) {
         {"bandwidth", "-3 dB bandwidth"},
         {"charge_injection", "charge injection"},
         {"default_output_state", "default output state"},
+        {"shutdown_pins", "shutdown pins"},
         {"endurance_h", "rated endurance"},
     };
     for (const auto& [k, label] : kLabels)

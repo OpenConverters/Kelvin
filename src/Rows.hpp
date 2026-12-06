@@ -1022,6 +1022,12 @@ struct AnalogRow : RowBase {
     // stated; "" when unstated, never a default level. Stated by 96 of the 144 isolator records
     // (2026-12-05). Two different stated levels WARN (owner 2026-12-05).
     std::string default_output_state;
+    // v27 (ABT #2949): the number of pins with the shutdown function in the record's pinout
+    // (PEAS datasheetInfo.pinout[].function == "shutdown"; TLV2373 states 1SHDN and 2SHDN), a
+    // stated count (0 included) when the record states a pinout; NaN when it states none.
+    // 2,500 analog records state a pinout, 84 of them with shutdown pins (2026-12-05). A
+    // substitute with fewer FAILs a feature row (owner 2026-12-05).
+    double shutdown_pins = kNaN();
     bool is_production = false;
 };
 

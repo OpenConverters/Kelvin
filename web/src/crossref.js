@@ -614,7 +614,11 @@ export const XREF = [
       charge_injection: r.charge_injection ?? null,
       // v27 (ABT #2932): a digital isolator's default output state ('high' / 'low'), '' -> null,
       // NOT '' (ABT #505). Two different stated levels WARN (owner 2026-12-05).
-      default_output_state: r.default_output_state || null }),
+      default_output_state: r.default_output_state || null,
+      // v27 (ABT #2949): the number of shutdown pins in a stated pinout, raw, NOT through nz():
+      // 0 is a stated count (a pinout without shutdown); null when the record states no pinout.
+      // A substitute with fewer than the original FAILs a feature row (owner 2026-12-05).
+      shutdown_pins: r.shutdown_pins ?? null }),
     // For an ADC original the architecture is a hard key too, so an ADC that does not state it
     // is not a verified original (the FAE honesty rule); for a switch or a multiplexer the
     // configuration is. Other subtypes compare neither.
@@ -660,6 +664,7 @@ export const XREF = [
       { key: 'bandwidth', label: 'BW', row: 'bandwidth', unit: 'Hz' },
       { key: 'charge_injection', label: 'Qinj', row: 'charge_injection', unit: 'C' },
       { key: 'default_output_state', label: 'default out', row: 'default_output_state', str: true },
+      { key: 'shutdown_pins', label: 'SHDN pins', row: 'shutdown_pins', unit: '' },
     ],
   },
   {

@@ -426,6 +426,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "bandwidth") return {"electrical.bandwidth"};        // ABT #2977
         if (name == "charge_injection") return {"electrical.chargeInjection"};  // ABT #2931
         if (name == "default_output_state") return {"electrical.defaultOutputState"};  // #2932
+        if (name == "shutdown_pins") return {"pinout"};                                // #2949
         if (name == "on_resistance") return {"electrical.onResistance"};
         if (name == "architecture") return {"electrical.architecture"};
         if (name == "gain_min") return {"electrical.minimumGain"};
@@ -518,6 +519,7 @@ inline bool is_feature_row(const std::string& name) {
         "qualified_reliability",  // MIL established-reliability / QPL qualification
         "safety_class",           // X / Y line-safety approval class
         "shielded",               // magnetic shielding
+        "shutdown_pins",          // analog shutdown function (owner 2026-12-05, ABT #2949)
     };
     return k.count(name) > 0;
 }
@@ -5352,6 +5354,38 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                 : "with its input side unpowered or open the substitute's outputs "
                                   "go " + s_d + "; the original's record states no default "
                                   "output state — confirm the level the design relies on");
+        }
+    }
+    // The original's shutdown pins (ABT #2949: TLV2373, 1SHDN / 2SHDN, took MAX44242 with no
+    // word that shutdown may be lost). Owner 2026-12-05: a FEATURE row (is_feature_row). A
+    // substitute whose pinout has fewer shutdown pins loses the function: FAIL, demoted, the fail
+    // penalty and a note, and the direction can never read 'upgrade' or 'equivalent' (ABT #2803).
+    // As many or more: PASS. A substitute that states no pinout: UNVERIFIED and a note (no
+    // demotion, no penalty, no cap) — whether it has the pins is unknown, not lost.
+    if (cat == "analog") {
+        const auto o_n = num(original, "shutdown_pins"), s_n = num(cand, "shutdown_pins");
+        if (o_n && *o_n > 0) {
+            char b[160];
+            std::snprintf(b, sizeof b, "the original's pinout has %g shutdown pin%s; ", *o_n,
+                          *o_n == 1.0 ? "" : "s");
+            if (!s_n) {
+                params.push_back({{"name", "shutdown_pins"}, {"verdict", UNVERIFIED}});
+                notes.push_back(std::string(b) +
+                                "the substitute's record states no pinout, so whether it has "
+                                "them is unknown — confirm it from the datasheet if the design "
+                                "uses shutdown");
+            } else if (*s_n < *o_n) {
+                params.push_back({{"name", "shutdown_pins"}, {"verdict", FAIL}});
+                demote();
+                penalty += opt.gate_weight * kVerdictFailPenalty;
+                char c[96];
+                std::snprintf(c, sizeof c, "the substitute's has %g", *s_n);
+                notes.push_back(std::string(b) + c +
+                                " — the shutdown function is lost; not a substitute where the "
+                                "design drives shutdown");
+            } else {
+                params.push_back({{"name", "shutdown_pins"}, {"verdict", PASS}});
+            }
         }
     }
     // A capacitor's rated endurance (endurance_h in kCapacitor; ABT #2676). A WARN / FAIL is

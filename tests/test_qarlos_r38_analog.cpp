@@ -87,6 +87,7 @@ json analog_spec(const json& r) {
     s["bandwidth"] = num_at(r, "bandwidth");  // v27 (ABT #2977)
     s["charge_injection"] = raw(r, "charge_injection");  // v27 (ABT #2931), signed
     s["default_output_state"] = str_or_null(r, "default_output_state");  // v27 (ABT #2932)
+    s["shutdown_pins"] = raw(r, "shutdown_pins");  // v27 (ABT #2949), 0 is stated
     return s;
 }
 
@@ -338,4 +339,52 @@ TEST_CASE("ABT #2932: an isolator's default output state is carried and a differ
         CHECK(verdict_of(*high, "default_output_state") == "");
         CHECK_FALSE(has_note(*high, "default output state"));
     }
+}
+
+// ABT #2949. TI TLV2373 (dual op amp) has two shutdown pins in its pinout (1SHDN, 2SHDN); TI
+// TLV2372, the same amplifier without them, states a pinout with none. Owner 2026-12-05: a lost
+// shutdown pin is a FEATURE row — FAIL, demoted, and the direction never 'upgrade' or
+// 'equivalent' (ABT #2803). Maxim MAX44242 (the candidate Qarlos saw) states no pinout, so
+// whether it has the function is unknown: UNVERIFIED with a note. The mirror (TLV2373 for
+// TLV2372) passes the row.
+TEST_CASE("ABT #2949: a substitute with fewer shutdown pins fails a feature row",
+          "[qarlos-2949][crossref][analog]") {
+    const json rows = rows_by_mpn(
+        kelvin::build_analog_shard(fixture("qarlos_2949_shutdown_pins.ndjson")));
+    REQUIRE(rows.size() == 3);
+    REQUIRE(rows.at("TLV2373").value("shutdown_pins", -1.0) == 2.0);
+    REQUIRE(rows.at("TLV2372").value("shutdown_pins", -1.0) == 0.0);
+    REQUIRE(rows.at("MAX44242").at("shutdown_pins").is_null());
+
+    const json r = kelvin::crossref::cross_reference(
+        "analog", analog_spec(rows.at("TLV2373")),
+        json::array({analog_spec(rows.at("TLV2372")), analog_spec(rows.at("MAX44242"))}));
+    const json* lost = cand(r, "TLV2372");
+    REQUIRE(lost != nullptr);
+    {
+        INFO(lost->dump(1));
+        CHECK(verdict_of(*lost, "shutdown_pins") == "fail");
+        CHECK(has_note(*lost, "the original's pinout has 2 shutdown pins; the substitute's has 0 "
+                              "— the shutdown function is lost"));
+        CHECK(lost->value("direction", "") != "upgrade");
+        CHECK(lost->value("direction", "") != "equivalent");
+        CHECK(lost->value("grade", "") != "drop_in");
+    }
+    const json* unknown = cand(r, "MAX44242");
+    REQUIRE(unknown != nullptr);
+    {
+        INFO(unknown->dump(1));
+        CHECK(verdict_of(*unknown, "shutdown_pins") == "unverified");
+        CHECK(has_note(*unknown, "the original's pinout has 2 shutdown pins; the substitute's "
+                                 "record states no pinout"));
+    }
+
+    const json back = kelvin::crossref::cross_reference(
+        "analog", analog_spec(rows.at("TLV2372")),
+        json::array({analog_spec(rows.at("TLV2373"))}));
+    const json* m = cand(back, "TLV2373");
+    REQUIRE(m != nullptr);
+    INFO(m->dump(1));
+    CHECK(verdict_of(*m, "shutdown_pins") == "");
+    CHECK_FALSE(has_note(*m, "shutdown"));
 }
