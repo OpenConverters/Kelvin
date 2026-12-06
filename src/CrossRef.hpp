@@ -4254,6 +4254,13 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // identities (subtype, channel count, ...) alone. Capped at minor_review with a note; no
     // demotion and no penalty of its own (the one-sided rows keep theirs).
     bool analog_electricals_unverified = false;
+    // The same, where the records DO state electricals and every one came out UNVERIFIED (ABT
+    // #2976): the direction was drawn on nothing. 'upgrade' / 'equivalent' both claim that the
+    // substitute is not behind, so either reads 'unknown', as for direction_blind; ADG1234 came
+    // back 'equivalent' for SN74CBT3257C with its supply range and on-resistance unstated
+    // (Qarlos r38 seed 38483955). Two records stating no electrical at all are not this case:
+    // nothing was left unweighed, and a part against its own copy stays 'equivalent'.
+    bool analog_electricals_unweighed = false;
     if (cat == "analog") {
         bool any_established = false;
         int compared = 0;
@@ -4273,6 +4280,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         }
         if (!any_established) {
             analog_electricals_unverified = true;
+            analog_electricals_unweighed = compared > 0;
             notes.push_back(std::string(compared > 0
                                             ? "no electrical parameter could be compared: each "
                                               "one the records state is unverified"
@@ -8660,7 +8668,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     out["direction"] = (cand_retracted || ((direction_blind || field_retraction_blind || orig_retracted_blind || isat_basis_blind || surge_blind ||
                                             current_basis_blind || !magnetic_unweighed.empty() ||
                                             magnetic_rated_absent || timing_accuracy_unweighed ||
-                                            crystal_cl_unverified || capacitor_life_unweighed) &&
+                                            crystal_cl_unverified || capacitor_life_unweighed ||
+                                            analog_electricals_unweighed) &&
                                            (dir == "upgrade" || dir == "equivalent")) ||
                             // Isat stated by neither record (owner, 2026-11-13): 'upgrade' and
                             // 'equivalent' would both claim the comparison the match turns on, so

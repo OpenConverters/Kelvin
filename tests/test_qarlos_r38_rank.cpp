@@ -132,6 +132,42 @@ json capacitor_spec(const json& r) {
     return s;
 }
 
+// web/src/crossref.js XREF analog spec().
+json analog_spec(const json& r) {
+    json s = base(r);
+    s["subtype"] = str_or_null(r, "device_type");
+    s["channels"] = num_at(r, "channels");
+    s["supply_min_V"] = num_at(r, "vsupply_min");
+    s["supply_max_V"] = num_at(r, "vsupply_max");
+    s["gbw"] = num_at(r, "gain_bandwidth");
+    s["slew_rate"] = num_at(r, "slew_rate");
+    s["input_offset_voltage"] = raw(r, "input_offset_voltage");
+    s["input_bias_current"] = raw(r, "input_bias_current");
+    s["cmrr_db"] = num_at(r, "cmrr");
+    s["resolution"] = num_at(r, "resolution");
+    s["sample_rate"] = num_at(r, "sample_rate");
+    s["offset_drift"] = num_at(r, "offset_drift");
+    s["quiescent_current"] = num_at(r, "quiescent_current");
+    s["propagation_delay"] = num_at(r, "propagation_delay");
+    s["on_resistance"] = num_at(r, "on_resistance");
+    for (const char* k : {"rail_to_rail_input", "rail_to_rail_output", "output_stage",
+                          "architecture", "configuration"})
+        s[k] = str_or_null(r, k);
+    s["forward_channels"] = raw(r, "forward_channels");
+    s["reverse_channels"] = raw(r, "reverse_channels");
+    s["gain_min"] = num_at(r, "minimum_gain");
+    s["gain_max"] = num_at(r, "maximum_gain");
+    s["isolation_voltage_V"] = num_at(r, "isolation_voltage_rms");
+    s["isolation_duration_s"] = num_at(r, "isolation_duration_s");
+    s["temp_min_C"] = raw(r, "temp_min_c");
+    s["temp_max_C"] = raw(r, "temp_max_c");
+    s["fixed_gain"] = num_at(r, "fixed_gain");
+    s["snr_db"] = num_at(r, "snr");
+    s["snr_frequency"] = raw(r, "snr_frequency");
+    s["qualification"] = r.value("qualification", "");
+    return s;
+}
+
 template <class Shard>
 json rows_by_mpn(const Shard& sh) {
     json m = json::object();
@@ -234,4 +270,27 @@ TEST_CASE("ABT #2943: a C0G original and a substitute stating no dielectric code
     CHECK(verdict_of(*c, "dielectric_code") == "unverified");
     CHECK(has_note(*c, "the original's dielectric is C0G; the substitute's record states no "
                        "dielectric code"));
+}
+
+// ABT #2976. TI SN74CBT3257C states its supply range and on-resistance; Analog Devices ADG1234
+// states neither, so every electrical row is UNVERIFIED and nothing was weighed. The direction
+// still read 'equivalent' (a claim that the substitute is not behind). Drawn on nothing, it is
+// 'unknown'; the grade stays capped below drop_in.
+TEST_CASE("ABT #2976: an analog substitute whose every stated electrical is unverified has an "
+          "unknown direction",
+          "[qarlos-2976][crossref][analog]") {
+    const json rows = rows_by_mpn(
+        kelvin::build_analog_shard(fixture("qarlos_2976_analog_unweighed.ndjson")));
+    REQUIRE(rows.size() == 2);
+    const json r = kelvin::crossref::cross_reference(
+        "analog", analog_spec(rows.at("SN74CBT3257C")),
+        json::array({analog_spec(rows.at("ADG1234"))}));
+    const json* c = cand(r, "ADG1234");
+    REQUIRE(c != nullptr);
+    INFO(c->dump(1));
+    CHECK(verdict_of(*c, "on_resistance") == "unverified");
+    CHECK(has_note(*c, "no electrical parameter could be compared: each one the records state "
+                       "is unverified"));
+    CHECK(c->value("direction", "") == "unknown");
+    CHECK(c->value("grade", "") != "drop_in");
 }
