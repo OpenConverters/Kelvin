@@ -1,4 +1,4 @@
-// Qarlos round 38 analog batch (ABT #2931, #2932, #2933, #2934, #2935, #2949, #2977). Real
+// Qarlos round 38 analog batch (ABT #2931, #2932, #2933, #2934, #2935, #2949, #2963, #2977). Real
 // catalogue records, copied verbatim from the live data
 // (tools/qarlos/bench/refresh-1203/public-data) into tests/fixtures/qarlos_29*.ndjson. Each is
 // extracted into a shard, browsed (the row the web receives), turned into the ranker spec the way
@@ -387,4 +387,39 @@ TEST_CASE("ABT #2949: a substitute with fewer shutdown pins fails a feature row"
     INFO(m->dump(1));
     CHECK(verdict_of(*m, "shutdown_pins") == "");
     CHECK_FALSE(has_note(*m, "shutdown"));
+}
+
+// ABT #2963. Analog Devices LT1125 runs from 8-44 V; TI OPA4397, OPA4392 and OPA4328 run from
+// 1.7-5.5 V at most and came back major_review: the supply rows band each end only. Owner
+// 2026-12-05: a window that does not overlap the original's at all is REJECTED, with a note naming
+// both ranges; partial overlap (TI TLV9144, 2.7-18 V) keeps the table's bands and gets the note.
+TEST_CASE("ABT #2963: a supply window that does not overlap the original's rejects",
+          "[qarlos-2963][crossref][analog]") {
+    const json rows = rows_by_mpn(
+        kelvin::build_analog_shard(fixture("qarlos_2963_supply_window.ndjson")));
+    REQUIRE(rows.size() == 5);
+    REQUIRE(rows.at("LT1125").value("vsupply_min", 0.0) == 8.0);
+    REQUIRE(rows.at("LT1125").value("vsupply_max", 0.0) == 44.0);
+
+    json pool = json::array();
+    for (const char* m : {"OPA4397", "OPA4392", "OPA4328", "TLV9144"})
+        pool.push_back(analog_spec(rows.at(m)));
+    const json r = kelvin::crossref::cross_reference("analog", analog_spec(rows.at("LT1125")),
+                                                     pool);
+    for (const char* mpn : {"OPA4397", "OPA4392", "OPA4328"}) {
+        const json* c = cand(r, mpn);
+        REQUIRE(c != nullptr);
+        INFO(c->dump(1));
+        CHECK(c->value("status", "") == "no_substitute");
+        CHECK(c->value("reason", "") == "supply window does not overlap the original's");
+        CHECK(has_note(*c, "supply window does not overlap the original's: the original runs "
+                           "from 8-44 V, the substitute from "));
+    }
+    const json* part = cand(r, "TLV9144");
+    REQUIRE(part != nullptr);
+    INFO(part->dump(1));
+    CHECK(part->value("status", "") != "no_substitute");
+    CHECK(verdict_of(*part, "supply_max_V") == "fail");
+    CHECK(has_note(*part, "supply window does not cover the original's: the original runs from "
+                          "8-44 V, the substitute from 2.7-18 V"));
 }

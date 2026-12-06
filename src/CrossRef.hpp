@@ -5388,6 +5388,28 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             }
         }
     }
+    // ── analog supply window (owner 2026-12-05, ABT #2963) ────────────────────
+    // LT1125 (8-44 V) took OPA4397 / OPA4392 / OPA4328 (1.7-5.5 V) at major_review: the table's
+    // supply rows only band each end. A substitute that does not cover the original's window
+    // has a note naming both ranges; one whose window does not overlap the original's at all
+    // cannot run on any rail the original ran on, and is REJECTED. Partial overlap keeps the
+    // table's bands (the supply_min_V / supply_max_V rows). Touching ends overlap. A window end
+    // unstated on either side decides nothing it does not state. Judged after every analog row
+    // and note, so a rejected candidate still carries what it was graded on.
+    if (cat == "analog") {
+        const auto o_lo = num(original, "supply_min_V"), o_hi = num(original, "supply_max_V"),
+                   s_lo = num(cand, "supply_min_V"), s_hi = num(cand, "supply_max_V");
+        const bool apart = (s_hi && o_lo && *s_hi < *o_lo) || (s_lo && o_hi && *s_lo > *o_hi);
+        const bool uncovered = (s_lo && o_lo && *s_lo > *o_lo) || (s_hi && o_hi && *s_hi < *o_hi);
+        if (apart || uncovered)
+            notes.push_back(std::string(apart ? "supply window does not overlap the original's"
+                                              : "supply window does not cover the original's") +
+                            ": the original runs from " + supply_range(original) +
+                            ", the substitute from " + supply_range(cand) +
+                            (apart ? " — it cannot run on any rail the original ran on"
+                                   : " — confirm the substitute runs on the design's rail"));
+        if (apart) return reject("supply window does not overlap the original's");
+    }
     // A capacitor's rated endurance (endurance_h in kCapacitor; ABT #2676). A WARN / FAIL is
     // already counted worse and penalised by the table loop; name both figures, the share of the
     // original's life and the temperature they are rated at. Two figures at different rated
