@@ -345,3 +345,32 @@ TEST_CASE("ABT #2965: a browse sorted near a value keeps the nearest parts, ties
         CHECK_THROWS_AS(kelvin::browse::browse_rows(sh, json{{"sort", bad}}),
                         kelvin::InvalidOptions);
 }
+
+// ABT #2939 (owner 2026-12-05). hFE(min) is a BJT primary rating beside Vceo. Taiwan
+// Semiconductor BC846A states hFE >= 110 at 2 mA; onsemi BSS64LT1G states >= 20 at 10 mA (not
+// comparable: unverified), BC846BLT1G >= 200 at 2 mA (pass). BSS64LT1G was a recommended
+// drop-in ranked above BC846BLT1G. Now it is not 'recommended' and, within the grade, ranks
+// after the candidate whose hFE passes.
+TEST_CASE("ABT #2939: an unverified hFE is a primary rating: not recommended, ranked below a "
+          "passing hFE",
+          "[qarlos-2939][crossref][bjt]") {
+    const json rows =
+        rows_by_mpn(kelvin::build_bjt_shard(fixture("qarlos_2939_bjt_hfe_primary.ndjson")));
+    REQUIRE(rows.size() == 3);
+    const json r = kelvin::crossref::cross_reference(
+        "bjt", bjt_spec(rows.at("BC846A")),
+        json::array({bjt_spec(rows.at("BSS64LT1G")), bjt_spec(rows.at("BC846BLT1G"))}));
+    const json* bss = cand(r, "BSS64LT1G");
+    const json* b = cand(r, "BC846BLT1G");
+    REQUIRE(bss != nullptr);
+    REQUIRE(b != nullptr);
+    INFO(r.dump(1));
+    REQUIRE(verdict_of(*bss, "hfe_min") == "unverified");
+    REQUIRE(verdict_of(*b, "hfe_min") == "pass");
+    CHECK(bss->value("status", "") != "recommended");
+    if (bss->value("grade", "") == b->value("grade", "")) {
+        const json& cs = r.at("candidates");
+        CHECK(cs[0].value("mpn", "") == "BC846BLT1G");
+        CHECK(cs[1].value("mpn", "") == "BSS64LT1G");
+    }
+}

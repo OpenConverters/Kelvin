@@ -533,7 +533,10 @@ inline bool is_primary_rating(const std::string& cat, const std::string& key) {
         {"mosfet", {"vds", "rds_on"}},
         {"diode", {"vrrm", "power_dissipation", "peak_pulse_power", "peak_pulse_current"}},
         {"igbt", {"vces"}},
-        {"bjt", {"vceo"}},
+        // hFE(min) beside Vceo (owner 2026-12-05, ABT #2939): a small-signal BJT is chosen for
+        // its gain as much as its voltage. BSS64LT1G (hFE >= 20) came back a recommended drop-in
+        // for BC846A (hFE >= 110), ranked above BC846BLT1G (hFE >= 200).
+        {"bjt", {"vceo", "hfe_min"}},
         {"capacitor", {"voltage", "ripple_current"}},
         {"magnetic", {"saturation_current", "rated_current"}},
         {"chipBead", {"impedance_100mhz", "impedance_peak", "rated_current"}},
@@ -681,6 +684,7 @@ inline std::string primary_rating_label(const std::string& key) {
         {"peak_pulse_current", "peak pulse current"},
         {"vces", "collector-emitter voltage rating (Vces)"},
         {"vceo", "collector-emitter voltage rating (Vceo)"},
+        {"hfe_min", "minimum DC current gain (hFE)"},
         {"voltage", "rated voltage"},
         {"rated_current", "rated current"},
         {"clamping_voltage", "clamping voltage"},
@@ -3597,6 +3601,13 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                         ? std::string(WARN)
                                         : outcome.verdict;
         params.push_back({{"name", spec.key}, {"verdict", verdict}});
+        // A BJT's hFE(min) is a primary rating (owner 2026-12-05, ABT #2939): one the original
+        // states and the substitute is not verified against (a different test current, or no
+        // figure) leaves the candidate 'partial', never 'recommended'. The grade is not capped;
+        // the #1945 tiers sort it below the candidates whose hFE passes.
+        if (cat == "bjt" && spec.key == "hfe_min" && verdict == UNVERIFIED &&
+            detail::present(original, "hfe_min"))
+            demote();
         // IGBT Rth(j-c) (owner 2026-11-21, A9): stated by one record only -> UNVERIFIED with a
         // note (a secondary axis: no cap).
         if (cat == "igbt" && spec.key == "rth_jc" && verdict == UNVERIFIED) {
@@ -8720,7 +8731,8 @@ inline bool known_category(const std::string& c) {
 //   magnetic   dcr, rated_current, saturation_current (the owner's set; is_primary_rating's
 //              magnetic set holds no DCR, and is not changed: it drives the grade caps)
 //   any other  its is_primary_rating set: mosfet vds, rds_on; diode vrrm, power_dissipation,
-//              peak_pulse_power, peak_pulse_current; igbt vces; bjt vceo; capacitor voltage,
+//              peak_pulse_power, peak_pulse_current; igbt vces; bjt vceo, hfe_min (ABT #2939);
+//              capacitor voltage,
 //              ripple_current; chipBead impedance_100mhz, impedance_peak, rated_current;
 //              connector rated_current_A, rated_voltage_V; varistor clamping_voltage,
 //              peak_surge_current, max_continuous_dc_voltage, max_continuous_ac_voltage,
