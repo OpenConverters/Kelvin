@@ -4,6 +4,7 @@
 // (the row the web receives), turned into the ranker spec the way web/src/crossref.js builds
 // it, and ranked.
 #include <map>
+#include <vector>
 #include <string>
 
 #include <catch2/catch_test_macros.hpp>
@@ -293,4 +294,54 @@ TEST_CASE("ABT #2976: an analog substitute whose every stated electrical is unve
                        "is unverified"));
     CHECK(c->value("direction", "") == "unknown");
     CHECK(c->value("grade", "") != "drop_in");
+}
+
+// ABT #2965. Vishay BFC237138184 (180 nF) has 3,304 parts in its value window over five target
+// makers, and the web read the first 800 in FILE order: all 150 nF WIMA (-16.7 %), while TDK's
+// in-tolerance 180 nF B32521C3184 parts never reached the ranker. A browse sorted "near" the
+// original's value cuts the window at the parts closest to it (|ln(v / v0)|, ties by lineno).
+// The fixture lists the far parts FIRST, as the catalogue file does.
+TEST_CASE("ABT #2965: a browse sorted near a value keeps the nearest parts, ties in file order",
+          "[qarlos-2965][browse][capacitor]") {
+    const auto sh = kelvin::build_capacitor_shard(fixture("qarlos_2965_pool_nearest.ndjson"));
+    const json filters = {{"capacitance", {{"min", 1.8e-7 * 0.8}, {"max", 1.8e-7 * 4.0}}}};
+    auto mpns = [](const json& b) {
+        std::vector<std::string> v;
+        for (const auto& r : b.at("rows")) v.push_back(r.at("mpn").get<std::string>());
+        return v;
+    };
+    // The premise: in file order the first three are the 150 nF parts.
+    const json by_line = kelvin::browse::browse_rows(
+        sh, json{{"filters", filters}, {"sort", {{"field", "lineno"}, {"dir", "asc"}}},
+                 {"limit", 3}});
+    REQUIRE(by_line.at("total") == 7);
+    REQUIRE(mpns(by_line) == std::vector<std::string>{"MKS2C031501A00JA00", "MKS2C031501A00JC00",
+                                                      "B32529C0154J000"});
+
+    const json near = kelvin::browse::browse_rows(
+        sh, json{{"filters", filters},
+                 {"sort", {{"field", "capacitance"}, {"near", 1.8e-7}}},
+                 {"limit", 7}});
+    CHECK(near.at("total") == 7);
+    // 180 nF (distance 0) in file order, then the three 150 nF (ln 1.2 = 0.182) in file order,
+    // then 220 nF (ln 1.222 = 0.201), then 470 nF.
+    CHECK(mpns(near) == std::vector<std::string>{"B32521C3184K000", "B32521C3184J000",
+                                                 "MKS2C031501A00JA00", "MKS2C031501A00JC00",
+                                                 "B32529C0154J000", "B32521C3224J000",
+                                                 "B32521C3474J000"});
+    const json near2 = kelvin::browse::browse_rows(
+        sh, json{{"filters", filters},
+                 {"sort", {{"field", "capacitance"}, {"near", 1.8e-7}}},
+                 {"limit", 2}});
+    CHECK(mpns(near2) == std::vector<std::string>{"B32521C3184K000", "B32521C3184J000"});
+
+    // A "near" that is not a positive number, on a non-numeric field, or with a direction is
+    // refused, never silently read as another order.
+    for (const json& bad :
+         {json{{"field", "capacitance"}, {"near", 0}}, json{{"field", "capacitance"}, {"near", -1}},
+          json{{"field", "capacitance"}, {"near", "1e-7"}},
+          json{{"field", "mpn"}, {"near", 1e-7}},
+          json{{"field", "capacitance"}, {"near", 1e-7}, {"dir", "asc"}}})
+        CHECK_THROWS_AS(kelvin::browse::browse_rows(sh, json{{"sort", bad}}),
+                        kelvin::InvalidOptions);
 }

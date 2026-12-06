@@ -11,7 +11,8 @@
 //   { "filters": { "<numField>": {"min":x,"max":y}, "<strField>": ["v1","v2"],
 //                  "<boolField>": true, "mpn": "substr" },
 //     "sort": {"field": "<numField>|mpn|manufacturer|lineno", "dir": "asc"|"desc"}
-//          or {"field": "random", "seed": <integer>},
+//          or {"field": "random", "seed": <integer>}
+//          or {"field": "<numField>", "near": <positive number>},
 //     "offset": 0, "limit": 50, "withFacets": false, "facetTop": 100,
 //     "histogram": {"field": "<numField>", "buckets": 24, "log": true}, "curves": false }
 // curves (v23, owner 2026-11-15): true puts each row's measured curves on it (esr_curve,
@@ -24,6 +25,11 @@
 // ignoring case, break by lineno. "random" orders rows by splitmix64(lineno ^ mix(seed)) —
 // deterministic for a given seed, so paging is stable; "seed" is required (an integer) and
 // "dir" is rejected for random (it has no direction). The default order stays lineno.
+// "near" (ABT #2965) orders rows by |ln(value / near)|, nearest first, ties by lineno: a
+// value window cut to its first N rows keeps the N parts closest to the asked value, not the
+// N that come first in the file. "near" must be a positive finite number and the field a
+// numeric one; "dir" is rejected with it. A row whose value is absent (NaN) or not positive
+// has no log distance and sorts last, by lineno.
 // histogram: bucket counts of one numeric field over the FILTERED set (log10 or linear
 // edges); rows lacking the datum (and, for log, non-positive values) are reported in
 // "absent" rather than silently dropped.
@@ -600,9 +606,10 @@ struct Query {
     std::vector<std::string> manufacturers;                    // exact values, empty = all
     std::string mpn_substr;                                    // lowercased, empty = none
     int sort_num = -1;                                         // index into table.nums, or:
-    enum class SortKey { Lineno, Mpn, Manufacturer, Num, Random } sort_key = SortKey::Lineno;
+    enum class SortKey { Lineno, Mpn, Manufacturer, Num, Random, Near } sort_key = SortKey::Lineno;
     bool sort_desc = false;
     uint64_t sort_seed = 0;  // only meaningful (and always set) for SortKey::Random
+    double sort_near = 0;    // only meaningful (and always set) for SortKey::Near
     size_t offset = 0;
     size_t limit = 50;
     bool with_facets = false;
@@ -716,8 +723,22 @@ Query<Row> parse_query(const json& q) {
                                 ? s.at("seed").get<uint64_t>()
                                 : static_cast<uint64_t>(s.at("seed").get<int64_t>());
         }
-        else if (int i = num_index(fname); i >= 0) { out.sort_key = SK::Num; out.sort_num = i; }
+        else if (int i = num_index(fname); i >= 0) {
+            out.sort_num = i;
+            out.sort_key = SK::Num;
+            if (s.contains("near")) {
+                if (s.contains("dir"))
+                    throw InvalidOptions("browse: sort.dir is not allowed with 'near'");
+                const json& nv = s.at("near");
+                if (!nv.is_number() || !std::isfinite(nv.get<double>()) || nv.get<double>() <= 0)
+                    throw InvalidOptions("browse: sort.near must be a positive finite number");
+                out.sort_key = SK::Near;
+                out.sort_near = nv.get<double>();
+            }
+        }
         else throw InvalidOptions("browse: unknown sort field '" + fname + "'");
+        if (s.contains("near") && out.sort_key != SK::Near)
+            throw InvalidOptions("browse: sort.near needs a numeric field");
     }
     if (q.contains("offset")) {
         if (!q.at("offset").is_number_integer() || q.at("offset").get<int64_t>() < 0)
@@ -860,7 +881,26 @@ json browse_rows(const Shard<Row>& shard, const json& query) {
         if (detail::matches(shard.rows[i], t, q, detail::Skip{})) matched.push_back(i);
 
     using SK = typename detail::Query<Row>::SortKey;
-    if (q.sort_key != SK::Lineno || q.sort_desc) {
+    if (q.sort_key == SK::Near) {
+        // Keys computed once per matched row; NaN = no log distance (absent / non-positive).
+        std::vector<std::pair<double, size_t>> keyed;
+        keyed.reserve(matched.size());
+        const double ln0 = std::log(q.sort_near);
+        for (size_t i : matched) {
+            const double v = shard.rows[i].*(t.nums[q.sort_num].second);
+            keyed.emplace_back(v > 0 ? std::fabs(std::log(v) - ln0)
+                                     : std::numeric_limits<double>::quiet_NaN(),
+                               i);
+        }
+        const auto& rows = shard.rows;
+        std::stable_sort(keyed.begin(), keyed.end(), [&](const auto& a, const auto& b) {
+            const bool na = std::isnan(a.first), nb = std::isnan(b.first);
+            if (na != nb) return nb;
+            if (!na && a.first != b.first) return a.first < b.first;
+            return rows[a.second].lineno < rows[b.second].lineno;
+        });
+        for (size_t k = 0; k < keyed.size(); ++k) matched[k] = keyed[k].second;
+    } else if (q.sort_key != SK::Lineno || q.sort_desc) {
         const auto& rows = shard.rows;
         std::stable_sort(matched.begin(), matched.end(), [&](size_t a, size_t b) {
             const Row& ra = rows[a];

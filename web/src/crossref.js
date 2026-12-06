@@ -190,6 +190,8 @@ export const XREF = [
   },
   {
     key: 'mosfet', label: 'MOSFETs', category: 'mosfet',
+    // The pool is cut at the poolLimit parts nearest the original's primary rating (ABT #2965).
+    poolNear: 'vds_rated',
     primary: null,
     sameFacet: { f: 'technology', label: 'technology' },
     hardKeys: ['vds'],
@@ -300,6 +302,8 @@ export const XREF = [
   },
   {
     key: 'connector', label: 'Connectors', category: 'connector',
+    // The pool is cut at the poolLimit parts nearest the original's primary rating (ABT #2965).
+    poolNear: 'rated_current',
     // Identity is family + position count; a 6-way terminal block is not a
     // 4-way one. Pitch is the land pattern — a connector record carries no body
     // outline, so it is the only footprint datum there is, and it must reach the
@@ -373,6 +377,8 @@ export const XREF = [
   },
   {
     key: 'diode', label: 'Diodes', category: 'diode',
+    // The pool is cut at the poolLimit parts nearest the original's primary rating (ABT #2965).
+    poolNear: 'vrrm_rated',
     // vrrm compares the MARKED breakdown voltage. For a zener that is half the spec:
     // the A grade and the B grade of a BZX84-A3V6 are both marked 3.6 V and guarantee
     // 3.56-3.64 V and 3.42-3.78 V respectively. The band was dropped here, so every
@@ -469,6 +475,8 @@ export const XREF = [
   },
   {
     key: 'igbt', label: 'IGBTs', category: 'igbt',
+    // The pool is cut at the poolLimit parts nearest the original's primary rating (ABT #2965).
+    poolNear: 'vces_rated',
     // The ranker's IGBT model (owner 2026-11-15): Vces is the hard gate (below 0.9x
     // rejects), Ic a soft one (critical_ratings("igbt")), Vce(sat) lower-is-better — compared
     // only at a common stated collector current, UNVERIFIED otherwise (owner 2026-12-03) —
@@ -638,6 +646,8 @@ export const XREF = [
   },
   {
     key: 'bjt', label: 'BJTs', category: 'bjt',
+    // The pool is cut at the poolLimit parts nearest the original's primary rating (ABT #2965).
+    poolNear: 'vceo_rated',
     // The ranker's BJT model (owner 2026-11-15), on the IGBT / MOSFET pattern: Vceo is the
     // hard gate (below 0.9x rejects), Ic a soft one (critical_ratings("bjt")); the polarity is
     // an identity (an NPN never substitutes for a PNP), so the pool keeps to the original's;
@@ -727,6 +737,8 @@ export function magneticCurves(r) {
 const BEAD_VARIANT = {
   category: 'chipBead',
   primary: null,
+  // The pool is cut at the poolLimit parts nearest the original's |Z| at 100 MHz (ABT #2965).
+  poolNear: 'impedance_100mhz',
   sameFacet: { f: 'device_type', label: 'device type' },
   hardKeys: [],
   spec: (r) => ({ ...base(r), impedance_100mhz: nz(r.impedance_100mhz),
@@ -1043,7 +1055,19 @@ export async function runCrossRef({ family, original, manufacturers, sameType = 
 
   // The pool is read WITHOUT curves (owner 2026-11-20): the ranker attaches each candidate's
   // curves itself from the curve shard, by row lineno (crossReference's `curves` argument).
-  const pool = await browse(f.key, { filters, sort: { field: 'lineno', dir: 'asc' }, limit: poolLimit })
+  // The pool cut (ABT #2965, owner 2026-12-05). The poolLimit parts read are the ones NEAREST
+  // the original (|ln(v / v0)|, ties in file order) on its value (capacitor, resistor,
+  // magnetic, varistor: f.primary) or, for every other family, on its primary rating
+  // (poolNear: Vds, Vces, Vceo, Vrrm, a connector's rated current, a bead's |Z| at 100 MHz;
+  // the first axis of the ranker's is_primary_rating). Cut in file order, the 3,304 parts in
+  // BFC237138184's 180 nF window kept the first 800, all 150 nF WIMA, and the in-tolerance
+  // 180 nF TDK parts never reached the ranker. A family with no such axis (crystals: exact
+  // frequency already; analog ICs) or an original that states none keeps file order: there is
+  // no value to be near.
+  const nearRow = f.primary?.row ?? f.poolNear
+  const nearV = nearRow ? nz(original[nearRow]) : null
+  const poolSort = nearV != null ? { field: nearRow, near: nearV } : { field: 'lineno', dir: 'asc' }
+  const pool = await browse(f.key, { filters, sort: poolSort, limit: poolLimit })
   // A second pool a family adds beside the first (timing: programmable blanks whose range
   // holds a programmable original's frequency). Merged by key; its count is reported too.
   const extra = f.extraPool?.(original, filters)
