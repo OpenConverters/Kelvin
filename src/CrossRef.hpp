@@ -423,6 +423,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "resolution") return {"electrical.resolution"};
         if (name == "sample_rate") return {"electrical.sampleRate"};
         if (name == "data_rate") return {"electrical.maximumDataRate"};  // ABT #2933
+        if (name == "bandwidth") return {"electrical.bandwidth"};        // ABT #2977
         if (name == "on_resistance") return {"electrical.onResistance"};
         if (name == "architecture") return {"electrical.architecture"};
         if (name == "gain_min") return {"electrical.minimumGain"};
@@ -3492,8 +3493,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         if (cat == "analog" && spec.key == "fixed_gain" &&
             str(original, "subtype") != "differenceAmplifier")
             continue;
-        // The switch / multiplexer arrangement is an identity of those two subtypes only.
-        if (cat == "analog" && spec.key == "configuration" &&
+        // The switch / multiplexer arrangement is an identity of those two subtypes only, and
+        // the on-path bandwidth (ABT #2977) is compared for them only.
+        if (cat == "analog" && (spec.key == "configuration" || spec.key == "bandwidth") &&
             str(original, "subtype") != "analogSwitch" && str(original, "subtype") != "multiplexer")
             continue;
         // A programmable original or blank substitute: the frequency verdict is the range
@@ -5261,6 +5263,29 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                           "the original is specified to %g Mbit/s per channel; the substitute's "
                           "record states no maximum data rate",
                           *o_r / 1e6);
+            notes.push_back(std::string(b) + " — confirm it from the datasheet");
+        }
+    }
+    // A switch / multiplexer's -3 dB on-path bandwidth (bandwidth in kAnalog; ABT #2977), the same
+    // way: a WARN / FAIL names both figures, one the original states and the substitute's record
+    // does not is UNVERIFIED and noted, with no demotion and no cap.
+    if (cat == "analog") {
+        std::string v;
+        for (const auto& p : params)
+            if (p.value("name", "") == "bandwidth") v = p.value("verdict", "");
+        const auto o_bw = num(original, "bandwidth"), s_bw = num(cand, "bandwidth");
+        char b[256];
+        if ((v == WARN || v == FAIL) && o_bw && s_bw) {
+            std::snprintf(b, sizeof b,
+                          "lower -3 dB bandwidth: %g MHz against the original's %g MHz",
+                          *s_bw / 1e6, *o_bw / 1e6);
+            notes.push_back(std::string(b) +
+                            " — check the signal frequencies the path carries against it");
+        } else if (v == UNVERIFIED && o_bw && !s_bw) {
+            std::snprintf(b, sizeof b,
+                          "the original's -3 dB on-path bandwidth is %g MHz; the substitute's "
+                          "record states none",
+                          *o_bw / 1e6);
             notes.push_back(std::string(b) + " — confirm it from the datasheet");
         }
     }

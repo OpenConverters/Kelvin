@@ -1074,6 +1074,11 @@ inline const std::vector<ParamSpec>& params_for(const std::string& category) {
         // A switch / multiplexer's on-resistance (owner 2026-11-15): lower is better, the
         // MOSFET Rds(on) band (up to 1.5x warns, beyond FAILs).
         {"on_resistance", D::Lower, 1.5, std::nullopt, false, false, nullptr},
+        // A switch / multiplexer's -3 dB on-path bandwidth (AAS electrical.bandwidth, Hz; ABT
+        // #2977): the table's bandwidth rule, the GBW's above — equal or higher passes, down to
+        // 0.7x warns, below FAILs. Compared for an analogSwitch / multiplexer original only
+        // (CrossRef.hpp); on the few amplifiers stating it, it is carried, not compared.
+        {"bandwidth", D::Higher, 0.7, std::nullopt, false, false, nullptr},
         // An instrumentation amplifier's specified gain range (owner 2026-11-21, B5; Qarlos
         // INA126, 5-10000 V/V, offered AD627, 5-1000, and LT1101, 10-100, as drop-in): the
         // substitute must COVER the original's range, so its minimum gain may be no higher and
@@ -1250,6 +1255,7 @@ inline std::string param_label(const std::string& key) {
         {"rectified_output_current", "bridge rectified output current (Io)"},
         {"snr_db", "signal-to-noise ratio (SNR)"},
         {"data_rate", "maximum data rate"},
+        {"bandwidth", "-3 dB bandwidth"},
         {"endurance_h", "rated endurance"},
     };
     for (const auto& [k, label] : kLabels)

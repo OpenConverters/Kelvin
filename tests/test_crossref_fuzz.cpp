@@ -113,6 +113,8 @@ json spec_for(const std::string& cat, const json& row) {
         o["snr_db"] = num("snr"); o["snr_frequency"] = raw("snr_frequency");
         // v27 (ABT #2933): synced with crossref.js — an isolator's maximum data rate
         o["data_rate"] = num("data_rate");
+        // v27 (ABT #2977): synced with crossref.js — the -3 dB on-path bandwidth
+        o["bandwidth"] = num("bandwidth");
     } else if (cat == "igbt") {
         // web/src/crossref.js XREF igbt (owner 2026-11-15)
         o["vces"] = num("vces_rated"); o["ic"] = num("ic_continuous");

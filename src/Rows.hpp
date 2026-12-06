@@ -1008,6 +1008,10 @@ struct AnalogRow : RowBase {
     // (2026-12-05); NaN when unstated. Not carried, a 100 Mbit/s ISOW7741DFMR came back
     // 'equivalent' for a 150 Mbit/s TD541S-41H5.
     double data_rate = kNaN();
+    // v27 (ABT #2977): the -3 dB on-path bandwidth (AAS electrical.bandwidth, Hz), stated by 430
+    // switch / multiplexer records and 23 amplifiers (2026-12-05); NaN when unstated. The
+    // ranker compares it for a switch / multiplexer original.
+    double bandwidth = kNaN();
     bool is_production = false;
 };
 

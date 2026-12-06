@@ -344,6 +344,7 @@ inline const FieldTable<AnalogRow>& fields<AnalogRow>() {
          {"snr", &AnalogRow::snr_db},
          {"snr_frequency", &AnalogRow::snr_frequency},
          {"data_rate", &AnalogRow::data_rate},  // v27 (ABT #2933)
+         {"bandwidth", &AnalogRow::bandwidth},  // v27 (ABT #2977)
          {"body_length", &AnalogRow::length_m},
          {"body_width", &AnalogRow::width_m},
          {"body_height", &AnalogRow::height_m}},

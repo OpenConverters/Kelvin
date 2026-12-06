@@ -2978,6 +2978,8 @@ std::optional<AnalogRow> extract_analog(const json& env) {
         // A digital isolator's maximum data rate per channel (ABT #2933), bit/s.
         if (node->subtype == "digitalIsolator")
             set_if_pos(r.data_rate, get_num(*elec, "maximumDataRate"));
+        // The -3 dB on-path bandwidth (ABT #2977), Hz: one AAS key on every subtype stating it.
+        set_if_pos(r.bandwidth, get_num(*elec, "bandwidth"));
         // The specified gain range (owner 2026-11-21, B5): AAS instrumentationAmplifier
         // electrical.minimumGain / maximumGain, resolved with the canonical resolver.
         set_if_pos(r.minimum_gain, resolve_field(*elec, "minimumGain"));

@@ -84,6 +84,7 @@ json analog_spec(const json& r) {
     s["snr_frequency"] = raw(r, "snr_frequency");
     s["qualification"] = r.value("qualification", "");
     s["data_rate"] = num_at(r, "data_rate");  // v27 (ABT #2933)
+    s["bandwidth"] = num_at(r, "bandwidth");  // v27 (ABT #2977)
     return s;
 }
 
@@ -213,4 +214,47 @@ TEST_CASE("ABT #2933: an isolator's maximum data rate is carried and graded, low
     INFO(m->dump(1));
     CHECK(verdict_of(*m, "data_rate") == "pass");
     CHECK_FALSE(has_note(*m, "maximum data rate"));
+}
+
+// ABT #2977. TI SN74CBT3257C (quad SPDT bus switch) states electrical.bandwidth 200 MHz; the row
+// dropped it, so no switch's bandwidth was ever compared or mentioned. Carried, the kAnalog
+// bandwidth row (the GBW's rule: down to 0.7x warns, below FAILs) passes TMUX1574 (2 GHz), fails
+// SN74CB3T3257 (100 MHz) with a note naming both, and leaves Vishay DG333A (none stated)
+// UNVERIFIED with a note.
+TEST_CASE("ABT #2977: a switch's -3 dB bandwidth is carried, graded and disclosed",
+          "[qarlos-2977][crossref][analog]") {
+    const json rows = rows_by_mpn(
+        kelvin::build_analog_shard(fixture("qarlos_2977_switch_bandwidth.ndjson")));
+    REQUIRE(rows.size() == 4);
+    REQUIRE(rows.at("SN74CBT3257C").value("bandwidth", 0.0) == 200e6);
+    REQUIRE(rows.at("SN74CB3T3257").value("bandwidth", 0.0) == 100e6);
+    REQUIRE(rows.at("DG333A").at("bandwidth").is_null());
+
+    const json r = kelvin::crossref::cross_reference(
+        "analog", analog_spec(rows.at("SN74CBT3257C")),
+        json::array({analog_spec(rows.at("TMUX1574")), analog_spec(rows.at("SN74CB3T3257")),
+                     analog_spec(rows.at("DG333A"))}));
+    const json* wide = cand(r, "TMUX1574");
+    REQUIRE(wide != nullptr);
+    {
+        INFO(wide->dump(1));
+        CHECK(verdict_of(*wide, "bandwidth") == "pass");
+        CHECK_FALSE(has_note(*wide, "bandwidth"));
+    }
+    const json* narrow = cand(r, "SN74CB3T3257");
+    REQUIRE(narrow != nullptr);
+    {
+        INFO(narrow->dump(1));
+        CHECK(verdict_of(*narrow, "bandwidth") == "fail");
+        CHECK(has_note(*narrow, "lower -3 dB bandwidth: 100 MHz against the original's 200 MHz"));
+        CHECK(narrow->value("grade", "") != "drop_in");
+    }
+    const json* none = cand(r, "DG333A");
+    REQUIRE(none != nullptr);
+    {
+        INFO(none->dump(1));
+        CHECK(verdict_of(*none, "bandwidth") == "unverified");
+        CHECK(has_note(*none, "the original's -3 dB on-path bandwidth is 200 MHz; the "
+                              "substitute's record states none"));
+    }
 }
