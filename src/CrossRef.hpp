@@ -422,6 +422,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "output_stage") return {"electrical.outputStage"};
         if (name == "resolution") return {"electrical.resolution"};
         if (name == "sample_rate") return {"electrical.sampleRate"};
+        if (name == "data_rate") return {"electrical.maximumDataRate"};  // ABT #2933
         if (name == "on_resistance") return {"electrical.onResistance"};
         if (name == "architecture") return {"electrical.architecture"};
         if (name == "gain_min") return {"electrical.minimumGain"};
@@ -5236,6 +5237,30 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                           "the original's signal-to-noise ratio (SNR) is %g dB; the substitute's "
                           "record states none",
                           *o_snr);
+            notes.push_back(std::string(b) + " — confirm it from the datasheet");
+        }
+    }
+    // A digital isolator's maximum data rate (data_rate in kAnalog; ABT #2933). A WARN / FAIL is
+    // already counted worse and penalised by the table loop; name both figures. One the original
+    // states and the substitute's record does not is UNVERIFIED and noted, with no demotion and
+    // no cap.
+    if (cat == "analog") {
+        std::string v;
+        for (const auto& p : params)
+            if (p.value("name", "") == "data_rate") v = p.value("verdict", "");
+        const auto o_r = num(original, "data_rate"), s_r = num(cand, "data_rate");
+        char b[256];
+        if ((v == WARN || v == FAIL) && o_r && s_r) {
+            std::snprintf(b, sizeof b,
+                          "lower maximum data rate: %g Mbit/s against the original's %g Mbit/s",
+                          *s_r / 1e6, *o_r / 1e6);
+            notes.push_back(std::string(b) +
+                            " — check the signalling rate the link runs at against it");
+        } else if (v == UNVERIFIED && o_r && !s_r) {
+            std::snprintf(b, sizeof b,
+                          "the original is specified to %g Mbit/s per channel; the substitute's "
+                          "record states no maximum data rate",
+                          *o_r / 1e6);
             notes.push_back(std::string(b) + " — confirm it from the datasheet");
         }
     }

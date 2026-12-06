@@ -1065,6 +1065,12 @@ inline const std::vector<ParamSpec>& params_for(const std::string& category) {
         {"output_stage", D::ExactMatch, 0.0, std::nullopt, false, false, nullptr},
         {"resolution", D::Higher, 1.0, std::nullopt, false, false, nullptr},
         {"sample_rate", D::Higher, 0.9, std::nullopt, false, false, nullptr},
+        // A digital isolator's maximum data rate per channel (AAS electrical.maximumDataRate,
+        // bit/s; ABT #2933: ISOW7741DFMR, 100 Mbit/s, came back 'equivalent' for TD541S-41H5,
+        // 150 Mbit/s). A rate the part must keep up with, so the table's rate rule, the
+        // sample rate's above: equal or higher passes, down to 0.9x warns, below FAILs. Only
+        // isolator records state it.
+        {"data_rate", D::Higher, 0.9, std::nullopt, false, false, nullptr},
         // A switch / multiplexer's on-resistance (owner 2026-11-15): lower is better, the
         // MOSFET Rds(on) band (up to 1.5x warns, beyond FAILs).
         {"on_resistance", D::Lower, 1.5, std::nullopt, false, false, nullptr},
@@ -1243,6 +1249,7 @@ inline std::string param_label(const std::string& key) {
         {"surge_current", "non-repetitive surge current (IFSM)"},
         {"rectified_output_current", "bridge rectified output current (Io)"},
         {"snr_db", "signal-to-noise ratio (SNR)"},
+        {"data_rate", "maximum data rate"},
         {"endurance_h", "rated endurance"},
     };
     for (const auto& [k, label] : kLabels)

@@ -205,6 +205,8 @@ constexpr char kCurveMagic[8] = {'K', 'E', 'L', 'V', 'C', 'R', 'V', '\1'};
 // ABT #2990), before v27 shipped.
 // v27 also carries an IGBT's turn-off energy (IgbtRow.eoff; SAS electrical.turnOffEnergy; owner
 // 2026-12-05, ABT #2958), appended to the IGBT row.
+// v27 also carries a digital isolator's maximum data rate (AnalogRow.data_rate; AAS
+// electrical.maximumDataRate; ABT #2933): every v27 shard built before it must be rebuilt.
 constexpr uint32_t kFormatVersion = 27;
 
 // Identity of the code that produces rows, so a cached shard can be recognised as
@@ -698,6 +700,7 @@ void row_io(Ar& ar, AnalogRow& r) {
     ar.dbl(r.snr_db);                // v26 (ABT #2660: electrical.dynamics.signalToNoiseRatio)
     ar.dbl(r.snr_frequency);         // v26 (ABT #2660: dynamics.measurementFrequency)
     ar.str(r.qualification);         // v27 (ABT #2875: part.qualification)
+    ar.dbl(r.data_rate);             // v27 (ABT #2933: electrical.maximumDataRate)
     ar.boolean(r.is_production);
 }
 

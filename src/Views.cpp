@@ -2975,6 +2975,9 @@ std::optional<AnalogRow> extract_analog(const json& env) {
         // get_num read the object as absent, so all 82 isolators stating one carried none and
         // the delay was never compared (ABT #2934). The canonical resolver reads both shapes.
         set_if_pos(r.propagation_delay, resolve_field(*elec, "propagationDelay"));
+        // A digital isolator's maximum data rate per channel (ABT #2933), bit/s.
+        if (node->subtype == "digitalIsolator")
+            set_if_pos(r.data_rate, get_num(*elec, "maximumDataRate"));
         // The specified gain range (owner 2026-11-21, B5): AAS instrumentationAmplifier
         // electrical.minimumGain / maximumGain, resolved with the canonical resolver.
         set_if_pos(r.minimum_gain, resolve_field(*elec, "minimumGain"));

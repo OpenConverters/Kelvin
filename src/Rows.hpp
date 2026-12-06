@@ -1003,6 +1003,11 @@ struct AnalogRow : RowBase {
     // substitutes stating no qualification with no automotive-grade word. 298 of 8,258 analog
     // records state it (2026-12-03).
     std::string qualification;
+    // v27 (ABT #2933): a digital isolator's maximum data rate per channel (AAS digitalIsolator
+    // electrical.maximumDataRate, bit/s), stated by 143 of the 144 isolator records
+    // (2026-12-05); NaN when unstated. Not carried, a 100 Mbit/s ISOW7741DFMR came back
+    // 'equivalent' for a 150 Mbit/s TD541S-41H5.
+    double data_rate = kNaN();
     bool is_production = false;
 };
 

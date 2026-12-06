@@ -601,7 +601,10 @@ export const XREF = [
       snr_db: nz(r.snr), snr_frequency: r.snr_frequency ?? null,
       // v27 (ABT #2875): the qualification the record states, verbatim ('' = not stated =
       // UNKNOWN grade to the ranker, never "commercial"), as for the MOSFET / diode specs.
-      qualification: r.qualification ?? '' }),
+      qualification: r.qualification ?? '',
+      // v27 (ABT #2933): a digital isolator's maximum data rate per channel (bit/s), graded
+      // higher-is-better with the sample rate's rule. Null when unstated.
+      data_rate: nz(r.data_rate) }),
     // For an ADC original the architecture is a hard key too, so an ADC that does not state it
     // is not a verified original (the FAE honesty rule); for a switch or a multiplexer the
     // configuration is. Other subtypes compare neither.
@@ -643,6 +646,7 @@ export const XREF = [
       { key: 'temp_max_C', label: 'T max', row: 'temp_max_c', unit: '°C' },
       { key: 'fixed_gain', label: 'G', row: 'fixed_gain', unit: 'V/V' },
       { key: 'snr_db', label: 'SNR', row: 'snr', unit: 'dB' },
+      { key: 'data_rate', label: 'data rate', row: 'data_rate', unit: 'bit/s' },
     ],
   },
   {

@@ -83,6 +83,7 @@ json analog_spec(const json& r) {
     s["snr_db"] = num_at(r, "snr");
     s["snr_frequency"] = raw(r, "snr_frequency");
     s["qualification"] = r.value("qualification", "");
+    s["data_rate"] = num_at(r, "data_rate");  // v27 (ABT #2933)
     return s;
 }
 
@@ -177,4 +178,39 @@ TEST_CASE("ABT #2935: an isolator's side-1 supply window is the row's supply ran
                               "states 4.75-5.25 V"));
         CHECK(none->value("grade", "") != "drop_in");
     }
+}
+
+// ABT #2933. Mornsun TD541S-41H5 states electrical.maximumDataRate 150 Mbit/s; TI ISOW7741DFMR
+// states 100 Mbit/s and came back 'equivalent': the row carried no data rate. Carried, the
+// kAnalog data_rate row (the sample rate's rule: down to 0.9x warns, below FAILs) fails it with
+// a note naming both figures. The mirror (TD541S-41H5 for ISOW7741DFMR) passes.
+TEST_CASE("ABT #2933: an isolator's maximum data rate is carried and graded, lower = regression",
+          "[qarlos-2933][crossref][analog]") {
+    const json rows = isolators();
+    REQUIRE(rows.at("TD541S-41H5").value("data_rate", 0.0) == 150e6);
+    REQUIRE(rows.at("ISOW7741DFMR").value("data_rate", 0.0) == 100e6);
+
+    const json r = kelvin::crossref::cross_reference(
+        "analog", analog_spec(rows.at("TD541S-41H5")),
+        json::array({analog_spec(rows.at("ISOW7741DFMR"))}));
+    const json* c = cand(r, "ISOW7741DFMR");
+    REQUIRE(c != nullptr);
+    {
+        INFO(c->dump(1));
+        CHECK(verdict_of(*c, "data_rate") == "fail");
+        CHECK(has_note(*c, "lower maximum data rate: 100 Mbit/s against the original's "
+                           "150 Mbit/s"));
+        CHECK(c->value("direction", "") != "equivalent");
+        CHECK(c->value("direction", "") != "upgrade");
+        CHECK(c->value("grade", "") != "drop_in");
+    }
+
+    const json back = kelvin::crossref::cross_reference(
+        "analog", analog_spec(rows.at("ISOW7741DFMR")),
+        json::array({analog_spec(rows.at("TD541S-41H5"))}));
+    const json* m = cand(back, "TD541S-41H5");
+    REQUIRE(m != nullptr);
+    INFO(m->dump(1));
+    CHECK(verdict_of(*m, "data_rate") == "pass");
+    CHECK_FALSE(has_note(*m, "maximum data rate"));
 }
