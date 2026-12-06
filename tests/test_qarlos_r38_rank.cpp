@@ -184,3 +184,31 @@ TEST_CASE("ABT #2990: a BJT's qualification is carried, an AEC-Q101 original eng
     CHECK(c->value("grade", "") != "drop_in");
     CHECK(c->value("status", "") != "recommended");
 }
+
+// ABT #2966. YAGEO AC1206FR-07140RL is decoded automotive from its MPN (the AC series). No
+// resistor record can state a qualification (RAS part has no such field), and the decode knows
+// no Vishay or Panasonic series, yet Vishay CRCW1206140RFKEA and Panasonic ERA8VEB1400V were
+// FAILED "substitute is commercial". A grade nothing states is UNVERIFIED, demoted, with the
+// "confirm AEC-Q" note, never a FAIL.
+TEST_CASE("ABT #2966: a resistor whose grade no record states is unverified on automotive "
+          "grade, never commercial",
+          "[qarlos-2966][crossref][resistor]") {
+    const json rows =
+        rows_by_mpn(kelvin::build_resistor_shard(fixture("qarlos_2966_resistor_grade.ndjson")));
+    REQUIRE(rows.size() == 3);
+    const json orig = resistor_spec(rows.at("AC1206FR-07140RL"));
+    const json r = kelvin::crossref::cross_reference(
+        "resistor", orig,
+        json::array({resistor_spec(rows.at("CRCW1206140RFKEA")),
+                     resistor_spec(rows.at("ERA8VEB1400V"))}));
+    for (const char* mpn : {"CRCW1206140RFKEA", "ERA8VEB1400V"}) {
+        const json* c = cand(r, mpn);
+        REQUIRE(c != nullptr);
+        INFO(c->dump(1));
+        CHECK(verdict_of(*c, "automotive_grade") == "unverified");
+        CHECK_FALSE(has_note(*c, "substitute is commercial"));
+        CHECK(has_note(*c, "original is an automotive (AEC-Q) grade part; the substitute's "
+                           "record states no qualification"));
+        CHECK(c->value("status", "") != "recommended");
+    }
+}

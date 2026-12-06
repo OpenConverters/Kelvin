@@ -7972,8 +7972,15 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // says "Automotive" without naming AEC-Q states a market, not a qualification, so it is
     // unknown too. "-" is a placeholder, i.e. silence. Families without the field keep the
     // MPN decode as their only evidence (Murata GRM is a stated commercial series there).
+    // A resistor is the exception (ABT #2966): RAS part has no qualification field at all, so no
+    // resistor record can state a grade, and the MPN decode knows only the automotive series
+    // (YAGEO AC). An MPN it does not recognise says nothing about the part, so a resistor the
+    // decode does not mark automotive is UNKNOWN, never commercial: Vishay CRCW1206140RFKEA and
+    // Panasonic ERA8VEB1400V were FAILED as "commercial" against YAGEO's AC1206FR-07140RL on
+    // no record's word (Qarlos r38 seed 38483955).
     enum class Grade { Aec, NotAec, Unknown };
-    auto grade_of = [](const json& p) {
+    const bool grade_unstatable = cat == "resistor";
+    auto grade_of = [&](const json& p) {
         const std::string q = lower_copy(str(p, "qualification"));
         if (!q.empty() && q != "-") {
             if (q.find("aec") != std::string::npos) return Grade::Aec;
@@ -7983,7 +7990,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             return Grade::NotAec;
         }
         if (is_automotive_grade(str(p, "mpn"))) return Grade::Aec;
-        return p.contains("qualification") ? Grade::Unknown : Grade::NotAec;
+        return p.contains("qualification") || grade_unstatable ? Grade::Unknown : Grade::NotAec;
     };
     // A bare "Automotive" label on the ORIGINAL (Qarlos 2026-11-09, seed 20470567). The label
     // reads UNKNOWN for a SUBSTITUTE (it does not establish AEC-Q), and the same reading on
@@ -8033,9 +8040,10 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             penalty += opt.gate_weight * kVerdictFailPenalty;
             notes.push_back("original is an automotive (AEC-Q) grade part; substitute is commercial");
         } else if (g == Grade::Unknown) {
-            // Not a drop-in on the record's word either: an AEC-Q original cannot be
-            // replaced by a part whose qualification nobody has established, so the grade
-            // is capped the way an unverified footprint caps it, at no extra penalty.
+            // An AEC-Q original cannot be replaced on the record's word by a part whose
+            // qualification nobody has established: the verdict is UNVERIFIED and the status
+            // is demoted (never 'recommended'), at no extra penalty. The grade is NOT capped
+            // (owner rule, ABT #2966): status demotion only.
             params.push_back({{"name", "automotive_grade"}, {"verdict", UNVERIFIED}});
             demote();
             const std::string q = str(cand, "qualification");
