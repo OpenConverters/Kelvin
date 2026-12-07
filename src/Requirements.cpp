@@ -1,5 +1,6 @@
 #include "Requirements.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <map>
 #include <set>
@@ -614,6 +615,243 @@ const char* to_string(CapacitorPosition p) {
         case CapacitorPosition::BuckInput: return "buckInput";
     }
     return "";
+}
+
+// ---- gate driver (Shannon proposal D23) ------------------------------------
+const char* to_string(GateDriverRequestError e) {
+    switch (e) {
+        case GateDriverRequestError::UnknownKey: return "unknownKey";
+        case GateDriverRequestError::WrongType: return "wrongType";
+        case GateDriverRequestError::InvalidValue: return "invalidValue";
+        case GateDriverRequestError::UnknownEnumValue: return "unknownEnumValue";
+        case GateDriverRequestError::IncompleteRail: return "incompleteRail";
+        case GateDriverRequestError::TiebreakerRefused: return "tiebreakerRefused";
+    }
+    return "";
+}
+
+const char* to_string(GateDriverRejection r) {
+    switch (r) {
+        case GateDriverRejection::Unreadable: return "unreadable_row";
+        case GateDriverRejection::Discontinued: return "discontinued";
+        case GateDriverRejection::NotGateDriver: return "not_gate_driver";
+        case GateDriverRejection::ChannelConfigurationNotStated: return "channel_configuration_not_stated";
+        case GateDriverRejection::ChannelConfigurationMismatch: return "channel_configuration_mismatch";
+        case GateDriverRejection::IsolationNotStated: return "isolation_not_stated";
+        case GateDriverRejection::IsolationContradictory: return "isolation_contradictory";
+        case GateDriverRejection::IsolationMismatch: return "isolation_mismatch";
+        case GateDriverRejection::IsolationTypeNotStated: return "isolation_type_not_stated";
+        case GateDriverRejection::IsolationTypeBelowRequired: return "isolation_type_below_required";
+        case GateDriverRejection::IsolationWithstandNotStated: return "isolation_withstand_not_stated";
+        case GateDriverRejection::IsolationWithstandBelowRequired: return "isolation_withstand_below_required";
+        case GateDriverRejection::IsolationWorkingVoltageNotStated: return "isolation_working_voltage_not_stated";
+        case GateDriverRejection::IsolationWorkingVoltageBelowRequired: return "isolation_working_voltage_below_required";
+        case GateDriverRejection::SourceCurrentNotStated: return "source_current_not_stated";
+        case GateDriverRejection::SourceCurrentBelowRequired: return "source_current_below_required";
+        case GateDriverRejection::SinkCurrentNotStated: return "sink_current_not_stated";
+        case GateDriverRejection::SinkCurrentBelowRequired: return "sink_current_below_required";
+        case GateDriverRejection::DriveVoltageRangeNotStated: return "drive_voltage_range_not_stated";
+        case GateDriverRejection::GateRailOutsideDriveVoltageRange: return "gate_rail_outside_drive_voltage_range";
+        case GateDriverRejection::NegativeRailNotSupported: return "negative_rail_not_supported";
+        case GateDriverRejection::NegativeRailBelowNegativeBiasMin: return "negative_rail_below_negative_bias_min";
+        case GateDriverRejection::ChannelCountNotStated: return "channel_count_not_stated";
+        case GateDriverRejection::ChannelCountBelowRequired: return "channel_count_below_required";
+        case GateDriverRejection::PropagationDelayNotStated: return "propagation_delay_not_stated";
+        case GateDriverRejection::PropagationDelayAboveMaximum: return "propagation_delay_above_maximum";
+        case GateDriverRejection::OutputLevelsNotStated: return "output_levels_not_stated";
+        case GateDriverRejection::OutputLevelsKindMismatch: return "output_levels_kind_mismatch";
+        case GateDriverRejection::OutputKindNotStated: return "output_kind_not_stated";
+        case GateDriverRejection::OutputKindMismatch: return "output_kind_mismatch";
+    }
+    return "";
+}
+
+const char* to_string(GateRailBasis b) {
+    switch (b) {
+        case GateRailBasis::NotRequested: return "notRequested";
+        case GateRailBasis::Unipolar: return "unipolar";
+        case GateRailBasis::BipolarOutput: return "bipolarOutput";
+        case GateRailBasis::FloatingOutputReference: return "floatingOutputReference";
+    }
+    return "";
+}
+
+namespace {
+// The CTAS / PEAS enums the gate-driver keys name (CTAS controller.json $defs/gateDrive,
+// $defs/gateDriveOutput; PEAS utils.json $defs/isolationClass).
+const std::set<std::string>& kChannelConfigurations() {
+    static const std::set<std::string> s{"singleLow", "isolatedSingle", "singleHigh", "dualLow", "dualHigh",
+                                         "halfBridge"};
+    return s;
+}
+const std::set<std::string>& kOutputLevelsKinds() {
+    static const std::set<std::string> s{"railToRail", "belowSupply", "regulated",
+                                         "regulatedCappedBySupply"};
+    return s;
+}
+const std::set<std::string>& kOutputKinds() {
+    static const std::set<std::string> s{"single", "split"};
+    return s;
+}
+
+[[noreturn]] void gd_fail(GateDriverRequestError r, const std::string& key, const std::string& msg) {
+    throw InvalidGateDriverRequest(r, key, "gate driver: " + msg);
+}
+
+std::optional<double> gd_num(const json& req, const char* key) {
+    if (!req.contains(key) || req.at(key).is_null()) return std::nullopt;
+    const json& v = req.at(key);
+    if (!v.is_number() || v.is_boolean())
+        gd_fail(GateDriverRequestError::WrongType, key, std::string("'") + key + "' must be a number");
+    const double x = v.get<double>();
+    if (!std::isfinite(x))
+        gd_fail(GateDriverRequestError::InvalidValue, key, std::string("'") + key + "' must be finite");
+    return x;
+}
+
+std::optional<double> gd_positive(const json& req, const char* key) {
+    auto v = gd_num(req, key);
+    if (v && !(*v > 0))
+        gd_fail(GateDriverRequestError::InvalidValue, key, std::string("'") + key + "' must be > 0");
+    return v;
+}
+
+// A string or a non-empty array of strings, every one inside `allowed`.
+std::vector<std::string> gd_enum_list(const json& req, const char* key,
+                                      const std::set<std::string>& allowed) {
+    std::vector<std::string> out;
+    if (!req.contains(key) || req.at(key).is_null()) return out;
+    const json& v = req.at(key);
+    auto take = [&](const json& e) {
+        if (!e.is_string())
+            gd_fail(GateDriverRequestError::WrongType, key,
+                    std::string("'") + key + "' must be a string or an array of strings");
+        const std::string s = e.get<std::string>();
+        if (!allowed.count(s))
+            gd_fail(GateDriverRequestError::UnknownEnumValue, key,
+                    std::string("'") + key + "' value '" + s + "' is not in its CTAS enum");
+        if (std::find(out.begin(), out.end(), s) == out.end()) out.push_back(s);
+    };
+    if (v.is_array()) {
+        if (v.empty())
+            gd_fail(GateDriverRequestError::InvalidValue, key,
+                    std::string("'") + key + "' must not be an empty array");
+        for (const json& e : v) take(e);
+    } else {
+        take(v);
+    }
+    return out;
+}
+}  // namespace
+
+int isolation_class_rank(const std::string& cls) {
+    if (cls == "functional") return 0;
+    if (cls == "basic" || cls == "supplementary") return 1;
+    if (cls == "double" || cls == "reinforced") return 2;
+    return -1;
+}
+
+void GateDriverConstraints::validate() const {
+    if (rail_high.has_value() != rail_low.has_value())
+        gd_fail(GateDriverRequestError::IncompleteRail, "gateDriveRail",
+                "gateDriveRail needs both high and low");
+    if (rail_high && !(*rail_high > 0))
+        gd_fail(GateDriverRequestError::InvalidValue, "gateDriveRail",
+                "gateDriveRail.high must be > 0 V");
+    if (rail_low && *rail_low > 0)
+        gd_fail(GateDriverRequestError::InvalidValue, "gateDriveRail",
+                "gateDriveRail.low must be <= 0 V (the turn-off level relative to the source)");
+    if (minimum_isolation_class && isolation_class_rank(*minimum_isolation_class) < 0)
+        gd_fail(GateDriverRequestError::UnknownEnumValue, "minimumIsolationClass",
+                "minimumIsolationClass '" + *minimum_isolation_class +
+                    "' is not a PEAS isolationClass");
+    const bool asks_isolation_rating = minimum_isolation_class || min_isolation_withstand_rms ||
+                                       min_isolation_working_voltage ||
+                                       min_isolation_working_voltage_rms;
+    if (asks_isolation_rating && isolated && !*isolated)
+        gd_fail(GateDriverRequestError::InvalidValue, "isolated",
+                "an isolation rating is asked of a part requested as not isolated");
+    for (const auto& v : channel_configurations)
+        if (!kChannelConfigurations().count(v))
+            gd_fail(GateDriverRequestError::UnknownEnumValue, "channelConfiguration", v);
+    for (const auto& v : output_levels_kinds)
+        if (!kOutputLevelsKinds().count(v))
+            gd_fail(GateDriverRequestError::UnknownEnumValue, "outputLevelsKind", v);
+    for (const auto& v : output_kinds)
+        if (!kOutputKinds().count(v))
+            gd_fail(GateDriverRequestError::UnknownEnumValue, "outputKind", v);
+}
+
+GateDriverConstraints gate_driver_constraints(const json& req) {
+    if (!req.is_object())
+        gd_fail(GateDriverRequestError::WrongType, "", "requirements must be an object");
+    static const std::set<std::string> kKeys = {
+        "category",
+        "channelConfiguration",
+        "isolated",
+        "minimumIsolationClass",
+        "minimumIsolationWithstandVoltageRms",
+        "minimumIsolationWorkingVoltage",
+        "minimumIsolationWorkingVoltageRms",
+        "minimumSourceCurrentPeak",
+        "minimumSinkCurrentPeak",
+        "gateDriveRail",
+        "minimumChannelCount",
+        "maximumPropagationDelay",
+        "outputLevelsKind",
+        "outputKind"};
+    for (auto it = req.begin(); it != req.end(); ++it)
+        if (!kKeys.count(it.key()))
+            gd_fail(GateDriverRequestError::UnknownKey, it.key(),
+                    "unknown requirement '" + it.key() + "'");
+    GateDriverConstraints c;
+    if (req.contains("category") && !req.at("category").is_null()) {
+        const json& v = req.at("category");
+        if (!v.is_string())
+            gd_fail(GateDriverRequestError::WrongType, "category", "'category' must be a string");
+        if (v.get<std::string>() != "gateDriver")
+            gd_fail(GateDriverRequestError::InvalidValue, "category",
+                    "the gate-driver selector reads category 'gateDriver' only, not '" +
+                        v.get<std::string>() + "'");
+    }
+    c.channel_configurations = gd_enum_list(req, "channelConfiguration", kChannelConfigurations());
+    if (req.contains("isolated") && !req.at("isolated").is_null()) {
+        if (!req.at("isolated").is_boolean())
+            gd_fail(GateDriverRequestError::WrongType, "isolated", "'isolated' must be a boolean");
+        c.isolated = req.at("isolated").get<bool>();
+    }
+    if (req.contains("minimumIsolationClass") && !req.at("minimumIsolationClass").is_null()) {
+        if (!req.at("minimumIsolationClass").is_string())
+            gd_fail(GateDriverRequestError::WrongType, "minimumIsolationClass",
+                    "'minimumIsolationClass' must be a string");
+        c.minimum_isolation_class = req.at("minimumIsolationClass").get<std::string>();
+    }
+    c.min_isolation_withstand_rms = gd_positive(req, "minimumIsolationWithstandVoltageRms");
+    c.min_isolation_working_voltage = gd_positive(req, "minimumIsolationWorkingVoltage");
+    c.min_isolation_working_voltage_rms = gd_positive(req, "minimumIsolationWorkingVoltageRms");
+    c.min_source_peak = gd_positive(req, "minimumSourceCurrentPeak");
+    c.min_sink_peak = gd_positive(req, "minimumSinkCurrentPeak");
+    c.min_channel_count = gd_positive(req, "minimumChannelCount");
+    if (c.min_channel_count && std::floor(*c.min_channel_count) != *c.min_channel_count)
+        gd_fail(GateDriverRequestError::InvalidValue, "minimumChannelCount",
+                "'minimumChannelCount' must be an integer");
+    c.max_propagation_delay = gd_positive(req, "maximumPropagationDelay");
+    if (req.contains("gateDriveRail") && !req.at("gateDriveRail").is_null()) {
+        const json& r = req.at("gateDriveRail");
+        if (!r.is_object())
+            gd_fail(GateDriverRequestError::WrongType, "gateDriveRail",
+                    "'gateDriveRail' must be an object {high, low} in V");
+        for (auto it = r.begin(); it != r.end(); ++it)
+            if (it.key() != "high" && it.key() != "low")
+                gd_fail(GateDriverRequestError::UnknownKey, "gateDriveRail." + it.key(),
+                        "unknown gateDriveRail key '" + it.key() + "'");
+        c.rail_high = gd_num(r, "high");
+        c.rail_low = gd_num(r, "low");
+    }
+    c.output_levels_kinds = gd_enum_list(req, "outputLevelsKind", kOutputLevelsKinds());
+    c.output_kinds = gd_enum_list(req, "outputKind", kOutputKinds());
+    c.validate();
+    return c;
 }
 
 }  // namespace kelvin

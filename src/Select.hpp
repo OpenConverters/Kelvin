@@ -52,6 +52,16 @@ json select_capacitor(const Shard<CapacitorRow>& shard, const CapacitorConstrain
 json select_controller(const Shard<ControllerRow>& shard, const ControllerConstraints& c,
                        size_t max_candidates = kDefaultMaxCandidates,
                        RecordFetcher* fetcher = nullptr, const MfrPolicy& mfr = {});
+// Gate driver (Shannon proposal D23): controller-shard rows of category gateDriver, filtered by
+// GateDriverConstraints. A part whose record does not state a field a requested filter reads is
+// EXCLUDED under its own *_not_stated rejection, never read as 0. Order: (1) lifecycle status
+// stated before not stated (excludeDiscontinued), (2) parts with a USD distributor unit cost
+// before parts with none, lowest cost first, (3) part number (byte order), (4) source line.
+// Throws NoCandidates (category "GateDriverConstraints", the rejection histogram keyed by
+// to_string(GateDriverRejection)) when none pass.
+json select_gate_driver(const Shard<ControllerRow>& shard, const GateDriverConstraints& c,
+                        size_t max_candidates = kDefaultMaxCandidates,
+                        RecordFetcher* fetcher = nullptr, const MfrPolicy& mfr = {});
 json select_resistor(const Shard<ResistorRow>& shard, const ResistorConstraints& c,
                      size_t max_candidates = kDefaultMaxCandidates,
                      RecordFetcher* fetcher = nullptr, const MfrPolicy& mfr = {});

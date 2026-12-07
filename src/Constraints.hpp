@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace kelvin {
 
@@ -384,6 +385,115 @@ struct ControllerConstraints {
     // drops the part, an unstated one is one UNVERIFIED item that ranks after the stated ones.
     bool exclude_discontinued = true;
     void validate() const {}  // Python ControllerConstraints has no __post_init__
+};
+
+// ---- Gate driver (Shannon proposal D23, 2026-12-07) --------------------------
+// Why a gate-driver request was refused before any part was looked at. Callers switch on this,
+// never on the message (Alf 2026-11-24: answers between components are enums).
+enum class GateDriverRequestError {
+    UnknownKey,         // a requirement / option key the selector does not read
+    WrongType,          // a key present with the wrong JSON type
+    InvalidValue,       // a number out of its physical range (negative current, high <= low, ...)
+    UnknownEnumValue,   // a value outside the CTAS / PEAS enum the key names
+    IncompleteRail,     // gateDriveRail without both high and low
+    TiebreakerRefused,  // the gate-driver selector has one order
+};
+const char* to_string(GateDriverRequestError e);
+
+struct InvalidGateDriverRequest : InvalidOptions {
+    GateDriverRequestError reason;
+    std::string key;  // the offending key ("" when none applies)
+    InvalidGateDriverRequest(GateDriverRequestError r, std::string k, const std::string& msg)
+        : InvalidOptions(msg), reason(r), key(std::move(k)) {}
+};
+
+// Why one catalogue part was not offered. Its to_string is the rejection-histogram key, so the
+// histogram keys are a fixed vocabulary. Every "*NotStated" reason is a part EXCLUDED because
+// its record lacks a field the request filters on (never read as 0).
+enum class GateDriverRejection {
+    Unreadable,
+    Discontinued,
+    NotGateDriver,
+    ChannelConfigurationNotStated,
+    ChannelConfigurationMismatch,
+    IsolationNotStated,
+    IsolationContradictory,
+    IsolationMismatch,
+    IsolationTypeNotStated,
+    IsolationTypeBelowRequired,
+    IsolationWithstandNotStated,
+    IsolationWithstandBelowRequired,
+    IsolationWorkingVoltageNotStated,
+    IsolationWorkingVoltageBelowRequired,
+    SourceCurrentNotStated,
+    SourceCurrentBelowRequired,
+    SinkCurrentNotStated,
+    SinkCurrentBelowRequired,
+    DriveVoltageRangeNotStated,
+    GateRailOutsideDriveVoltageRange,
+    NegativeRailNotSupported,
+    NegativeRailBelowNegativeBiasMin,
+    ChannelCountNotStated,
+    ChannelCountBelowRequired,
+    PropagationDelayNotStated,
+    PropagationDelayAboveMaximum,
+    OutputLevelsNotStated,
+    OutputLevelsKindMismatch,
+    OutputKindNotStated,
+    OutputKindMismatch,
+};
+const char* to_string(GateDriverRejection r);
+
+// How a part's stated drive range covers the requested rail.
+enum class GateRailBasis {
+    NotRequested,             // no gateDriveRail in the request
+    Unipolar,                 // low == 0: high inside driveVoltage [min, max]
+    BipolarOutput,            // low < 0, the part states negativeBiasMin: high inside the range
+                              // and low >= negativeBiasMin
+    FloatingOutputReference,  // low < 0, no negativeBiasMin, an isolated part: its output return
+                              // tied to the negative rail, so the swing high - low must lie inside
+                              // driveVoltage [min, max]
+};
+const char* to_string(GateRailBasis b);
+
+// PEAS isolationClass order: functional 0 < basic = supplementary 1 < double = reinforced 2;
+// -1 for a value outside the enum.
+int isolation_class_rank(const std::string& cls);
+
+// Every field optional: an absent one does not filter. A present one EXCLUDES every part whose
+// record does not state the datum (its own *NotStated rejection).
+struct GateDriverConstraints {
+    // CTAS gateDrive.channelConfiguration, any of (singleLow, singleHigh, dualLow, dualHigh, isolatedSingle,
+    // halfBridge).
+    std::vector<std::string> channel_configurations;
+    // true: function.isolation primaryToSecondary or an electrical.isolation block; false: a
+    // stated non-isolated position (function.isolation none / primarySide / secondarySide) and
+    // no electrical.isolation block.
+    std::optional<bool> isolated;
+    // PEAS isolationClass, at least: functional < basic = supplementary < double = reinforced
+    // (IEC 60664-1: reinforced insulation is equivalent to double insulation).
+    std::optional<std::string> minimum_isolation_class;
+    std::optional<double> min_isolation_withstand_rms;    // V rms
+    // V peak across the barrier. A record states V peak or V rms or both: one that reaches the number
+    // is enough. An rms rating is compared as it stands, so a part is never given more than it states.
+    std::optional<double> min_isolation_working_voltage;
+    // V rms of a sine (TAS designRequirements.isolationVoltage): an rms rating as it stands, a peak
+    // rating over the square root of 2.
+    std::optional<double> min_isolation_working_voltage_rms;
+    std::optional<double> min_source_peak;                // A
+    std::optional<double> min_sink_peak;                  // A
+    // The gate rail per switch technology (Shannon D14), V relative to the switch source:
+    // high > 0, low <= 0 (e.g. +18 / -3 SiC). Both or neither.
+    std::optional<double> rail_high, rail_low;
+    std::optional<double> min_channel_count;
+    std::optional<double> max_propagation_delay;  // s
+    // CTAS gateDrive.outputLevels[].kind (railToRail, belowSupply, regulated,
+    // regulatedCappedBySupply), any of; every stated output must be one of them.
+    std::vector<std::string> output_levels_kinds;
+    // CTAS gateDriveOutput kind (single, split), any of; every stated output must be one.
+    std::vector<std::string> output_kinds;
+    bool exclude_discontinued = true;
+    void validate() const;
 };
 
 struct ResistorConstraints {

@@ -2790,6 +2790,56 @@ std::optional<ControllerRow> extract_controller(const json& env) {
     }
     r.integrated_fet = get_bool(*fn, "integratedFet", false);
     r.integrated_driver = (r.category == "gateDriver") || get_bool(*fn, "integratedDriver", false);
+
+    // v38 (Shannon D23): the gate-drive output stage and isolation, stated values only.
+    if (auto v = get_num(*fn, "channelCount")) r.channel_count = *v;
+    if (auto v = get_str(*fn, "isolation")) r.isolation = *v;
+    if (el) {
+        if (const json* gd = obj_get(*el, "gateDrive"); gd && gd->is_object()) {
+            if (auto v = get_num(*gd, "sourceCurrentPeak")) r.gd_source_peak = *v;
+            if (auto v = get_num(*gd, "sinkCurrentPeak")) r.gd_sink_peak = *v;
+            if (const json* dv = obj_get(*gd, "driveVoltage"); dv && dv->is_object()) {
+                if (auto v = get_num(*dv, "minimum")) r.gd_drive_v_min = *v;
+                if (auto v = get_num(*dv, "maximum")) r.gd_drive_v_max = *v;
+                if (auto v = get_num(*dv, "nominal")) r.gd_drive_v_nominal = *v;
+            }
+            if (auto v = get_num(*gd, "negativeBiasMin")) r.gd_negative_bias_min = *v;
+            if (auto v = get_num(*gd, "propagationDelay")) r.gd_propagation_delay = *v;
+            if (auto v = get_str(*gd, "channelConfiguration")) r.gd_channel_configuration = *v;
+            if (const json* ol = obj_get(*gd, "outputLevels"); ol && ol->is_array()) {
+                for (const json& o : *ol) {
+                    if (auto k = get_str(o, "kind")) r.gd_output_levels_kinds.push_back(*k);
+                    if (const json* out = obj_get(o, "output"))
+                        if (auto k = get_str(*out, "kind")) r.gd_output_kinds.push_back(*k);
+                }
+            }
+        }
+        if (const json* iso = obj_get(*el, "isolation"); iso && iso->is_object()) {
+            r.has_isolation_rating = true;
+            if (auto v = get_str(*iso, "isolationType")) r.isolation_type = *v;
+            if (auto v = get_num(*iso, "withstandVoltageRms")) r.isolation_withstand_rms = *v;
+            if (auto v = get_num(*iso, "workingVoltage")) r.isolation_working_voltage = *v;
+            if (auto v = get_num(*iso, "workingVoltageRms")) r.isolation_working_voltage_rms = *v;
+        }
+    }
+    // Distributor unit costs: only a stated positive value with a currency (as extract_mosfet).
+    if (const json* dis = obj_get(*ctrl, "distributorsInfo"); dis && dis->is_array()) {
+        json quotes = json::array();
+        for (const json& d : *dis) {
+            if (!d.is_object()) continue;
+            const json* cost = obj_get(d, "cost");
+            if (!cost || !cost->is_object()) continue;
+            auto v = get_num(*cost, "value");
+            auto cur = get_str(*cost, "currency");
+            if (!v || !(*v > 0) || !cur || cur->empty()) continue;
+            json q = {{"distributor", get_str(d, "name").value_or("")},
+                      {"unitCost", *v},
+                      {"currency", *cur}};
+            if (auto moq = get_num(d, "moq"); moq && *moq > 0) q["moq"] = *moq;
+            quotes.push_back(std::move(q));
+        }
+        if (!quotes.empty()) r.price_quotes = quotes.dump();
+    }
     return r;
 }
 

@@ -49,6 +49,15 @@ TimingConstraints timing_constraints(const json& req);
 // rest per type (analog_requirement_keys); a key that does not apply to the type throws.
 AnalogConstraints analog_constraints(const json& req);
 
+// Gate-driver requirements -> constraints (Shannon proposal D23). Every key optional; a key the
+// selector does not read, a wrong type, an out-of-range number or a value outside its CTAS /
+// PEAS enum throws InvalidGateDriverRequest with its reason enum. Keys: category ("gateDriver"
+// only), channelConfiguration (string or array), isolated (bool), minimumIsolationClass,
+// minimumIsolationWithstandVoltageRms, minimumIsolationWorkingVoltage,
+// minimumSourceCurrentPeak, minimumSinkCurrentPeak, gateDriveRail {high, low},
+// minimumChannelCount, maximumPropagationDelay, outputLevelsKind, outputKind (string or array).
+GateDriverConstraints gate_driver_constraints(const json& req);
+
 // Magnetic design requirements -> targets. Target inductance is the MAS `magnetizingInductance`
 // (falling back to `inductance` / `desiredInductance`), resolved from a dimensionWithTolerance.
 // Every field is optional (the magnetic path returns ranked matches even for a spec-less seed),

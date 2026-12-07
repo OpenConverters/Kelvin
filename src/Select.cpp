@@ -1123,6 +1123,328 @@ json select_controller(const Shard<ControllerRow>& shard, const ControllerConstr
     return result;
 }
 
+namespace {
+// The lowest USD unit cost among a row's distributor quotes; nullopt when it has none. Quotes in
+// another currency are not converted (no exchange rate is on record) and do not price the part.
+std::optional<double> lowest_usd_unit_cost(const ControllerRow& r) {
+    if (r.price_quotes.empty()) return std::nullopt;
+    std::optional<double> best;
+    for (const json& q : json::parse(r.price_quotes)) {
+        if (q.at("currency").get<std::string>() != "USD") continue;
+        const double v = q.at("unitCost").get<double>();
+        if (!best || v < *best) best = v;
+    }
+    return best;
+}
+
+bool all_in(const std::vector<std::string>& stated, const std::vector<std::string>& accepted) {
+    for (const auto& s : stated)
+        if (std::find(accepted.begin(), accepted.end(), s) == accepted.end()) return false;
+    return true;
+}
+
+// What the record states about isolation: true isolated, false not isolated, nullopt not stated.
+// Throws nothing; a record whose function.isolation says non-isolated while it carries an
+// electrical.isolation rating is contradictory and reported as such by the caller.
+enum class IsolationState { NotStated, Isolated, NotIsolated, Contradictory };
+IsolationState isolation_state(const ControllerRow& r) {
+    const bool fn_isolated = r.isolation == "primaryToSecondary";
+    const bool fn_not = !r.isolation.empty() && !fn_isolated;
+    if (fn_not && r.has_isolation_rating) return IsolationState::Contradictory;
+    if (fn_isolated || r.has_isolation_rating) return IsolationState::Isolated;
+    if (fn_not) return IsolationState::NotIsolated;
+    return IsolationState::NotStated;
+}
+const char* to_string(IsolationState s) {
+    switch (s) {
+        case IsolationState::NotStated: return "notStated";
+        case IsolationState::Isolated: return "isolated";
+        case IsolationState::NotIsolated: return "notIsolated";
+        case IsolationState::Contradictory: return "contradictory";
+    }
+    return "";
+}
+
+json nan_null(double x) { return std::isnan(x) ? json(nullptr) : json(x); }
+}  // namespace
+
+json select_gate_driver(const Shard<ControllerRow>& shard, const GateDriverConstraints& c,
+                        size_t max_candidates, RecordFetcher* fetcher, const MfrPolicy& mfr) {
+    c.validate();
+    std::map<std::string, uint64_t> rej;
+    auto reject = [&](GateDriverRejection r) { rej[to_string(r)]++; };
+    rej[to_string(GateDriverRejection::Unreadable)] = shard.meta.unreadable_row_count;
+    struct Pass {
+        const ControllerRow* row;
+        GateRailBasis rail_basis;
+        json checks;
+    };
+    std::vector<Pass> passing;
+    uint64_t drivers = 0;
+    for (const auto& r : shard.rows) {
+        if (r.category != "gateDriver") { reject(GateDriverRejection::NotGateDriver); continue; }
+        ++drivers;
+        if (!status_gate(r, c.exclude_discontinued, rej)) continue;
+        json checks = json::array();
+        auto pass = [&](const char* key, json required, json stated) {
+            checks.push_back({{"key", key}, {"required", std::move(required)},
+                              {"stated", std::move(stated)}, {"verdict", "pass"}});
+        };
+        // Channel configuration (CTAS enum).
+        if (!c.channel_configurations.empty()) {
+            if (r.gd_channel_configuration.empty()) {
+                reject(GateDriverRejection::ChannelConfigurationNotStated); continue;
+            }
+            if (!all_in({r.gd_channel_configuration}, c.channel_configurations)) {
+                reject(GateDriverRejection::ChannelConfigurationMismatch); continue;
+            }
+            pass("channelConfiguration", c.channel_configurations, r.gd_channel_configuration);
+        }
+        // Isolation.
+        const IsolationState iso = isolation_state(r);
+        const bool needs_iso_state = c.isolated.has_value() || c.minimum_isolation_class ||
+                                     c.min_isolation_withstand_rms ||
+                                     c.min_isolation_working_voltage ||
+                                     c.min_isolation_working_voltage_rms;
+        if (needs_iso_state) {
+            if (iso == IsolationState::Contradictory) {
+                reject(GateDriverRejection::IsolationContradictory); continue;
+            }
+            if (iso == IsolationState::NotStated) {
+                reject(GateDriverRejection::IsolationNotStated); continue;
+            }
+            // Not given but an isolation rating asked: only an isolated part carries one.
+            const bool want = c.isolated.has_value() ? *c.isolated : true;
+            if ((iso == IsolationState::Isolated) != want) {
+                reject(GateDriverRejection::IsolationMismatch); continue;
+            }
+            pass("isolated", want, to_string(iso));
+        }
+        if (c.minimum_isolation_class) {
+            if (r.isolation_type.empty()) { reject(GateDriverRejection::IsolationTypeNotStated); continue; }
+            const int have = isolation_class_rank(r.isolation_type);
+            if (have < 0) { reject(GateDriverRejection::IsolationTypeNotStated); continue; }
+            if (have < isolation_class_rank(*c.minimum_isolation_class)) {
+                reject(GateDriverRejection::IsolationTypeBelowRequired); continue;
+            }
+            pass("minimumIsolationClass", *c.minimum_isolation_class, r.isolation_type);
+        }
+        if (c.min_isolation_withstand_rms) {
+            if (std::isnan(r.isolation_withstand_rms)) {
+                reject(GateDriverRejection::IsolationWithstandNotStated); continue;
+            }
+            if (r.isolation_withstand_rms < *c.min_isolation_withstand_rms) {
+                reject(GateDriverRejection::IsolationWithstandBelowRequired); continue;
+            }
+            pass("minimumIsolationWithstandVoltageRms", *c.min_isolation_withstand_rms,
+                 r.isolation_withstand_rms);
+        }
+        if (c.min_isolation_working_voltage) {
+            // Either basis; fmax ignores the one not stated.
+            const double stated = std::fmax(r.isolation_working_voltage, r.isolation_working_voltage_rms);
+            if (std::isnan(stated)) {
+                reject(GateDriverRejection::IsolationWorkingVoltageNotStated); continue;
+            }
+            if (stated < *c.min_isolation_working_voltage) {
+                reject(GateDriverRejection::IsolationWorkingVoltageBelowRequired); continue;
+            }
+            pass("minimumIsolationWorkingVoltage", *c.min_isolation_working_voltage,
+                 {{"peak", nan_null(r.isolation_working_voltage)},
+                  {"rms", nan_null(r.isolation_working_voltage_rms)}});
+        }
+        if (c.min_isolation_working_voltage_rms) {
+            const double stated = std::fmax(r.isolation_working_voltage_rms,
+                                            r.isolation_working_voltage / std::sqrt(2.0));
+            if (std::isnan(stated)) {
+                reject(GateDriverRejection::IsolationWorkingVoltageNotStated); continue;
+            }
+            if (stated < *c.min_isolation_working_voltage_rms) {
+                reject(GateDriverRejection::IsolationWorkingVoltageBelowRequired); continue;
+            }
+            pass("minimumIsolationWorkingVoltageRms", *c.min_isolation_working_voltage_rms,
+                 {{"peak", nan_null(r.isolation_working_voltage)},
+                  {"rms", nan_null(r.isolation_working_voltage_rms)}});
+        }
+        // Peak drive currents.
+        if (c.min_source_peak) {
+            if (std::isnan(r.gd_source_peak)) { reject(GateDriverRejection::SourceCurrentNotStated); continue; }
+            if (r.gd_source_peak < *c.min_source_peak) {
+                reject(GateDriverRejection::SourceCurrentBelowRequired); continue;
+            }
+            pass("minimumSourceCurrentPeak", *c.min_source_peak, r.gd_source_peak);
+        }
+        if (c.min_sink_peak) {
+            if (std::isnan(r.gd_sink_peak)) { reject(GateDriverRejection::SinkCurrentNotStated); continue; }
+            if (r.gd_sink_peak < *c.min_sink_peak) {
+                reject(GateDriverRejection::SinkCurrentBelowRequired); continue;
+            }
+            pass("minimumSinkCurrentPeak", *c.min_sink_peak, r.gd_sink_peak);
+        }
+        // Gate rail against the stated positive output-side drive range.
+        GateRailBasis basis = GateRailBasis::NotRequested;
+        if (c.rail_high) {
+            const double hi = *c.rail_high, lo = *c.rail_low;
+            if (std::isnan(r.gd_drive_v_min) || std::isnan(r.gd_drive_v_max)) {
+                reject(GateDriverRejection::DriveVoltageRangeNotStated); continue;
+            }
+            auto inside = [&](double v) { return r.gd_drive_v_min <= v && v <= r.gd_drive_v_max; };
+            if (lo == 0) {
+                if (!inside(hi)) { reject(GateDriverRejection::GateRailOutsideDriveVoltageRange); continue; }
+                basis = GateRailBasis::Unipolar;
+            } else if (!std::isnan(r.gd_negative_bias_min)) {
+                if (!inside(hi)) { reject(GateDriverRejection::GateRailOutsideDriveVoltageRange); continue; }
+                if (lo < r.gd_negative_bias_min) {
+                    reject(GateDriverRejection::NegativeRailBelowNegativeBiasMin); continue;
+                }
+                basis = GateRailBasis::BipolarOutput;
+            } else if (iso == IsolationState::Isolated) {
+                if (!inside(hi - lo)) { reject(GateDriverRejection::GateRailOutsideDriveVoltageRange); continue; }
+                basis = GateRailBasis::FloatingOutputReference;
+            } else {
+                // A negative turn-off level needs a stated negativeBiasMin or an isolated output
+                // whose return can sit on the negative rail; this record states neither.
+                reject(GateDriverRejection::NegativeRailNotSupported); continue;
+            }
+            pass("gateDriveRail", {{"high", hi}, {"low", lo}},
+                 {{"driveVoltageMinimum", r.gd_drive_v_min},
+                  {"driveVoltageMaximum", r.gd_drive_v_max},
+                  {"negativeBiasMin", nan_null(r.gd_negative_bias_min)},
+                  {"basis", to_string(basis)}});
+        }
+        if (c.min_channel_count) {
+            if (std::isnan(r.channel_count)) { reject(GateDriverRejection::ChannelCountNotStated); continue; }
+            if (r.channel_count < *c.min_channel_count) {
+                reject(GateDriverRejection::ChannelCountBelowRequired); continue;
+            }
+            pass("minimumChannelCount", *c.min_channel_count, r.channel_count);
+        }
+        if (c.max_propagation_delay) {
+            if (std::isnan(r.gd_propagation_delay)) {
+                reject(GateDriverRejection::PropagationDelayNotStated); continue;
+            }
+            if (r.gd_propagation_delay > *c.max_propagation_delay) {
+                reject(GateDriverRejection::PropagationDelayAboveMaximum); continue;
+            }
+            pass("maximumPropagationDelay", *c.max_propagation_delay, r.gd_propagation_delay);
+        }
+        if (!c.output_levels_kinds.empty()) {
+            if (r.gd_output_levels_kinds.empty()) {
+                reject(GateDriverRejection::OutputLevelsNotStated); continue;
+            }
+            if (!all_in(r.gd_output_levels_kinds, c.output_levels_kinds)) {
+                reject(GateDriverRejection::OutputLevelsKindMismatch); continue;
+            }
+            pass("outputLevelsKind", c.output_levels_kinds, r.gd_output_levels_kinds);
+        }
+        if (!c.output_kinds.empty()) {
+            if (r.gd_output_kinds.empty()) { reject(GateDriverRejection::OutputKindNotStated); continue; }
+            if (!all_in(r.gd_output_kinds, c.output_kinds)) {
+                reject(GateDriverRejection::OutputKindMismatch); continue;
+            }
+            pass("outputKind", c.output_kinds, r.gd_output_kinds);
+        }
+        passing.push_back({&r, basis, std::move(checks)});
+    }
+    if (passing.empty())
+        throw NoCandidates("GateDriverConstraints", emit_rejections(rej),
+                           shard.meta.source_line_count);
+
+    // Order: lifecycle stated first, then priced (USD) before unpriced and cheapest first, then
+    // part number, then source line. Precompute the keys once.
+    struct Key {
+        int unv;
+        int unpriced;
+        double cost;
+        const std::string* mpn;
+        uint32_t lineno;
+    };
+    std::vector<std::pair<Key, size_t>> order;
+    order.reserve(passing.size());
+    for (size_t i = 0; i < passing.size(); ++i) {
+        const ControllerRow& r = *passing[i].row;
+        const auto cost = lowest_usd_unit_cost(r);
+        order.push_back({{status_unverified(r, c.exclude_discontinued) ? 1 : 0, cost ? 0 : 1,
+                          cost ? *cost : 0.0, &r.mpn, r.lineno},
+                         i});
+    }
+    std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) {
+        const Key &x = a.first, &y = b.first;
+        if (x.unv != y.unv) return x.unv < y.unv;
+        if (x.unpriced != y.unpriced) return x.unpriced < y.unpriced;
+        if (x.cost != y.cost) return x.cost < y.cost;
+        if (*x.mpn != *y.mpn) return *x.mpn < *y.mpn;
+        return x.lineno < y.lineno;
+    });
+    std::vector<const ControllerRow*> sorted;
+    std::map<const ControllerRow*, size_t> pass_of;
+    sorted.reserve(order.size());
+    for (const auto& o : order) {
+        sorted.push_back(passing[o.second].row);
+        pass_of[passing[o.second].row] = o.second;
+    }
+
+    json result;
+    result["category"] = "controller";
+    result["selector"] = "gateDriver";
+    result["tiebreaker"] = "gate_driver_rank";
+    result["rankingRule"] =
+        "lifecycle status stated before not stated; then parts with a USD distributor unit cost "
+        "before parts with none, lowest cost first; then part number; then source line";
+    result["restriction"] =
+        "only gateDriver records that STATE every field the request filters on are candidates; "
+        "a record lacking one is excluded under its *_not_stated rejection, never read as 0";
+    result["totalRowsConsidered"] = shard.meta.source_line_count;
+    result["gateDriversInCatalogue"] = drivers;
+    result["alternativesConsidered"] = passing.size();
+    result["rejections"] = emit_rejections(rej);
+    result["manufacturers"] = manufacturer_facet(sorted);
+    json cands = json::array();
+    const auto chosen = apply_mfr_policy(sorted, max_candidates, mfr);
+    for (const ControllerRow* x : chosen) {
+        const Pass& p = passing[pass_of.at(x)];
+        json cd = base_candidate(x, fetcher);
+        cd["gateDrive"] = {{"sourceCurrentPeak", nan_null(x->gd_source_peak)},
+                           {"sinkCurrentPeak", nan_null(x->gd_sink_peak)},
+                           {"driveVoltageMinimum", nan_null(x->gd_drive_v_min)},
+                           {"driveVoltageMaximum", nan_null(x->gd_drive_v_max)},
+                           {"driveVoltageNominal", nan_null(x->gd_drive_v_nominal)},
+                           {"negativeBiasMin", nan_null(x->gd_negative_bias_min)},
+                           {"propagationDelay", nan_null(x->gd_propagation_delay)},
+                           {"channelConfiguration", x->gd_channel_configuration.empty()
+                                                        ? json(nullptr)
+                                                        : json(x->gd_channel_configuration)},
+                           {"outputLevelsKinds", x->gd_output_levels_kinds},
+                           {"outputKinds", x->gd_output_kinds}};
+        cd["channelCount"] = nan_null(x->channel_count);
+        cd["isolation"] = {{"state", to_string(isolation_state(*x))},
+                           {"position", x->isolation.empty() ? json(nullptr) : json(x->isolation)},
+                           {"isolationType",
+                            x->isolation_type.empty() ? json(nullptr) : json(x->isolation_type)},
+                           {"withstandVoltageRms", nan_null(x->isolation_withstand_rms)},
+                           {"workingVoltage", nan_null(x->isolation_working_voltage)},
+                           {"workingVoltageRms", nan_null(x->isolation_working_voltage_rms)}};
+        cd["gateRailBasis"] = to_string(p.rail_basis);
+        cd["checks"] = p.checks;
+        json price;
+        price["quotes"] = x->price_quotes.empty() ? json::array() : json::parse(x->price_quotes);
+        const auto cost = lowest_usd_unit_cost(*x);
+        price["lowestUsdUnitCost"] = cost ? json(*cost) : json(nullptr);
+        price["basis"] = x->price_quotes.empty()
+                             ? "not stated: the record carries no distributor cost"
+                             : "unit cost as the distributor states it; no price breaks on record";
+        cd["price"] = std::move(price);
+        cd["unverified"] = json::array();
+        cd["notes"] = json::array();
+        cd["sortKey"] = {{"statusUnverified", false},
+                         {"priced", cost.has_value()},
+                         {"lowestUsdUnitCost", cost ? json(*cost) : json(nullptr)}};
+        if (status_unverified(*x, c.exclude_discontinued)) mark_status_unverified(cd);
+        cands.push_back(std::move(cd));
+    }
+    result["candidates"] = std::move(cands);
+    return result;
+}
+
 json select_resistor(const Shard<ResistorRow>& shard, const ResistorConstraints& c,
                      size_t max_candidates, RecordFetcher* fetcher, const MfrPolicy& mfr) {
     c.validate();

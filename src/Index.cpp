@@ -306,7 +306,12 @@ constexpr char kCurveMagic[8] = {'K', 'E', 'L', 'V', 'C', 'R', 'V', '\1'};
 // v37 (Alf 2027-01-01, ABT #2453): mosfet and bjt rows hold the second transistor of a complementary
 // package, and the mosfet curve shard its curves. Every shard must be rebuilt and every engine
 // redeployed together.
-constexpr uint32_t kFormatVersion = 37;
+// v38 carries a controller's gate-drive output stage and isolation (ControllerRow.gd_* /
+// channel_count / isolation*; CTAS electrical.gateDrive, function.channelCount,
+// function.isolation, electrical.isolation) and its distributor quotes, for the gate-driver
+// selector (Shannon proposal D23). Every
+// shard must be rebuilt with a v38 kelvin-index and every consumer released together.
+constexpr uint32_t kFormatVersion = 38;
 
 // Identity of the code that produces rows, so a cached shard can be recognised as
 // having been built by a DIFFERENT extractor than the one running now (ABT #426).
@@ -1124,6 +1129,25 @@ void row_io(Ar& ar, ControllerRow& r) {
     ar.strvec(r.topologies);
     ar.boolean(r.integrated_fet);
     ar.boolean(r.integrated_driver);
+    // v38 (Shannon D23, gate-driver selector)
+    ar.dbl(r.gd_source_peak);
+    ar.dbl(r.gd_sink_peak);
+    ar.dbl(r.gd_drive_v_min);
+    ar.dbl(r.gd_drive_v_max);
+    ar.dbl(r.gd_drive_v_nominal);
+    ar.dbl(r.gd_negative_bias_min);
+    ar.dbl(r.gd_propagation_delay);
+    ar.str(r.gd_channel_configuration);
+    ar.strvec(r.gd_output_levels_kinds);
+    ar.strvec(r.gd_output_kinds);
+    ar.dbl(r.channel_count);
+    ar.str(r.isolation);
+    ar.boolean(r.has_isolation_rating);
+    ar.str(r.isolation_type);
+    ar.dbl(r.isolation_withstand_rms);
+    ar.dbl(r.isolation_working_voltage);
+    ar.dbl(r.isolation_working_voltage_rms);
+    ar.str(r.price_quotes);
     io_order_code_facts(ar, r);  // v34, keep last
 }
 

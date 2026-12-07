@@ -1888,6 +1888,37 @@ struct ControllerRow : RowBase {
     double vin_max() const { return 1e12; }
     double fsw_min_khz() const { return 0.0; }
     double fsw_max_khz() const { return 1e12; }
+
+    // v38 (Shannon D23, the gate-driver selector) — the CTAS electrical.gateDrive output stage
+    // and the isolation a driver states, read verbatim. NaN / "" / empty = the record does not
+    // state it; the selector EXCLUDES a part lacking a field a filter needs, never reads it as 0.
+    double gd_source_peak = kNaN();     // A, gateDrive.sourceCurrentPeak
+    double gd_sink_peak = kNaN();       // A, gateDrive.sinkCurrentPeak
+    // V, gateDrive.driveVoltage minimum / maximum: the positive output-side drive-rail range.
+    // A nominal-only driveVoltage states no range and leaves both NaN (gd_drive_v_nominal keeps
+    // it for display). electrical.supplyVoltage is NOT read as the rail: on an isolated driver
+    // it is the input-side supply (UCC21710 3-5.5 V).
+    double gd_drive_v_min = kNaN();
+    double gd_drive_v_max = kNaN();
+    double gd_drive_v_nominal = kNaN();
+    double gd_negative_bias_min = kNaN();  // V (<= 0), gateDrive.negativeBiasMin
+    double gd_propagation_delay = kNaN();  // s, gateDrive.propagationDelay
+    std::string gd_channel_configuration;  // gateDrive.channelConfiguration (CTAS enum)
+    // gateDrive.outputLevels[].kind and [].output.kind, one entry per driven output.
+    std::vector<std::string> gd_output_levels_kinds;
+    std::vector<std::string> gd_output_kinds;
+    double channel_count = kNaN();  // function.channelCount
+    // function.isolation (CTAS controllerIsolation enum), "" = not stated.
+    std::string isolation;
+    // electrical.isolation (PEAS isolationRating) is present: by the schema the block is
+    // "absent on non-isolated parts", so its presence states an isolated part.
+    bool has_isolation_rating = false;
+    std::string isolation_type;                 // electrical.isolation.isolationType
+    double isolation_withstand_rms = kNaN();    // V rms, electrical.isolation.withstandVoltageRms
+    double isolation_working_voltage = kNaN();  // V peak, electrical.isolation.workingVoltage
+    double isolation_working_voltage_rms = kNaN();  // V rms, electrical.isolation.workingVoltageRms
+    // Distributor unit-cost quotes, as MosfetRow::price_quotes ("" when none).
+    std::string price_quotes;
 };
 
 // The families whose row can hold a second transistor (v37, ABT #2453): Row::other_die.

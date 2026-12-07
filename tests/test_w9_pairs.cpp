@@ -208,5 +208,5 @@ TEST_CASE("a pair survives the shard, its curves too", "[pairs][index]") {
     CHECK(page(back, json::object(), true) == page(s, json::object(), true));
     const json r = row_of(back, "SP8M3HZGTB");
     CHECK(r.at("other_die").at("rds_on") == 0.04);
-    CHECK(kelvin::shard_format_version() == 37);
+    CHECK(kelvin::shard_format_version() == 38);
 }

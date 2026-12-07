@@ -850,6 +850,34 @@ json Engine::select(const std::string& category, const json& req, const json& op
             return select_magnetic_op_loss(sh, c, max_cand, include_env ? &*fetch : nullptr, mfr);
         return select_magnetic(sh, c, max_cand, include_env ? &*fetch : nullptr, mfr);
     }
+    // controller
+    // options.selector "gateDriver" (Shannon proposal D23): the gate-driver selector over the
+    // same controller shard, keyed on the drive stage instead of topology / Vin / fsw.
+    if (options.is_object() && options.contains("selector")) {
+        const json& sel = options.at("selector");
+        if (!sel.is_string() || sel.get<std::string>() != "gateDriver")
+            throw InvalidOptions("controller options.selector must be \"gateDriver\" (the only "
+                                 "alternative selector); omit it for the controller selector");
+        static const std::set<std::string> kOptionKeys = {
+            "selector", "maxCandidates", "includeEnvelope", "excludeDiscontinued",
+            "manufacturerAllowlist", "maxManufacturerFraction"};
+        for (auto it = options.begin(); it != options.end(); ++it)
+            if (!kOptionKeys.count(it.key())) {
+                if (it.key() == "tiebreaker")
+                    throw InvalidGateDriverRequest(
+                        GateDriverRequestError::TiebreakerRefused, "tiebreaker",
+                        "gate driver: one order (lifecycle stated, USD unit cost, part number, "
+                        "source line); no tiebreaker option");
+                throw InvalidGateDriverRequest(GateDriverRequestError::UnknownKey, it.key(),
+                                               "gate driver: unknown option '" + it.key() + "'");
+            }
+        GateDriverConstraints c = gate_driver_constraints(req);
+        c.exclude_discontinued = exclude_discontinued;
+        const Shard<ControllerRow>& sh = controller_shard();
+        std::optional<FileRecordFetcher> fetch;
+        if (include_env) fetch.emplace(ndjson_path(Family::Controller), sh.meta.source_size);
+        return select_gate_driver(sh, c, max_cand, include_env ? &*fetch : nullptr, mfr);
+    }
     check_select_options(options, "controller", {"opFsw", "operatingPoint", "integratedFet"});
     if (oc::given(options, "operatingPoint"))
         oc::check_keys(options.at("operatingPoint"), "controller operatingPoint", {{"fsw"}});
@@ -1000,6 +1028,13 @@ std::string select_string(const std::string& data_dir, const std::string& cache_
         err["category"] = e.category;
         err["rejections"] = e.rejections;
         err["totalRowsConsidered"] = e.total_rows_considered;
+        err["message"] = e.what();
+        return err.dump();
+    } catch (const InvalidGateDriverRequest& e) {
+        json err;
+        err["error"] = "InvalidGateDriverRequest";
+        err["reason"] = to_string(e.reason);
+        err["key"] = e.key;
         err["message"] = e.what();
         return err.dump();
     } catch (const std::exception& e) {

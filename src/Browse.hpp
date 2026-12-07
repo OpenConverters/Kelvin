@@ -246,13 +246,30 @@ inline const FieldTable<ControllerRow>& fields<ControllerRow>() {
         {{"vref", &ControllerRow::vref},
          {"body_length", &ControllerRow::length_m},
          {"body_width", &ControllerRow::width_m},
-         {"body_height", &ControllerRow::height_m}},
-        {{"category", &ControllerRow::category}},
+         {"body_height", &ControllerRow::height_m},
+         // v38 (Shannon D23): gate-drive output stage and isolation, as the record states them.
+         {"source_current_peak", &ControllerRow::gd_source_peak},
+         {"sink_current_peak", &ControllerRow::gd_sink_peak},
+         {"drive_voltage_min", &ControllerRow::gd_drive_v_min},
+         {"drive_voltage_max", &ControllerRow::gd_drive_v_max},
+         {"negative_bias_min", &ControllerRow::gd_negative_bias_min},
+         {"propagation_delay", &ControllerRow::gd_propagation_delay},
+         {"channel_count", &ControllerRow::channel_count},
+         {"isolation_withstand_rms", &ControllerRow::isolation_withstand_rms},
+         {"isolation_working_voltage", &ControllerRow::isolation_working_voltage},
+         {"isolation_working_voltage_rms", &ControllerRow::isolation_working_voltage_rms}},
+        {{"category", &ControllerRow::category},
+         {"channel_configuration", &ControllerRow::gd_channel_configuration},
+         {"isolation", &ControllerRow::isolation},
+         {"isolation_type", &ControllerRow::isolation_type}},
         {{"integrated_fet", &ControllerRow::integrated_fet},
          {"integrated_driver", &ControllerRow::integrated_driver},
          // Computed: the controller row carries the status as text only (ABT #4307).
-         {"is_production", +[](const ControllerRow& r) { return r.status == "production"; }}},
-        {{"topologies", &ControllerRow::topologies}}};
+         {"is_production", +[](const ControllerRow& r) { return r.status == "production"; }},
+         {"has_isolation_rating", &ControllerRow::has_isolation_rating}},
+        {{"topologies", &ControllerRow::topologies},
+         {"output_levels_kinds", &ControllerRow::gd_output_levels_kinds},
+         {"output_kinds", &ControllerRow::gd_output_kinds}}};
     return t;
 }
 template <>

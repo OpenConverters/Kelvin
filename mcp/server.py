@@ -109,9 +109,14 @@ FAMILY_NOTES = {
                  # powerRating: the part's stated power rating must meet it (Requirements.cpp
                  # reads it since ABT #3693; before, it was silently ignored).
                  ["resistance", "tolerance", "powerRating"]),
-    "controller": ("PWM / PFC / resonant controller ICs",
+    "controller": ("PWM / PFC / resonant controller ICs and gate drivers",
                    ["topology (via options)", "inputVoltage (via options)",
-                    "switchingFrequency (via options)"]),
+                    "switchingFrequency (via options)",
+                    "or options.selector 'gateDriver' with: channelConfiguration, isolated, "
+                    "minimumIsolationClass, minimumIsolationWithstandVoltageRms, "
+                    "minimumIsolationWorkingVoltage, minimumSourceCurrentPeak, "
+                    "minimumSinkCurrentPeak, gateDriveRail {high, low}, minimumChannelCount, "
+                    "maximumPropagationDelay, outputLevelsKind, outputKind"]),
     "igbt": ("IGBTs", ["ratedCollectorEmitterVoltage", "ratedCollectorCurrent"]),
     "bjt": ("bipolar transistors", ["ratedCollectorEmitterVoltage", "ratedCollectorCurrent"]),
     # The selector requires ratedContinuousVoltage; "ratedVoltage" was listed here and every
@@ -2890,6 +2895,20 @@ def recommend_parts(family: str, requirements: dict, options: dict | None = None
             technologyAllowed, diode qrrMax, capacitor capacitanceMin|Max, resistor
             maxValueDeviation|maxTolerance, controller topology + inputVoltage +
             switchingFrequency, magnetic peakCurrent|rmsCurrent).
+            controller options.selector 'gateDriver' (Shannon D23) selects gate drivers instead,
+            from requirements (all optional; a part whose record does not state a filtered
+            field is excluded, never read as 0): channelConfiguration (singleLow, singleHigh,
+            dualLow, dualHigh, halfBridge; string or list, any of), isolated (bool),
+            minimumIsolationClass (functional < basic = supplementary < double = reinforced),
+            minimumIsolationWithstandVoltageRms, minimumIsolationWorkingVoltage (V peak),
+            minimumIsolationWorkingVoltageRms (V),
+            minimumSourceCurrentPeak, minimumSinkCurrentPeak (A), gateDriveRail {high, low} (V
+            vs the switch source, low <= 0: covered by the stated driveVoltage range; a negative
+            low needs a stated negativeBiasMin, or an isolated part whose output return sits on
+            the negative rail, then high - low must lie in the range), minimumChannelCount,
+            maximumPropagationDelay (s), outputLevelsKind, outputKind. Order: lifecycle status
+            stated first, then USD unit cost (priced first, cheapest first), then part number.
+            No tiebreaker option.
             mosfet lossOperatingPoint {position: 'buckHighSide', inputVoltage, outputCurrent,
             switchingFrequency, dutyCycle | outputVoltage, inductorRippleCurrent?,
             gateDriveVoltage?, gateDriveCurrent?, junctionTemperature?} ranks by the switch loss

@@ -63,6 +63,14 @@ PYBIND11_MODULE(PyKelvin, m) {
                             {"rejections", e.rejections},
                             {"totalRowsConsidered", e.total_rows_considered}};
             no_cand(payload.dump().c_str());
+        } catch (const kelvin::InvalidGateDriverRequest& e) {
+            // The gate-driver selector's refusal carries a reason enum: sent as a JSON payload,
+            // as NoCandidates is, so a caller switches on "reason", never on the message.
+            json payload = {{"error", "InvalidGateDriverRequest"},
+                            {"reason", kelvin::to_string(e.reason)},
+                            {"key", e.key},
+                            {"message", e.what()}};
+            invalid_opt(payload.dump().c_str());
         } catch (const kelvin::InvalidOptions& e) {
             // Raise an instance carrying the reason (py::exception's call operator sets only the
             // message).
