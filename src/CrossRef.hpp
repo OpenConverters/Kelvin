@@ -860,6 +860,28 @@ inline double warn_penalty(std::optional<double> depth) {
 // plain_pct prints a percentage to 0.01 %: the resolution a breakdown-grade note shows.
 inline constexpr double kVzGradePrintResolutionPct = 0.01;
 
+// Zener datasheet rounding (owner 2026-12-06, ABT #3023). Two vendors print the same 5 %
+// 43 V zener as 40.9-45.2 V (Vishay SMAZ5940B, 43 V x 0.95 / 1.05 rounded to 0.1 V) and
+// 40.85-45.15 V (Taiwan Semiconductor 1SMA5940, unrounded): a 0.05 V edge difference that
+// was graded a looser grade (vz_tolerance_pct WARN, 4.99 % vs 5 %) AND a band reaching
+// outside the original's (zener_voltage FAIL, major_review downgrade). Rule: a Vz
+// difference of at most 0.5 % of the original's nominal Vz is rounding — the same voltage,
+// both rows PASS and no note. Larger differences keep the existing grading. Applies to a
+// zener original with a stated band on BOTH sides; the nominal is the original's marked Vz
+// (vrrm), else its band midpoint.
+inline constexpr double kZenerRoundingFracOfNominal = 0.005;
+inline bool zener_band_same_by_rounding(const json& original, const json& cand) {
+    if (str(original, "technology") != "zener") return false;
+    const auto olo = num(original, "vz_min_V"), ohi = num(original, "vz_max_V");
+    const auto slo = num(cand, "vz_min_V"), shi = num(cand, "vz_max_V");
+    if (!olo || !ohi || !slo || !shi || *ohi < *olo || *shi < *slo) return false;
+    const auto marked = num(original, "vrrm");
+    const double nominal = marked ? *marked : 0.5 * (*olo + *ohi);
+    if (!(nominal > 0.0)) return false;
+    const double tol = kZenerRoundingFracOfNominal * nominal;
+    return std::fabs(*slo - *olo) <= tol && std::fabs(*shi - *ohi) <= tol;
+}
+
 // The footprint term is a LADDER whose rungs must be monotone in how much board
 // work the verdict implies, and the UNVERIFIED rung (kUnknownDimPenalty) is its
 // hinge: the substitute might still drop in, the record just does not say. A
@@ -3581,7 +3603,10 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         const bool vz_grade_same = [&] {
             if (cat != "diode" || spec.key != "vz_tolerance_pct") return false;
             const auto o = detail::jnum(original, spec.key), s = detail::jnum(cand, spec.key);
-            return o && s && std::fabs(*s - *o) < kVzGradePrintResolutionPct / 2.0;
+            if (o && s && std::fabs(*s - *o) < kVzGradePrintResolutionPct / 2.0) return true;
+            // A zener whose band edges differ from the original's by datasheet rounding
+            // only (ABT #3023) carries the same grade.
+            return zener_band_same_by_rounding(original, cand);
         }();
         // Two withstand isolation voltages tested for different durations (a 60 s UL 1577
         // rating against a 1 s production test) are not the same figure (owner 2026-11-21, B7).
@@ -6151,7 +6176,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                             ") — Vz moves with the current, so the two are not compared; "
                             "confirm the substitute's Vz at the original's operating current "
                             "from its datasheet");
-        } else if (o_band && s_band && (*slo < *wlo || *shi > *whi)) {
+        } else if (o_band && s_band && (*slo < *wlo || *shi > *whi) &&
+                   !zener_band_same_by_rounding(original, cand)) {
             params.push_back({{"name", "zener_voltage"}, {"verdict", FAIL}});
             demote();
             penalty += opt.gate_weight * kVerdictFailPenalty;
