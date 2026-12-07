@@ -4,6 +4,7 @@
 #include "DiodeLoss.hpp"
 #include "MagneticLoss.hpp"
 #include "MosfetLoss.hpp"
+#include "PriceBreaks.hpp"  // the price at a quantity (owner 2026-12-07)
 #include "OpRanking.hpp"  // the operating-point ranking's UNVERIFIED key (all families)
 #include "Select.hpp"
 
@@ -114,18 +115,10 @@ json board_area_json(const MosfetRow& m) {
                                          : std::string("the record's drawn length x width")}};
 }
 
-// Price (owner 2026-11-14): the record's distributor unit costs. The schema holds no price
-// breaks, so the price AT the asked quantity is not stated; the unit costs are shown as such.
+// Price (owner 2026-11-14): the record's distributor unit costs; and (owner 2026-12-07) its
+// quantity price tiers, read at the asked quantity by PriceBreaks.hpp.
 json price_json(const MosfetRow& m, std::optional<double> quantity) {
-    json p;
-    p["quantity"] = quantity ? json(*quantity) : json(nullptr);
-    p["atQuantity"] = nullptr;
-    p["quotes"] = m.price_quotes.empty() ? json::array() : json::parse(m.price_quotes);
-    p["basis"] = m.price_quotes.empty()
-                     ? "not stated: the record carries no distributor cost"
-                     : "unit cost as the distributor states it; the record carries no price "
-                       "breaks, so the price at a given quantity is not stated";
-    return p;
+    return kelvin::price_json(m.price_quotes, m.price_breaks, quantity);
 }
 
 json loss_term_json(const LossTerm& t) {
@@ -148,6 +141,12 @@ json loss_json(const LossBreakdown& lb, const LossOperatingPoint& op) {
                      {"switching", loss_term_json(lb.switching)},
                      {"gateDrive", loss_term_json(lb.gate_drive)},
                      {"coss", loss_term_json(lb.coss)}};
+    // Which curve of a family each term read (owner 2026-12-07; only when a family is stated).
+    json picks = json::object();
+    for (const auto& [k, pk] : {std::pair{"conduction", lb.rds_on_tj_pick},
+                                std::pair{"gateDrive", lb.qg_pick}, std::pair{"coss", lb.coss_pick}})
+        if (pk != CurvePick::NotStated && pk != CurvePick::SingleCurve) picks[k] = to_string(pk);
+    if (!picks.empty()) loss["curveFamilyPick"] = std::move(picks);
     const auto tot = lb.total();
     loss["total"] = tot ? json(*tot) : json(nullptr);
     loss["computedSum"] = lb.computed_sum();
@@ -414,19 +413,15 @@ json board_area_json(const DiodeRow& d) {
 
 // Price of a diode (owner 2026-11-14), as price_json(MosfetRow).
 json price_json(const DiodeRow& d, std::optional<double> quantity) {
-    json p;
-    p["quantity"] = quantity ? json(*quantity) : json(nullptr);
-    p["atQuantity"] = nullptr;
-    p["quotes"] = d.price_quotes.empty() ? json::array() : json::parse(d.price_quotes);
-    p["basis"] = d.price_quotes.empty()
-                     ? "not stated: the record carries no distributor cost"
-                     : "unit cost as the distributor states it; the record carries no price "
-                       "breaks, so the price at a given quantity is not stated";
-    return p;
+    return kelvin::price_json(d.price_quotes, d.price_breaks, quantity);
 }
 
 // The curves a diode row carries for the loss terms (datasheetInfo.curves, SI).
-DiodeCurves diode_curves_of(const DiodeRow& d) { return {&d.curves->vf_curve, &d.curves->cj_curve, &d.curves->ir_curve}; }
+// A slot stating a family carries it instead of the single curve (v29, owner 2026-12-07).
+DiodeCurves diode_curves_of(const DiodeRow& d) {
+    return {&d.curves->vf_curve,  &d.curves->cj_curve,  &d.curves->ir_curve,
+            &d.curves->vf_family, &d.curves->cj_family, &d.curves->ir_family};
+}
 
 json diode_loss_json(const DiodeLossBreakdown& lb, const DiodeLossOperatingPoint& op) {
     json loss;
@@ -438,6 +433,12 @@ json diode_loss_json(const DiodeLossBreakdown& lb, const DiodeLossOperatingPoint
     loss["terms"] = {{"conduction", loss_term_json(lb.conduction)},
                      {"switching", loss_term_json(lb.switching)},
                      {"leakage", loss_term_json(lb.leakage)}};
+    // Which curve of a family each term read (owner 2026-12-07; only when a family is stated).
+    json picks = json::object();
+    for (const auto& [k, pk] : {std::pair{"conduction", lb.vf_pick},
+                                std::pair{"switching", lb.cj_pick}, std::pair{"leakage", lb.ir_pick}})
+        if (pk != CurvePick::NotStated && pk != CurvePick::SingleCurve) picks[k] = to_string(pk);
+    if (!picks.empty()) loss["curveFamilyPick"] = std::move(picks);
     const auto tot = lb.total();
     loss["total"] = tot ? json(*tot) : json(nullptr);
     loss["computedSum"] = lb.computed_sum();
@@ -660,15 +661,7 @@ std::pair<json, json> capacitor_size_json(const CapacitorRow& x) {
 }
 
 json capacitor_price_json(const CapacitorRow& x, std::optional<double> quantity) {
-    json p;
-    p["quantity"] = quantity ? json(*quantity) : json(nullptr);
-    p["atQuantity"] = nullptr;
-    p["quotes"] = x.price_quotes.empty() ? json::array() : json::parse(x.price_quotes);
-    p["basis"] = x.price_quotes.empty()
-                     ? "not stated: the record carries no distributor cost"
-                     : "unit cost as the distributor states it; the record carries no price "
-                       "breaks, so the price at a given quantity is not stated";
-    return p;
+    return kelvin::price_json(x.price_quotes, x.price_breaks, quantity);
 }
 
 json capacitor_check_json(const CapacitorCheck& t, const char* unit_key) {
@@ -1708,15 +1701,7 @@ json mag_volume_json(const MagneticRow& m) {
 }
 
 json mag_price_json(const MagneticRow& m, std::optional<double> quantity) {
-    json p;
-    p["quantity"] = quantity ? json(*quantity) : json(nullptr);
-    p["atQuantity"] = nullptr;
-    p["quotes"] = m.price_quotes.empty() ? json::array() : json::parse(m.price_quotes);
-    p["basis"] = m.price_quotes.empty()
-                     ? "not stated: the record carries no distributor cost"
-                     : "unit cost as the distributor states it; the record carries no price "
-                       "breaks, so the price at a given quantity is not stated";
-    return p;
+    return kelvin::price_json(m.price_quotes, m.price_breaks, quantity);
 }
 
 }  // namespace

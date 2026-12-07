@@ -64,11 +64,56 @@ inline std::string unread_units(const json& view, const char* key, const char* s
     if (n == it->end() || !n->is_string() || n->get<std::string>().empty()) return "";
     return std::string("; the ") + side + " curve: " + n->get<std::string>();
 }
-// view[key] as one curve (the shared spec shape, curve_from_spec); nullopt when absent / null
-// or stated without units (unit_unstated).
+// Whether view[key] is a curve FAMILY (owner 2026-12-07, PEAS curveOrFamily: Browse slot_json
+// emits a list of members, each with its conditions).
+inline bool is_family(const json& view, const char* key) {
+    const auto it = view.find(key);
+    return it != view.end() && it->is_array();
+}
+// view[key] as one curve (the shared spec shape, curve_from_spec); nullopt when absent / null,
+// stated without units (unit_unstated), or a family (which member applies is the caller's
+// choice: view_family / view_room_member).
 inline std::optional<SpecCurve> view_curve(const json& view, const char* key) {
-    if (unit_unstated(view, key)) return std::nullopt;
+    if (unit_unstated(view, key) || is_family(view, key)) return std::nullopt;
     return curve_from_spec(view, key);
+}
+// A slot's readable curves, each with its conditions: a family's readable members, or the
+// single curve; `unreadable` counts the stated curves whose points are not readable (no units
+// its record confirms).
+struct SlotCurves {
+    std::vector<SpecCurve> readable;
+    std::size_t unreadable = 0;
+};
+inline SlotCurves view_family(const json& view, const char* key) {
+    SlotCurves out;
+    const auto it = view.find(key);
+    if (it == view.end() || it->is_null()) return out;
+    if (it->is_array()) {
+        for (const auto& m : *it) {
+            if (!m.is_object() || !m.contains("x") || m.value("not_readable", false)) {
+                ++out.unreadable;
+                continue;
+            }
+            out.readable.push_back(spec_curve_of(m, key));
+        }
+        return out;
+    }
+    if (auto c = view_curve(view, key)) out.readable.push_back(std::move(*c));
+    else ++out.unreadable;
+    return out;
+}
+// The one readable member of a family stated at room temperature (20 or 25 degC,
+// is_room_temperature): the curve a scalar taken as 25 degC is on (the Vf basis rule). nullopt
+// when the slot is not a family, or none / more than one member is at room temperature.
+inline std::optional<SpecCurve> view_room_member(const json& view, const char* key) {
+    if (!is_family(view, key)) return std::nullopt;
+    std::optional<SpecCurve> hit;
+    for (auto& c : view_family(view, key).readable) {
+        if (!c.temperature || !is_room_temperature(*c.temperature)) continue;
+        if (hit) return std::nullopt;
+        hit = std::move(c);
+    }
+    return hit;
 }
 // view[key] as a list of curves (ambient ratings); empty when absent / null.
 inline std::vector<SpecCurve> view_curves(const json& view, const char* key) {
@@ -294,6 +339,52 @@ inline Result compare_sets(const std::vector<SpecCurve>& os, const std::vector<S
     return best;
 }
 
+// Curve families (owner 2026-12-07, PEAS curveOrFamily): a slot stated as a family on either
+// side (the other side's single curve counts as a family of one). Every readable original curve
+// against every readable substitute curve stated under the same conditions (conditions_differ,
+// the single-curve rule), compared by `pair`; the worst compared pair decides, as compare_sets.
+// No pair under common conditions -> UNVERIFIED, with both sides' conditions listed.
+template <class PairFn>
+inline Result compare_families(const json& orig, const json& cand, const char* key,
+                               const Quantity& q, PairFn pair) {
+    const SlotCurves os = view_family(orig, key), ss = view_family(cand, key);
+    Result best;
+    std::size_t pairs = 0;
+    for (const auto& o : os.readable)
+        for (const auto& s : ss.readable) {
+            if (!conditions_differ(o, s).empty()) continue;
+            Result r = pair(o, s);
+            if (pairs == 0 || (r.compared && (!best.compared || rank(r.verdict) > rank(best.verdict))))
+                best = r;
+            ++pairs;
+        }
+    auto unread = [&]() {
+        std::string u;
+        if (os.unreadable)
+            u += "; " + std::to_string(os.unreadable) + " of the original's curves state no units "
+                 "its record confirms, not read";
+        if (ss.unreadable)
+            u += "; " + std::to_string(ss.unreadable) + " of the substitute's curves state no units "
+                 "its record confirms, not read";
+        return u;
+    };
+    if (pairs) {
+        best.note += " (curve family: " + std::to_string(pairs) + " pair" + (pairs == 1 ? "" : "s") +
+                     " stated under the same conditions compared, the worst shown" + unread() + ")";
+        return best;
+    }
+    auto list = [](const std::vector<SpecCurve>& v) {
+        std::string s;
+        for (const auto& c : v) s += (s.empty() ? "" : " | ") + conditions_text(c);
+        return s.empty() ? std::string("none readable") : s;
+    };
+    best.note = std::string(q.what) + ": no curve of the substitute is stated under the conditions "
+                "of one of the original's (original: " + list(os.readable) + "; substitute: " +
+                list(ss.readable) + ")" + unread() +
+                " — not compared; confirm from the datasheets at the application's conditions";
+    return best;
+}
+
 // The curve's value at x — inside its measured range only, and only for a curve readable under
 // `interp`; nullopt otherwise. Used to put a scalar on the other side's basis.
 inline std::optional<double> read_at(const SpecCurve& c, double x, Interp interp) {
@@ -429,6 +520,13 @@ inline std::vector<CurveRow> run(const std::string& cat, const json& orig, const
     std::vector<CurveRow> out;
     auto one = [&](const char* key, const Quantity& q) {
         if (!states(orig, key) || !states(cand, key)) return;
+        if (is_family(orig, key) || is_family(cand, key)) {  // owner 2026-12-07
+            out.push_back({q.row, compare_families(orig, cand, key, q,
+                                                   [&](const SpecCurve& o, const SpecCurve& s) {
+                                                       return compare_pair(o, s, q);
+                                                   })});
+            return;
+        }
         if (auto u = unscaled(orig, cand, key, q)) {
             out.push_back({q.row, *u});
             return;
@@ -440,63 +538,68 @@ inline std::vector<CurveRow> run(const std::string& cat, const json& orig, const
     if (cat == "mosfet") {
         for (const auto& [key, q] : mosfet_quantities()) one(key, q);
         const Quantity& qg = gate_charge_quantity();
+        // The gate-charge comparison of one original curve against one substitute curve.
+        auto qg_pair = [&](const SpecCurve& oc, const SpecCurve& sc) -> Result {
+            const auto o = charge_to_reach_vgs(oc);
+            const auto s = charge_to_reach_vgs(sc);
+            // Owner 2026-11-14: graded only above the higher of the two Miller plateaus —
+            // the region that sets the charge at the drive voltage; the plateaus are named
+            // and not graded.
+            const auto op = miller_plateau(oc), sp = miller_plateau(sc);
+            char pb[320];
+            auto plateau_txt = [&](const std::optional<Plateau>& p, const char* side) {
+                if (!p) return std::string(side) + " none (Vgs rises at every sample)";
+                std::snprintf(pb, sizeof pb, "%s at %.4g V (%.4g to %.4g V) from %.4g to %.4g nC",
+                              side, p->top, p->bottom, p->top, p->q_from * 1e9, p->q_to * 1e9);
+                return std::string(pb);
+            };
+            const std::string plateaus = "Miller plateaus: " + plateau_txt(op, "original's") +
+                                         ", " + plateau_txt(sp, "substitute's") +
+                                         ", not graded";
+            if (o && s && (!op || !sp)) {
+                Result r;
+                r.note = std::string(qg.what) + ": " + plateaus +
+                         "; the region above the plateau cannot be located on a curve "
+                         "without one — not compared; confirm from the datasheet";
+                return r;
+            } else if (o && s) {
+                const double above = std::max(op->top, sp->top);
+                const auto oa = charge_above(*o, above), sa = charge_above(*s, above);
+                Result r;
+                if (oa && sa) {
+                    r = compare_pair(*oa, *sa, qg);
+                    std::snprintf(pb, sizeof pb, " (graded above %.4g V only; ", above);
+                    r.note += pb + plateaus + ")";
+                } else {
+                    std::snprintf(pb, sizeof pb,
+                                  "%s: the %s fewer than two stated samples above %.4g V, "
+                                  "the higher of the two Miller plateaus (",
+                                  qg.what,
+                                  !oa && !sa ? "original's and the substitute's curves state"
+                                  : !oa      ? "original's curve states"
+                                             : "substitute's curve states",
+                                  above);
+                    r.note = pb + plateaus + ") — not compared; confirm from the datasheet";
+                }
+                return r;
+            } else {
+                Result r;
+                r.note = std::string(qg.what) + ": the " +
+                         (!o && !s ? "original's and the substitute's gate-charge curves do"
+                                   : !o ? "original's gate-charge curve does"
+                                        : "substitute's gate-charge curve does") +
+                         " not rise through two gate voltages, so no charge-to-reach-Vgs "
+                         "curve can be read off it — not compared; confirm from the datasheet";
+                return r;
+            }
+        };
         if (states(orig, "qg_curve") && states(cand, "qg_curve")) {
-            if (auto u = unscaled(orig, cand, "qg_curve", qg)) {
+            if (is_family(orig, "qg_curve") || is_family(cand, "qg_curve")) {  // owner 2026-12-07
+                out.push_back({qg.row, compare_families(orig, cand, "qg_curve", qg, qg_pair)});
+            } else if (auto u = unscaled(orig, cand, "qg_curve", qg)) {
                 out.push_back({qg.row, *u});
             } else {
-                const SpecCurve oc = *view_curve(orig, "qg_curve"), sc = *view_curve(cand, "qg_curve");
-                const auto o = charge_to_reach_vgs(oc);
-                const auto s = charge_to_reach_vgs(sc);
-                // Owner 2026-11-14: graded only above the higher of the two Miller plateaus —
-                // the region that sets the charge at the drive voltage; the plateaus are named
-                // and not graded.
-                const auto op = miller_plateau(oc), sp = miller_plateau(sc);
-                char pb[320];
-                auto plateau_txt = [&](const std::optional<Plateau>& p, const char* side) {
-                    if (!p) return std::string(side) + " none (Vgs rises at every sample)";
-                    std::snprintf(pb, sizeof pb, "%s at %.4g V (%.4g to %.4g V) from %.4g to %.4g nC",
-                                  side, p->top, p->bottom, p->top, p->q_from * 1e9, p->q_to * 1e9);
-                    return std::string(pb);
-                };
-                const std::string plateaus = "Miller plateaus: " + plateau_txt(op, "original's") +
-                                             ", " + plateau_txt(sp, "substitute's") +
-                                             ", not graded";
-                if (o && s && (!op || !sp)) {
-                    Result r;
-                    r.note = std::string(qg.what) + ": " + plateaus +
-                             "; the region above the plateau cannot be located on a curve "
-                             "without one — not compared; confirm from the datasheet";
-                    out.push_back({qg.row, r});
-                } else if (o && s) {
-                    const double above = std::max(op->top, sp->top);
-                    const auto oa = charge_above(*o, above), sa = charge_above(*s, above);
-                    Result r;
-                    if (oa && sa) {
-                        r = compare_pair(*oa, *sa, qg);
-                        std::snprintf(pb, sizeof pb, " (graded above %.4g V only; ", above);
-                        r.note += pb + plateaus + ")";
-                    } else {
-                        std::snprintf(pb, sizeof pb,
-                                      "%s: the %s fewer than two stated samples above %.4g V, "
-                                      "the higher of the two Miller plateaus (",
-                                      qg.what,
-                                      !oa && !sa ? "original's and the substitute's curves state"
-                                      : !oa      ? "original's curve states"
-                                                 : "substitute's curve states",
-                                      above);
-                        r.note = pb + plateaus + ") — not compared; confirm from the datasheet";
-                    }
-                    out.push_back({qg.row, r});
-                } else {
-                    Result r;
-                    r.note = std::string(qg.what) + ": the " +
-                             (!o && !s ? "original's and the substitute's gate-charge curves do"
-                                       : !o ? "original's gate-charge curve does"
-                                            : "substitute's gate-charge curve does") +
-                             " not rise through two gate voltages, so no charge-to-reach-Vgs "
-                             "curve can be read off it — not compared; confirm from the datasheet";
-                    out.push_back({qg.row, r});
-                }
+                out.push_back({qg.row, qg_pair(*view_curve(orig, "qg_curve"), *view_curve(cand, "qg_curve"))});
             }
         }
         const auto os = view_curves(orig, "id_ambient_curves");

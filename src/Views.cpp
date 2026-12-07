@@ -130,12 +130,76 @@ CurvePts read_xy_curve(const json& c, const std::string& who) {
     return out;
 }
 
-// datasheetInfo.curves.<name>, or an empty curve when the record states none.
-CurvePts read_named_curve(const json& di, const char* name, const std::string& mpn) {
-    const json* curves = obj_get(di, "curves");
-    const json* c = curves ? obj_get(*curves, name) : nullptr;
-    if (!c) return {};
-    if (!c->is_object()) throw std::runtime_error(mpn + ": curves." + name + " is not an object");
+// The record's distributorsInfo[] (PEAS distributorInfo) as the row's two price strings:
+//   quotes (owner 2026-11-14): one unit cost per entry stating a positive `cost.value` with a
+//     currency, [{distributor, unitCost, currency, moq?}]; a cost <= 0 is not a price and is not
+//     kept;
+//   breaks (v29, owner 2026-12-07): each entry's `priceBreaks[]` {quantity, unitPrice, currency},
+//     [{distributor, reference?, tiers: [...]}], tiers in ascending quantity (stable: two tiers
+//     at one quantity stay as stated, and the reader reports that quantity ambiguous).
+// A tier the schema does not admit (quantity not a whole number >= 1, unitPrice not a number
+// >= 0, currency not three capital letters) is a record defect that would put a wrong price in
+// front of an engineer: it throws, naming the part. "" when the record states none.
+void read_distributor_prices(const json* dis, const std::string& mpn, std::string& quotes_out,
+                             std::string& breaks_out) {
+    if (!dis || !dis->is_array()) return;
+    auto pos = [](const std::optional<double>& x) { return x.has_value() && *x > 0.0; };
+    json quotes = json::array(), breaks = json::array();
+    for (size_t k = 0; k < dis->size(); ++k) {
+        const json& d = (*dis)[k];
+        if (!d.is_object()) continue;
+        if (const json* cost = obj_get(d, "cost"); cost && cost->is_object()) {
+            auto v = get_num(*cost, "value");
+            auto cur = get_str(*cost, "currency");
+            if (pos(v) && cur && !cur->empty()) {
+                json q = {{"distributor", get_str(d, "name").value_or("")},
+                          {"unitCost", *v},
+                          {"currency", *cur}};
+                if (auto moq = get_num(d, "moq"); pos(moq)) q["moq"] = *moq;
+                quotes.push_back(std::move(q));
+            }
+        }
+        const json* pb = obj_get(d, "priceBreaks");
+        if (!pb) continue;
+        const std::string who = mpn + ": distributorsInfo[" + std::to_string(k) + "].priceBreaks";
+        if (!pb->is_array() || pb->empty())
+            throw std::runtime_error(who + " must be a non-empty list of price tiers");
+        std::vector<json> tiers;
+        for (size_t i = 0; i < pb->size(); ++i) {
+            const json& t = (*pb)[i];
+            const std::string twho = who + "[" + std::to_string(i) + "]";
+            if (!t.is_object()) throw std::runtime_error(twho + " is not an object");
+            const json* q = obj_get(t, "quantity");
+            const json* up = obj_get(t, "unitPrice");
+            const auto cur = get_str(t, "currency");
+            if (!q || !q->is_number() || q->is_boolean() || !(q->get<double>() >= 1) ||
+                q->get<double>() != std::floor(q->get<double>()))
+                throw std::runtime_error(twho + ".quantity must be a whole number >= 1");
+            if (!up || !up->is_number() || up->is_boolean() || !std::isfinite(up->get<double>()) ||
+                !(up->get<double>() >= 0))
+                throw std::runtime_error(twho + ".unitPrice must be a number >= 0");
+            if (!cur || cur->size() != 3 ||
+                !std::all_of(cur->begin(), cur->end(), [](char ch) { return ch >= 'A' && ch <= 'Z'; }))
+                throw std::runtime_error(twho + ".currency must be an ISO 4217 code (three capital "
+                                         "letters)");
+            tiers.push_back({{"quantity", q->get<double>()},
+                             {"unitPrice", up->get<double>()},
+                             {"currency", *cur}});
+        }
+        std::stable_sort(tiers.begin(), tiers.end(), [](const json& a, const json& b) {
+            return a.at("quantity").get<double>() < b.at("quantity").get<double>();
+        });
+        json e = {{"distributor", get_str(d, "name").value_or("")}, {"tiers", tiers}};
+        if (auto ref = get_str(d, "reference"); ref && !ref->empty()) e["reference"] = *ref;
+        breaks.push_back(std::move(e));
+    }
+    if (!quotes.empty()) quotes_out = quotes.dump();
+    if (!breaks.empty()) breaks_out = breaks.dump();
+}
+
+// One PEAS curve object (a slot's single curve, or one member of its family).
+CurvePts read_curve_object(const json* c, const std::string& who) {
+    if (!c->is_object()) throw std::runtime_error(who + " is not an object");
     // The labels carry the units (PEAS curve: "label for the X axis, including unit"); the
     // schema does not say an unlabelled axis is SI. A curve missing either label has no scale
     // on record: not read, never assumed SI — marked, so the comparison says why it is
@@ -145,11 +209,60 @@ CurvePts read_named_curve(const json& di, const char* name, const std::string& m
     // (settle_unit_unstated below, which every unlabelled curve goes through). Until then the
     // points are read as SI and the curve is marked.
     if (!get_str(*c, "xLabel") || !get_str(*c, "yLabel")) {
-        CurvePts out = read_xy_curve(*c, mpn + ": curves." + name);
+        CurvePts out = read_xy_curve(*c, who);
         out.unit_unstated = true;
         return out;
     }
-    return read_xy_curve(*c, mpn + ": curves." + name);
+    return read_xy_curve(*c, who);
+}
+
+// The stated numeric conditions of a curve object onto `c` (a family member keeps its conditions
+// even when its points are not usable: they are what tells the members apart).
+void read_conditions(const json& c, CurvePts& out) {
+    if (const json* cond = obj_get(c, "conditions"); cond && cond->is_object())
+        for (auto it = cond->begin(); it != cond->end(); ++it)
+            if (it->is_number() && !it->is_boolean()) set_condition(out, it.key(), it->get<double>());
+}
+
+// datasheetInfo.curves.<name> (owner 2026-12-07, PEAS curveOrFamily): ONE curve object, read
+// into `single`, or a FAMILY, a list of >= 2 curve objects each stating its conditions, read
+// member by member (in the record's order) into `family`. Neither is touched when the record
+// states nothing. Anything else is a record defect and throws, naming the part: a list of fewer
+// than two curves, a member stating no conditions (the schema requires them: without them the
+// members cannot be told apart), a value that is neither an object nor a list.
+void read_named_slot(const json& di, const char* name, const std::string& mpn, CurvePts& single,
+                     std::vector<CurvePts>& family) {
+    const json* curves = obj_get(di, "curves");
+    const json* c = curves ? obj_get(*curves, name) : nullptr;
+    if (!c) return;
+    const std::string who = mpn + ": curves." + name;
+    if (c->is_object()) {
+        single = read_curve_object(c, who);
+        return;
+    }
+    if (!c->is_array())
+        throw std::runtime_error(who + " is neither a curve object nor a list of curves");
+    if (c->size() < 2)
+        throw std::runtime_error(who + " is a list of fewer than two curves (a curve family "
+                                 "holds at least two; one curve is stated as an object)");
+    std::vector<CurvePts> out;
+    for (size_t i = 0; i < c->size(); ++i) {
+        const json& m = (*c)[i];
+        const std::string mwho = who + "[" + std::to_string(i) + "]";
+        const json* cond = m.is_object() ? obj_get(m, "conditions") : nullptr;
+        if (m.is_object() && (!cond || !cond->is_object() || cond->empty()))
+            throw std::runtime_error(mwho + " states no conditions: the members of a curve "
+                                     "family are told apart only by their conditions");
+        CurvePts p = read_curve_object(&m, mwho);
+        if (p.empty()) {  // not usable as a curve: kept, with its conditions, as stated
+            const bool unstated = p.unit_unstated;
+            p = CurvePts{};
+            p.unit_unstated = unstated;
+            read_conditions(m, p);
+        }
+        out.push_back(std::move(p));
+    }
+    family = std::move(out);
 }
 
 // The record's own scalar a curve without axis units is checked against (owner 2026-11-14):
@@ -219,6 +332,27 @@ void settle_unit_unstated(CurvePts& c, const UnitCheck* check) {
     c.unit_unstated = false;
     c.unit_inferred = true;
     c.unit_note = b;
+}
+// A family's unlabelled members, each checked as settle_unit_unstated checks a single curve.
+// A member whose units are not confirmed keeps its conditions (its points are dropped): they
+// are what tells it apart from the other members.
+void settle_family(std::vector<CurvePts>& family, const UnitCheck* check) {
+    for (CurvePts& m : family) {
+        if (!m.unit_unstated) continue;
+        const double t = m.temperature, bias = m.dc_bias, f = m.frequency;
+        std::vector<std::string> keys = m.cond_keys;
+        std::vector<double> vals = m.cond_vals;
+        std::string text = m.cond_text;
+        settle_unit_unstated(m, check);
+        if (m.unit_unstated) {  // dropped: restore what tells it apart from the other members
+            m.temperature = t;
+            m.dc_bias = bias;
+            m.frequency = f;
+            m.cond_keys = std::move(keys);
+            m.cond_vals = std::move(vals);
+            m.cond_text = std::move(text);
+        }
+    }
 }
 
 // A dimensionWithTolerance-or-scalar field, collapsed to a scalar with the CANONICAL resolver
@@ -905,23 +1039,8 @@ std::optional<MosfetRow> extract_mosfet(const json& env) {
     if (pos(coss_o)) r.coss = *coss_o;
     if (auto v = get_num(*elec, "capacitanceMeasurementVds"); pos(v)) r.coss_vds = *v;
     // Distributor unit costs (owner 2026-11-14): only a stated positive value with a currency.
-    if (const json* dis = obj_get(*m, "distributorsInfo"); dis && dis->is_array()) {
-        json quotes = json::array();
-        for (const json& d : *dis) {
-            if (!d.is_object()) continue;
-            const json* cost = obj_get(d, "cost");
-            if (!cost || !cost->is_object()) continue;
-            auto v = get_num(*cost, "value");
-            auto cur = get_str(*cost, "currency");
-            if (!pos(v) || !cur || cur->empty()) continue;
-            json q = {{"distributor", get_str(d, "name").value_or("")},
-                      {"unitCost", *v},
-                      {"currency", *cur}};
-            if (auto moq = get_num(d, "moq"); pos(moq)) q["moq"] = *moq;
-            quotes.push_back(std::move(q));
-        }
-        if (!quotes.empty()) r.price_quotes = quotes.dump();
-    }
+    read_distributor_prices(obj_get(*m, "distributorsInfo"), r.mpn, r.price_quotes,
+                            r.price_breaks);
     // Operating-point loss inputs (owner 2026-11-14): stated values only, absent stays NaN.
     if (auto v = get_num(*elec, "gateSourceCharge"); pos(v)) r.qgs = *v;
     if (auto v = get_num(*elec, "gateDrainCharge"); pos(v)) r.qgd = *v;
@@ -944,12 +1063,16 @@ std::optional<MosfetRow> extract_mosfet(const json& env) {
     // a 0 or negative is unreadable.
     if (auto v = get_num(*elec, "powerDissipation"); pos(v)) r.power_dissipation = *v;
     // Measured curves (owner rule 2026-11-14), as stated; compared by CrossRefCurveChecks.hpp.
-    r.curves.mut().ciss_curve = read_named_curve(*di, "cissVsVds", *mpn);
-    r.curves.mut().coss_curve = read_named_curve(*di, "cossVsVds", *mpn);
-    r.curves.mut().crss_curve = read_named_curve(*di, "crssVsVds", *mpn);
-    r.curves.mut().rds_on_id_curve = read_named_curve(*di, "rdsOnVsId", *mpn);
-    r.curves.mut().rds_on_tj_curve = read_named_curve(*di, "rdsOnVsTj", *mpn);
-    r.curves.mut().qg_curve = read_named_curve(*di, "gateCharge", *mpn);
+    // A slot may state a family instead (v29, owner 2026-12-07): read_named_slot.
+    {
+        MosfetCurveSet& cs = r.curves.mut();
+        read_named_slot(*di, "cissVsVds", *mpn, cs.ciss_curve, cs.ciss_family);
+        read_named_slot(*di, "cossVsVds", *mpn, cs.coss_curve, cs.coss_family);
+        read_named_slot(*di, "crssVsVds", *mpn, cs.crss_curve, cs.crss_family);
+        read_named_slot(*di, "rdsOnVsId", *mpn, cs.rds_on_id_curve, cs.rds_on_id_family);
+        read_named_slot(*di, "rdsOnVsTj", *mpn, cs.rds_on_tj_curve, cs.rds_on_tj_family);
+        read_named_slot(*di, "gateCharge", *mpn, cs.qg_curve, cs.qg_family);
+    }
     {
         // Unlabelled curves: checked against the record's own scalar at its stated condition.
         auto opt = [](double v) { return present(v) ? std::optional<double>(v) : std::nullopt; };
@@ -968,6 +1091,10 @@ std::optional<MosfetRow> extract_mosfet(const json& env) {
         settle_unit_unstated(r.curves.mut().coss_curve, &coss);
         settle_unit_unstated(r.curves.mut().crss_curve, &crss);
         settle_unit_unstated(r.curves.mut().rds_on_id_curve, &rid);
+        settle_family(r.curves.mut().ciss_family, &ciss);
+        settle_family(r.curves.mut().coss_family, &coss);
+        settle_family(r.curves.mut().crss_family, &crss);
+        settle_family(r.curves.mut().rds_on_id_family, &rid);
         // Rds(on)(Tj): the scalar Rds(on) states no junction temperature (SAS has no field for
         // it); owner 2026-11-14: it is taken as 25 degC for this unit check, the convention Vf
         // follows, and the note says so. The gate-charge curve's x is the charge, no scalar
@@ -978,6 +1105,8 @@ std::optional<MosfetRow> extract_mosfet(const json& env) {
                        "as for Vf)";
         settle_unit_unstated(r.curves.mut().rds_on_tj_curve, &rtj);
         settle_unit_unstated(r.curves.mut().qg_curve, nullptr);
+        settle_family(r.curves.mut().rds_on_tj_family, &rtj);
+        settle_family(r.curves.mut().qg_family, nullptr);
     }
     // Ambient ratings (the package's, or the identical dies' this row is read from — the 43
     // AOS duals state their per-die Id only here, ABT #2388): one curve per rating and per
@@ -1204,27 +1333,16 @@ std::optional<DiodeRow> extract_diode(const json& env) {
     if (auto v = get_num(*elec, "reverseLeakageCurrent"); pos(v)) r.reverse_leakage = *v;
     // Distributor unit costs (owner 2026-11-14), read exactly as extract_mosfet reads them:
     // only a stated positive value with a currency.
-    if (const json* dis = obj_get(*d, "distributorsInfo"); dis && dis->is_array()) {
-        json quotes = json::array();
-        for (const json& q0 : *dis) {
-            if (!q0.is_object()) continue;
-            const json* cost = obj_get(q0, "cost");
-            if (!cost || !cost->is_object()) continue;
-            auto v = get_num(*cost, "value");
-            auto cur = get_str(*cost, "currency");
-            if (!pos(v) || !cur || cur->empty()) continue;
-            json q = {{"distributor", get_str(q0, "name").value_or("")},
-                      {"unitCost", *v},
-                      {"currency", *cur}};
-            if (auto moq = get_num(q0, "moq"); pos(moq)) q["moq"] = *moq;
-            quotes.push_back(std::move(q));
-        }
-        if (!quotes.empty()) r.price_quotes = quotes.dump();
-    }
+    read_distributor_prices(obj_get(*d, "distributorsInfo"), r.mpn, r.price_quotes,
+                            r.price_breaks);
     // Measured curves (owner rule 2026-11-14), as stated; compared by CrossRefCurveChecks.hpp.
-    r.curves.mut().vf_curve = read_named_curve(*di, "forwardVoltageVsCurrent", *mpn);
-    r.curves.mut().ir_curve = read_named_curve(*di, "reverseCurrentVsVoltage", *mpn);
-    r.curves.mut().cj_curve = read_named_curve(*di, "capacitanceVsVoltage", *mpn);
+    // A slot may state a family instead (v29, owner 2026-12-07): read_named_slot.
+    {
+        DiodeCurveSet& cs = r.curves.mut();
+        read_named_slot(*di, "forwardVoltageVsCurrent", *mpn, cs.vf_curve, cs.vf_family);
+        read_named_slot(*di, "reverseCurrentVsVoltage", *mpn, cs.ir_curve, cs.ir_family);
+        read_named_slot(*di, "capacitanceVsVoltage", *mpn, cs.cj_curve, cs.cj_family);
+    }
     {
         // Unlabelled curves: checked against the record's own scalar at its stated condition.
         auto opt = [](double v) { return present(v) ? std::optional<double>(v) : std::nullopt; };
@@ -1235,6 +1353,9 @@ std::optional<DiodeRow> extract_diode(const json& env) {
         // Ir(Vr): the record's reverse leakage states no reverse voltage on record — not checked.
         settle_unit_unstated(r.curves.mut().ir_curve, nullptr);
         settle_unit_unstated(r.curves.mut().cj_curve, &cj);
+        settle_family(r.curves.mut().vf_family, &vf);
+        settle_family(r.curves.mut().ir_family, nullptr);
+        settle_family(r.curves.mut().cj_family, &cj);
     }
     r.clamping_waveform = get_str(*elec, "clampingWaveform").value_or("");
     r.peak_pulse_power_waveform = get_str(*elec, "peakPulsePowerWaveform").value_or("");
@@ -1787,23 +1908,8 @@ std::optional<CapacitorRow> extract_capacitor(const json& env) {
     }
     // Distributor unit costs (owner 2026-11-14, capacitor selector): only a stated positive
     // value with a currency, as for MOSFETs.
-    if (const json* dis = obj_get(*cap, "distributorsInfo"); dis && dis->is_array()) {
-        json quotes = json::array();
-        for (const json& d : *dis) {
-            if (!d.is_object()) continue;
-            const json* cost = obj_get(d, "cost");
-            if (!cost || !cost->is_object()) continue;
-            auto v = get_num(*cost, "value");
-            auto cur = get_str(*cost, "currency");
-            if (!pos(v) || !cur || cur->empty()) continue;
-            json q = {{"distributor", get_str(d, "name").value_or("")},
-                      {"unitCost", *v},
-                      {"currency", *cur}};
-            if (auto moq = get_num(d, "moq"); pos(moq)) q["moq"] = *moq;
-            quotes.push_back(std::move(q));
-        }
-        if (!quotes.empty()) r.price_quotes = quotes.dump();
-    }
+    read_distributor_prices(obj_get(*cap, "distributorsInfo"), r.mpn, r.price_quotes,
+                            r.price_breaks);
     if (!present(r.esr)) {
         if (auto v = curve_at(obj_get(*elec, "esrPoints"), 1e5, "[Hz]", "Ohm"); v) {
             r.esr = *v;
@@ -2718,23 +2824,8 @@ std::optional<MagneticRow> extract_magnetic(const json& env) {
     fill_dimensions(r, *di, *part, /*lies_flat=*/magnetic_axial);
     // Distributor unit costs (owner 2026-11-14): only a stated positive value with a currency,
     // the MOSFET extractor's rule.
-    if (const json* dis = obj_get(*mag, "distributorsInfo"); dis && dis->is_array()) {
-        json quotes = json::array();
-        for (const json& d : *dis) {
-            if (!d.is_object()) continue;
-            const json* cost = obj_get(d, "cost");
-            if (!cost || !cost->is_object()) continue;
-            auto v = get_num(*cost, "value");
-            auto cur = get_str(*cost, "currency");
-            if (!v || !(*v > 0) || !cur || cur->empty()) continue;
-            json q = {{"distributor", get_str(d, "name").value_or("")},
-                      {"unitCost", *v},
-                      {"currency", *cur}};
-            if (auto moq = get_num(d, "moq"); moq && *moq > 0) q["moq"] = *moq;
-            quotes.push_back(std::move(q));
-        }
-        if (!quotes.empty()) r.price_quotes = quotes.dump();
-    }
+    read_distributor_prices(obj_get(*mag, "distributorsInfo"), r.mpn, r.price_quotes,
+                            r.price_breaks);
 
     // electrical is an ARRAY; the first entry is the primary-winding projection we rank on.
     const json* elec_arr = obj_get(*di, "electrical");

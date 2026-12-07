@@ -1750,7 +1750,10 @@ def recommend_parts(family: str, requirements: dict, options: dict | None = None
             mosfet priceQuantity: the quantity the price is asked at. Every mosfet candidate
             carries ratings, overRating (Vds/Id > 3x the requirement: noted; ranked lower except
             under lowest_operating_point_loss and the Vds/Id margin rankings),
-            boardArea {mm2, basis} and price {quotes, atQuantity, basis}.
+            boardArea {mm2, basis} and price {quantity, atQuantity (the headline unit
+            price, null unless atQuantityOutcome is tierFound), currency, atQuantityDistributor,
+            atQuantityTier, atQuantityOutcome, quotes (unit costs, no quantity), breaks (each
+            distributor's tiers and its own outcome at the quantity), basis}.
             capacitor lossOperatingPoint {position: 'buckOutput' | 'buckInput', inputVoltage,
             outputVoltage, outputCurrent, switchingFrequency, inductorRippleCurrent (buckOutput),
             maxRippleVoltage?, ambientTemperature?} ranks by the ESR loss

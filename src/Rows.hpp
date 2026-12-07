@@ -196,6 +196,14 @@ struct MosfetCurveSet {
     // capacitances against Vds, Rds(on) against Id and against Tj, and the gate-charge curve
     // (x = Qg in C, y = Vgs), each with the conditions the record states; empty = not stated.
     CurvePts ciss_curve, coss_curve, crss_curve, rds_on_id_curve, rds_on_tj_curve, qg_curve;
+    // v29 (owner 2026-12-07, PEAS curveOrFamily): a SAS curve slot holds ONE curve or a FAMILY,
+    // a list of >= 2 curves each stating its conditions (e.g. Rds(on)(Tj) at Vgs 4.5 V and
+    // 10 V). A slot holds one or the other, never both: the single curve above, or its family
+    // here (in the record's order; the single curve then stays empty). Which member a reader
+    // uses is chosen explicitly against the operating conditions (CurveFamily.hpp
+    // select_curve); the cross-reference compares members stated under the same conditions.
+    std::vector<CurvePts> ciss_family, coss_family, crss_family, rds_on_id_family,
+        rds_on_tj_family, qg_family;
     // electrical.ambientRatings[] (of the package, or of the identical dies a multi-die record
     // is read from): one curve per rating, x = ambient degC, y = |continuous drain current| A,
     // conditions timeBase / duration / gate-source voltage and the mounting as free text. This
@@ -210,7 +218,9 @@ struct MosfetCurveSet {
                !rds_on_id_curve.is_default() ||
                !rds_on_tj_curve.is_default() ||
                !qg_curve.is_default() ||
-               !id_ambient_curves.empty();
+               !id_ambient_curves.empty() ||
+               !ciss_family.empty() || !coss_family.empty() || !crss_family.empty() ||
+               !rds_on_id_family.empty() || !rds_on_tj_family.empty() || !qg_family.empty();
     }
 };
 
@@ -220,11 +230,15 @@ struct DiodeCurveSet {
     // datasheetInfo.curves (owner rule 2026-11-14): Vf against If, Ir against Vr and Cj
     // against Vr, each with the conditions the record states (temperature); empty = none.
     CurvePts vf_curve, ir_curve, cj_curve;
+    // v29 (owner 2026-12-07, PEAS curveOrFamily): the slot's family instead of its single curve
+    // (e.g. Vf(If) at Tj 25, 125 and 175 degC); as MosfetCurveSet's *_family.
+    std::vector<CurvePts> vf_family, ir_family, cj_family;
     // False when the set states nothing (the curve shard then carries no record for the row).
     bool any() const {
         return !vf_curve.is_default() ||
                !ir_curve.is_default() ||
-               !cj_curve.is_default();
+               !cj_curve.is_default() ||
+               !vf_family.empty() || !ir_family.empty() || !cj_family.empty();
     }
 };
 
@@ -434,8 +448,16 @@ struct MosfetRow : RowBase {
     // v22 (owner 2026-11-14) — the record's distributor unit-cost quotes, as a compact JSON
     // array [{distributor, unitCost, currency, moq?}] ("" when none). PEAS distributorInfo
     // carries ONE unit `cost` per distributor and no price breaks, so a price AT a quantity
-    // is never on record; a cost <= 0 is not a price and is not kept.
+    // is never on record; a cost <= 0 is not a price and is not kept (the tiers, when the
+    // record states them, are price_breaks below).
     std::string price_quotes;
+    // v29 (owner 2026-12-07, PEAS distributorInfo.priceBreaks[]): the record's quantity price
+    // tiers as a compact JSON array, one entry per distributor entry stating them:
+    // [{distributor, reference?, tiers: [{quantity, unitPrice, currency}]}], tiers ascending in
+    // quantity ("" when none). The price at a quantity is read from them by PriceBreaks.hpp
+    // (the tier with the largest quantity <= the one asked; below the first tier is a typed
+    // outcome, never the first price).
+    std::string price_breaks;
     std::string qualification;     // AEC-Q101 etc., when the datasheet states it
     double rth_ja = kNaN(), rth_jc = kNaN(), tj_max = kNaN();
     // v27 (ABT #2845): W — electrical.powerDissipation, the continuous dissipation rating as the
@@ -546,6 +568,13 @@ struct DiodeRow : RowBase {
     // v22 (owner 2026-11-14, price) — the record's distributor unit-cost quotes, as on
     // MosfetRow::price_quotes ("" when none).
     std::string price_quotes;
+    // v29 (owner 2026-12-07, PEAS distributorInfo.priceBreaks[]): the record's quantity price
+    // tiers as a compact JSON array, one entry per distributor entry stating them:
+    // [{distributor, reference?, tiers: [{quantity, unitPrice, currency}]}], tiers ascending in
+    // quantity ("" when none). The price at a quantity is read from them by PriceBreaks.hpp
+    // (the tier with the largest quantity <= the one asked; below the first tier is a typed
+    // outcome, never the first price).
+    std::string price_breaks;
     std::string clamping_waveform, peak_pulse_power_waveform, peak_pulse_current_waveform;
     // part.qualification verbatim ("Automotive (AEC-Q101)", 5,352 of 47,193 diode records);
     // empty = the record states none. Not carried, an AEC-Q101 original (ROHM
@@ -691,6 +720,13 @@ struct CapacitorRow : RowBase {
     // none), read as MosfetRow::price_quotes is: one unit cost per distributor, no price breaks,
     // a cost <= 0 is not a price.
     std::string price_quotes;
+    // v29 (owner 2026-12-07, PEAS distributorInfo.priceBreaks[]): the record's quantity price
+    // tiers as a compact JSON array, one entry per distributor entry stating them:
+    // [{distributor, reference?, tiers: [{quantity, unitPrice, currency}]}], tiers ascending in
+    // quantity ("" when none). The price at a quantity is read from them by PriceBreaks.hpp
+    // (the tier with the largest quantity <= the one asked; below the first tier is a typed
+    // outcome, never the first price).
+    std::string price_breaks;
     // v22 (owner 2026-11-14, capacitor operating-point selector) — the dissipation factor
     // tan(delta) the record states (CAS electrical.dissipationFactor, a fraction) and the
     // frequency it is stated AT (electrical.dissipationFactorFrequency, Hz). NaN = not stated;
@@ -933,6 +969,13 @@ struct MagneticRow : RowBase {
     // v22 (owner 2026-11-14, price): the record's distributor unit costs as a JSON array of
     // {distributor, unitCost, currency[, moq]}; empty when the record states none.
     std::string price_quotes;
+    // v29 (owner 2026-12-07, PEAS distributorInfo.priceBreaks[]): the record's quantity price
+    // tiers as a compact JSON array, one entry per distributor entry stating them:
+    // [{distributor, reference?, tiers: [{quantity, unitPrice, currency}]}], tiers ascending in
+    // quantity ("" when none). The price at a quantity is read from them by PriceBreaks.hpp
+    // (the tier with the largest quantity <= the one asked; below the first tier is a typed
+    // outcome, never the first price).
+    std::string price_breaks;
     bool is_production = false;
     bool has_inductance() const { return present(inductance); }
 };

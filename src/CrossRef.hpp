@@ -3170,7 +3170,10 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             !(si && std::fabs(*oi - *si) <= 1e-9 * std::max(std::fabs(*oi), std::fabs(*si)));
         if (vf_basis_differs) {
             using curve_checks::read_at;
+            // A family (owner 2026-12-07): its one member at room temperature, the scalar's basis.
             auto at_25 = [](const json& v) -> std::optional<SpecCurve> {
+                if (curve_checks::is_family(v, "vf_curve"))
+                    return curve_checks::view_room_member(v, "vf_curve");
                 auto c = curve_checks::view_curve(v, "vf_curve");
                 if (!c || !c->temperature || !is_room_temperature(*c->temperature))
                     return std::nullopt;

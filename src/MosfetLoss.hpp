@@ -23,6 +23,7 @@
 
 #include "Constraints.hpp"
 #include "CrossRefCurves.hpp"
+#include "CurveFamily.hpp"
 #include "Rows.hpp"
 
 namespace kelvin {
@@ -37,6 +38,12 @@ struct LossBreakdown {
     double duty = 0, irms = 0;
     std::string duty_basis, irms_basis;
     LossTerm conduction, switching, gate_drive, coss;
+    // Which curve each term read (owner 2026-12-07, CurveFamily.hpp): Rds(on)(Tj) for
+    // conduction (read only when a Tj is given), the gate-charge curve for the gate drive, Coss(Vds)
+    // for the Coss term. A family member is chosen at the operating Tj / gate drive voltage, or the
+    // term says why none was and rests on the stated scalar.
+    CurvePick rds_on_tj_pick = CurvePick::NotStated, qg_pick = CurvePick::NotStated,
+              coss_pick = CurvePick::NotStated;
     std::vector<std::string> notes;
     // Names of the UNVERIFIED terms, in term order.
     std::vector<std::string> unverified() const {
@@ -109,6 +116,23 @@ inline std::optional<double> charge_at_vgs(const crossref::Curve& q, double v) {
     return std::nullopt;
 }
 
+// The curve a term reads: the slot's single curve, or its family member at the operating
+// conditions (select_curve). `pick` records the outcome; on a refusal `miss` gets the reason as a
+// basis clause and null is returned.
+inline const CurvePts* chosen(const MosfetRow& m, const CurvePts& single,
+                              const std::vector<CurvePts>& family, const LossOperatingPoint& op,
+                              const char* name, CurvePick& pick, std::string& miss) {
+    CurveOperatingConditions oc;
+    oc.junction_temperature = op.tj;
+    oc.gate_source_voltage = op.vdrive;
+    oc.p_channel = m.channel == "pChannel";
+    const CurveSelection sel = select_curve(single, family, oc);
+    pick = sel.outcome;
+    if (sel.curve) return sel.curve;
+    if (sel.from_family) miss = std::string("; the record's ") + name + " curves are not read: " + sel.why;
+    return nullptr;
+}
+
 }  // namespace mosfet_loss_detail
 
 inline LossBreakdown buck_high_side_loss(const MosfetRow& m, const LossOperatingPoint& op) {
@@ -135,10 +159,19 @@ inline LossBreakdown buck_high_side_loss(const MosfetRow& m, const LossOperating
             present(m.rds_on_vgs) ? fmt(" at Vgs %g V", m.rds_on_vgs) : std::string(", Vgs not stated");
         const std::string stated = "stated Rds(on) " + fmt("%.4g mohm", m.rds_on * 1e3) + at_vgs +
                                    " (the record gives no Tj: datasheet headline, 25 degC)";
-        const double tj_curve_vgs = condition_magnitude(m, m.curves->rds_on_tj_curve, "gateSourceVoltage");
-        if (op.tj && !m.curves->rds_on_tj_curve.empty()) {
+        std::string family_miss;
+        const CurvePts* tj_curve =
+            op.tj ? chosen(m, m.curves->rds_on_tj_curve, m.curves->rds_on_tj_family, op,
+                           "Rds(on)(Tj)", b.rds_on_tj_pick, family_miss)
+                  : nullptr;
+        static const CurvePts kNone{};
+        const CurvePts& tjc = tj_curve ? *tj_curve : kNone;
+        const double tj_curve_vgs = condition_magnitude(m, tjc, "gateSourceVoltage");
+        if (op.tj && !family_miss.empty()) {
+            basis = stated + family_miss;
+        } else if (op.tj && !tjc.empty()) {
             std::optional<double> r;
-            if (auto c = to_curve(m.curves->rds_on_tj_curve))
+            if (auto c = to_curve(tjc))
                 r = crossref::curve_at(*c, *op.tj, crossref::Interp::Linear);
             if (r && *r > 0) {
                 rds = *r;
@@ -148,8 +181,8 @@ inline LossBreakdown buck_high_side_loss(const MosfetRow& m, const LossOperating
                                                         : std::string(", curve Vgs not stated"));
             } else {
                 basis = stated + "; Tj " + fmt("%g degC", *op.tj) + " is outside the record's " +
-                        fmt("Rds(on)(Tj) curve (%g", (*m.curves->rds_on_tj_curve.x).front()) +
-                        fmt(" to %g degC), not extrapolated", (*m.curves->rds_on_tj_curve.x).back());
+                        fmt("Rds(on)(Tj) curve (%g", (*tjc.x).front()) +
+                        fmt(" to %g degC), not extrapolated", (*tjc.x).back());
             }
         } else if (op.tj) {
             basis = stated + "; the record has no Rds(on)(Tj) curve to read it at Tj " +
@@ -189,9 +222,13 @@ inline LossBreakdown buck_high_side_loss(const MosfetRow& m, const LossOperating
             std::optional<double> qg;
             std::string basis;
             std::string curve_miss;
-            const double qg_curve_vds = condition_magnitude(m, m.curves->qg_curve, "drainSourceVoltage");
-            if (!m.curves->qg_curve.empty()) {
-                if (auto c = to_curve(m.curves->qg_curve)) qg = charge_at_vgs(*c, *op.vdrive);
+            static const CurvePts kNone{};
+            const CurvePts* qgp = chosen(m, m.curves->qg_curve, m.curves->qg_family, op,
+                                         "gate-charge", b.qg_pick, curve_miss);
+            const CurvePts& qgc = qgp ? *qgp : kNone;
+            const double qg_curve_vds = condition_magnitude(m, qgc, "drainSourceVoltage");
+            if (!qgc.empty()) {
+                if (auto c = to_curve(qgc)) qg = charge_at_vgs(*c, *op.vdrive);
                 if (qg && *qg > 0) {
                     basis = "Qg " + fmt("%.4g nC", *qg * 1e9) + fmt(" at Vgs %g V", *op.vdrive) +
                             " read off the record's gate-charge curve" +
@@ -213,7 +250,8 @@ inline LossBreakdown buck_high_side_loss(const MosfetRow& m, const LossOperating
                                       ", not at the " + fmt("%g V", *op.vdrive) + " gate drive");
             }
             if (!qg) {
-                t.missing.push_back("Qg not stated in the record");
+                t.missing.push_back("Qg not stated in the record" +
+                                    (refused(b.qg_pick) ? curve_miss : std::string()));
             } else {
                 t.watts = *qg * *op.vdrive * fs;
                 t.basis = basis;
@@ -227,8 +265,12 @@ inline LossBreakdown buck_high_side_loss(const MosfetRow& m, const LossOperating
         std::optional<double> c_at;
         std::string basis;
         std::string curve_miss;
-        if (!m.curves->coss_curve.empty()) {
-            const auto c = to_curve(m.curves->coss_curve);
+        static const CurvePts kNone{};
+        const CurvePts* cp = chosen(m, m.curves->coss_curve, m.curves->coss_family, op,
+                                    "Coss(Vds)", b.coss_pick, curve_miss);
+        const CurvePts& cc = cp ? *cp : kNone;
+        if (!cc.empty()) {
+            const auto c = to_curve(cc);
             const bool readable = c && loglog_readable(*c);
             if (readable) c_at = crossref::curve_at(*c, vin, crossref::Interp::LogLog);
             if (!readable) {
@@ -240,8 +282,8 @@ inline LossBreakdown buck_high_side_loss(const MosfetRow& m, const LossOperating
             } else {
                 c_at.reset();
                 curve_miss = fmt("; Vin %g V is outside the record's Coss(Vds) curve", vin) +
-                             fmt(" (%g", (*m.curves->coss_curve.x).front()) +
-                             fmt(" to %g V), not extrapolated", (*m.curves->coss_curve.x).back());
+                             fmt(" (%g", (*cc.x).front()) +
+                             fmt(" to %g V), not extrapolated", (*cc.x).back());
             }
         }
         if (!c_at && present(m.coss)) {
@@ -254,7 +296,8 @@ inline LossBreakdown buck_high_side_loss(const MosfetRow& m, const LossOperating
                     curve_miss;
         }
         if (!c_at) {
-            t.missing.push_back("Coss not stated in the record");
+            t.missing.push_back("Coss not stated in the record" +
+                                (refused(b.coss_pick) ? curve_miss : std::string()));
         } else {
             t.watts = 0.5 * *c_at * vin * vin * fs;
             t.basis = basis;

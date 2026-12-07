@@ -220,7 +220,12 @@ constexpr char kCurveMagic[8] = {'K', 'E', 'L', 'V', 'C', 'R', 'V', '\1'};
 // approved 2026-12-06, TAS docs/proposals/orderable_codes_2026-12-05). The browse mpn filter and
 // the MCP part_details find a part by one of its codes. Every v27 shard must be rebuilt and all
 // consumers (Kelvin web, Kirchhoff's deps/Kelvin, the MCPs) released together.
-constexpr uint32_t kFormatVersion = 28;
+// v29 (owner 2026-12-07) carries the SAS curve families (PEAS curveOrFamily: a curve slot holding
+// a list of >= 2 conditioned curves; MosfetCurveSet / DiodeCurveSet *_family, in the curve
+// shard) and every priced family's quantity price tiers (MosfetRow / DiodeRow / CapacitorRow /
+// MagneticRow price_breaks; PEAS distributorInfo.priceBreaks[]). Every v28 shard must be
+// rebuilt and every engine (Kelvin, Kirchhoff's deps/Kelvin) redeployed together.
+constexpr uint32_t kFormatVersion = 29;
 
 // Identity of the code that produces rows, so a cached shard can be recognised as
 // having been built by a DIFFERENT extractor than the one running now (ABT #426).
@@ -482,6 +487,7 @@ void row_io(Ar& ar, MosfetRow& r) {
     ar.dbl(r.qgd);
     ar.dbl(r.qg_vgs);
     ar.str(r.price_quotes);       // v22 (owner 2026-11-14, price)
+    ar.str(r.price_breaks);  // v29 (owner 2026-12-07: distributorInfo.priceBreaks[])
     ar.dbl(r.power_dissipation);  // v27 (ABT #2845: electrical.powerDissipation)
     ar.boolean(r.is_production);
     ar.boolean(r.datasheet_usable);
@@ -519,6 +525,7 @@ void row_io(Ar& ar, DiodeRow& r) {
     ar.dbl(r.vf_test_current);         // v22
     ar.dbl(r.reverse_leakage);         // v22 (owner 2026-11-14, operating-point loss)
     ar.str(r.price_quotes);            // v22 (owner 2026-11-14, price)
+    ar.str(r.price_breaks);  // v29 (owner 2026-12-07: distributorInfo.priceBreaks[])
     ar.str(r.tvs_polarity);            // v25 (Qarlos r32: electrical.polarity)
     ar.dbl(r.vz_test_current);         // v25 (owner 2026-11-21, C3: electrical.zenerTestCurrent)
     ar.dbl(r.surge_current);           // v26 (owner 2026-11-29, ABT #2609: electrical.surgeCurrent)
@@ -556,6 +563,7 @@ void row_io(Ar& ar, CapacitorRow& r) {
     ar.dbl(r.ripple_current_temperature);  // v22 (Qarlos r26)
     ar.boolean(r.esr_from_curve);          // v22 (owner 2026-11-14, useful band)
     ar.str(r.price_quotes);                // v22 (owner 2026-11-14, capacitor price)
+    ar.str(r.price_breaks);  // v29 (owner 2026-12-07: distributorInfo.priceBreaks[])
     ar.dbl(r.dissipation_factor);          // v22 (owner 2026-11-14, ESR from tan delta)
     ar.dbl(r.dissipation_factor_frequency);
     ar.dbl(r.height_max);                  // v25 (owner 2026-11-21, C8: stated maximum height)
@@ -669,6 +677,7 @@ void row_io(Ar& ar, MagneticRow& r) {
     ar.boolean(r.sat_table_from_curve);    // v22 (Z5)
     ar.boolean(r.dcr_is_maximum);          // v22 (owner 2026-11-14, operating-point loss)
     ar.str(r.price_quotes);                // v22 (owner 2026-11-14, price)
+    ar.str(r.price_breaks);  // v29 (owner 2026-12-07: distributorInfo.priceBreaks[])
     ar.dbl(r.dm_impedance_100mhz);         // v22 (curves, CMC DM mode)
     ar.dbl(r.dm_impedance_peak);           // v22
     ar.dbl(r.dm_impedance_peak_freq);      // v22
@@ -793,12 +802,23 @@ void curves_io(Ar& ar, MosfetCurveSet& c) {
     ar.curve(c.rds_on_tj_curve);  // v22 (also read by the operating-point loss)
     ar.curve(c.qg_curve);         // v22 (also read by the operating-point loss)
     curves(ar, c.id_ambient_curves);  // v22
+    // v29 (owner 2026-12-07, PEAS curveOrFamily): each slot's family (empty when it states one
+    // curve or none).
+    curves(ar, c.ciss_family);
+    curves(ar, c.coss_family);
+    curves(ar, c.crss_family);
+    curves(ar, c.rds_on_id_family);
+    curves(ar, c.rds_on_tj_family);
+    curves(ar, c.qg_family);
 }
 template <class Ar>
 void curves_io(Ar& ar, DiodeCurveSet& c) {
     ar.curve(c.vf_curve);  // v22 (owner curve rule 2026-11-14)
     ar.curve(c.ir_curve);
     ar.curve(c.cj_curve);
+    curves(ar, c.vf_family);  // v29 (owner 2026-12-07, PEAS curveOrFamily)
+    curves(ar, c.ir_family);
+    curves(ar, c.cj_family);
 }
 template <class Ar>
 void curves_io(Ar& ar, CapacitorCurveSet& c) {

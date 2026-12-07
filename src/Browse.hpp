@@ -488,6 +488,32 @@ inline json curve_json(const CurvePts& c) {
     if (c.unit_inferred) o["unit_inferred"] = c.unit_note;
     return o;
 }
+// A curve slot (owner 2026-12-07, PEAS curveOrFamily): its single curve as curve_json, or its
+// family as a list of curve_json members (each member's conditions included, also when its
+// points are not readable: they tell the members apart). null when the slot states nothing.
+inline json member_json(const CurvePts& c) {
+    json o = curve_json(c);
+    if (o.is_null()) o = json::object();
+    if (!o.contains("x")) {  // stated, not readable: the marker plus its conditions
+        if (!std::isnan(c.temperature)) o["temperature"] = c.temperature;
+        if (!std::isnan(c.dc_bias)) o["dc_bias"] = c.dc_bias;
+        if (!std::isnan(c.frequency)) o["frequency"] = c.frequency;
+        if (!c.cond_keys.empty()) {
+            json cond = json::object();
+            for (size_t i = 0; i < c.cond_keys.size(); ++i) cond[c.cond_keys[i]] = c.cond_vals.at(i);
+            o["conditions"] = std::move(cond);
+        }
+        if (!c.cond_text.empty()) o["condition_text"] = c.cond_text;
+        o["not_readable"] = true;
+    }
+    return o;
+}
+inline json slot_json(const CurvePts& single, const std::vector<CurvePts>& family) {
+    if (family.empty()) return curve_json(single);
+    json a = json::array();
+    for (const CurvePts& c : family) a.push_back(member_json(c));
+    return a;
+}
 // v23: the measured curves of a row (curve_row_json) are emitted apart from its other
 // non-scalar fields (extra_row_json): they live in the curve shard and need it loaded.
 inline void curve_row_json(const RowBase&, json&) {}
@@ -504,12 +530,12 @@ inline void scalar_extra_json(const CapacitorRow& r, json& o) {
     o["esr_from_curve"] = r.esr_from_curve;  // the ESR / its 100 kHz were read off the curve
 }
 inline void curve_row_json(const MosfetRow& r, json& o) {
-    o["ciss_curve"] = curve_json(r.curves->ciss_curve);
-    o["coss_curve"] = curve_json(r.curves->coss_curve);
-    o["crss_curve"] = curve_json(r.curves->crss_curve);
-    o["rds_on_id_curve"] = curve_json(r.curves->rds_on_id_curve);
-    o["rds_on_tj_curve"] = curve_json(r.curves->rds_on_tj_curve);
-    o["qg_curve"] = curve_json(r.curves->qg_curve);
+    o["ciss_curve"] = slot_json(r.curves->ciss_curve, r.curves->ciss_family);
+    o["coss_curve"] = slot_json(r.curves->coss_curve, r.curves->coss_family);
+    o["crss_curve"] = slot_json(r.curves->crss_curve, r.curves->crss_family);
+    o["rds_on_id_curve"] = slot_json(r.curves->rds_on_id_curve, r.curves->rds_on_id_family);
+    o["rds_on_tj_curve"] = slot_json(r.curves->rds_on_tj_curve, r.curves->rds_on_tj_family);
+    o["qg_curve"] = slot_json(r.curves->qg_curve, r.curves->qg_family);
     if (r.curves->id_ambient_curves.empty()) {
         o["id_ambient_curves"] = nullptr;
     } else {
@@ -519,9 +545,9 @@ inline void curve_row_json(const MosfetRow& r, json& o) {
     }
 }
 inline void curve_row_json(const DiodeRow& r, json& o) {
-    o["vf_curve"] = curve_json(r.curves->vf_curve);
-    o["ir_curve"] = curve_json(r.curves->ir_curve);
-    o["cj_curve"] = curve_json(r.curves->cj_curve);
+    o["vf_curve"] = slot_json(r.curves->vf_curve, r.curves->vf_family);
+    o["ir_curve"] = slot_json(r.curves->ir_curve, r.curves->ir_family);
+    o["cj_curve"] = slot_json(r.curves->cj_curve, r.curves->cj_family);
 }
 inline void curve_row_json(const ConnectorRow& r, json& o) {
     o["current_ambient_curve"] = curve_json(r.curves->current_ambient_curve);

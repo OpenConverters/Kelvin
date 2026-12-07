@@ -27,6 +27,7 @@
 
 #include "Constraints.hpp"
 #include "CrossRefCurves.hpp"
+#include "CurveFamily.hpp"
 #include "MosfetLoss.hpp"  // LossTerm, mosfet_loss_detail::fmt / to_curve
 #include "Rows.hpp"
 
@@ -38,6 +39,12 @@ struct DiodeLossBreakdown {
     double i_avg = 0;     // its period average, Iout * (1-D)
     std::string duty_basis;
     LossTerm conduction, switching, leakage;
+    // Which curve each term read (owner 2026-12-07, CurveFamily.hpp): Vf(If) for conduction,
+    // Cj(Vr) for the capacitive switching term, Ir(Vr) for leakage. A family member is chosen at
+    // the operating Tj or the term says why none was (and rests on the stated scalar, as it
+    // does when a single curve cannot be read there).
+    CurvePick vf_pick = CurvePick::NotStated, cj_pick = CurvePick::NotStated,
+              ir_pick = CurvePick::NotStated;
     std::vector<std::string> notes;
     std::vector<std::string> unverified() const {
         std::vector<std::string> u;
@@ -65,6 +72,11 @@ struct DiodeCurves {
     const CurvePts* vf_if = nullptr;
     const CurvePts* cj_vr = nullptr;
     const CurvePts* ir_vr = nullptr;
+    // The slot's family when it states one instead (v29, owner 2026-12-07); null or empty =
+    // none. The member at the operating Tj is chosen by select_curve.
+    const std::vector<CurvePts>* vf_family = nullptr;
+    const std::vector<CurvePts>* cj_family = nullptr;
+    const std::vector<CurvePts>* ir_family = nullptr;
 };
 
 namespace diode_loss_detail {
@@ -97,6 +109,23 @@ inline std::string unread_curve(const CurvePts* c, const char* name) {
     if (!c || !c->unit_unstated) return "";
     return std::string("; the record's ") + name + " curve states no units" +
            (c->unit_note.empty() ? std::string() : " (" + c->unit_note + ")") + ", not read";
+}
+
+// The curve a term reads: the slot's single curve, or its family member at the operating Tj
+// (select_curve). `pick` records the outcome; on a refusal `miss` gets the reason as a basis
+// clause and null is returned.
+inline const CurvePts* chosen(const CurvePts* single, const std::vector<CurvePts>* family,
+                              const std::optional<double>& tj, const char* name, CurvePick& pick,
+                              std::string& miss) {
+    static const CurvePts kNone{};
+    static const std::vector<CurvePts> kNoFamily{};
+    CurveOperatingConditions oc;
+    oc.junction_temperature = tj;
+    const CurveSelection sel = select_curve(single ? *single : kNone, family ? *family : kNoFamily, oc);
+    pick = sel.outcome;
+    if (sel.curve) return sel.curve;
+    if (sel.from_family) miss = std::string("; the record's ") + name + " curves are not read: " + sel.why;
+    return nullptr;
 }
 
 inline std::string range_text(const CurvePts& c, const char* unit) {
@@ -147,9 +176,11 @@ inline DiodeLossBreakdown buck_freewheel_loss(const DiodeRow& d, const DiodeLoss
     // ---- conduction: Vf(If) * If * (1-D) -----------------------------------------------
     {
         LossTerm& t = b.conduction;
-        std::string curve_miss = unread_curve(cv.vf_if, "Vf(If)");
-        if (usable(cv.vf_if)) {
-            const CurvePts& cp = *cv.vf_if;
+        std::string curve_miss;
+        const CurvePts* vf = chosen(cv.vf_if, cv.vf_family, op.tj, "Vf(If)", b.vf_pick, curve_miss);
+        if (vf) curve_miss = unread_curve(vf, "Vf(If)");
+        if (usable(vf)) {
+            const CurvePts& cp = *vf;
             if (auto c = to_curve(cp)) {
                 const std::string cond = curve_temperature(cp, op.tj);
                 if (op.ripple_pp && *op.ripple_pp > 0) {
@@ -233,9 +264,10 @@ inline DiodeLossBreakdown buck_freewheel_loss(const DiodeRow& d, const DiodeLoss
             // Qc; a single Cj at one bias does not give the charge, and a stated Qrr is not
             // read as Qc.
             std::optional<double> qc;
-            std::string why;
-            if (usable(cv.cj_vr)) {
-                const CurvePts& cp = *cv.cj_vr;
+            std::string why, family_miss;
+            const CurvePts* cj = chosen(cv.cj_vr, cv.cj_family, op.tj, "Cj(Vr)", b.cj_pick, family_miss);
+            if (usable(cj)) {
+                const CurvePts& cp = *cj;
                 if (auto c = to_curve(cp)) {
                     qc = charge_to(*c, vin);
                     if (qc && *qc > 0) {
@@ -261,8 +293,10 @@ inline DiodeLossBreakdown buck_freewheel_loss(const DiodeRow& d, const DiodeLoss
                 }
             }
             if (!t.watts) {
-                if (why.empty() && cv.cj_vr && cv.cj_vr->unit_unstated)
-                    why = "Qc not on record (SAS states no Qc)" + unread_curve(cv.cj_vr, "Cj(Vr)");
+                if (why.empty() && !family_miss.empty())
+                    why = "Qc not on record (SAS states no Qc)" + family_miss;
+                if (why.empty() && cj && cj->unit_unstated)
+                    why = "Qc not on record (SAS states no Qc)" + unread_curve(cj, "Cj(Vr)");
                 if (why.empty()) why = "Qc not on record: the record has no Cj(Vr) curve (SAS states no Qc)";
                 if (present(d.junction_capacitance))
                     why += "; the single stated Cj " + fmt("%.4g pF", d.junction_capacitance * 1e12) +
@@ -301,9 +335,11 @@ inline DiodeLossBreakdown buck_freewheel_loss(const DiodeRow& d, const DiodeLoss
     // ---- leakage: Ir(Vin) * Vin * D ----------------------------------------------------
     {
         LossTerm& t = b.leakage;
-        std::string curve_miss = unread_curve(cv.ir_vr, "Ir(Vr)");
-        if (usable(cv.ir_vr)) {
-            const CurvePts& cp = *cv.ir_vr;
+        std::string curve_miss;
+        const CurvePts* ir = chosen(cv.ir_vr, cv.ir_family, op.tj, "Ir(Vr)", b.ir_pick, curve_miss);
+        if (ir) curve_miss = unread_curve(ir, "Ir(Vr)");
+        if (usable(ir)) {
+            const CurvePts& cp = *ir;
             if (auto c = to_curve(cp)) {
                 const auto ir = crossref::curve_at(*c, vin, crossref::Interp::LogLog);
                 if (ir && *ir > 0) {
