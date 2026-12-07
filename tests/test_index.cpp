@@ -788,6 +788,48 @@ TEST_CASE("views: a record identified only by part.partNumber is indexed in ever
         json{{"capacitor", {{"manufacturerInfo", neither}}}}).has_value());
 }
 
+// SAS igbt.json: continuousCollectorCurrent is a bare number (the Tc = 25 C rating) or a list
+// of {value, temperature} points. Infineon modules print IC only at Tc = 80/95/100 C. A list
+// used to read as "no Ic" and drop the row; ic_continuous is the 25 C rating, so a list yields
+// only a point stated at 25 C and otherwise leaves the rating unstated (Alf 2026-12-06).
+TEST_CASE("views: an IGBT's continuousCollectorCurrent points list is read, never moved to 25 C",
+          "[index][views][igbt]") {
+    using nlohmann::json;
+    auto igbt = [](const json& ic) {
+        return json{{"semiconductor", {{"igbt", {{"manufacturerInfo",
+            {{"name", "Infineon"}, {"reference", "FP50R12KT4"},
+             {"datasheetInfo", {{"part", {{"partNumber", "FP50R12KT4"}}},
+                                {"electrical", {{"collectorEmitterVoltage", 1200.0},
+                                                {"continuousCollectorCurrent", ic}}}}}}}}}}}};
+    };
+    // only Tc = 95 C stated: the row is kept, Ic unstated (NaN), not 50 A and not derated
+    auto hot = kelvin::extract_igbt(igbt(json::parse(R"([{"value":50,"temperature":95}])")));
+    REQUIRE(hot.has_value());
+    CHECK(hot->vces_rated == 1200.0);
+    CHECK(std::isnan(hot->ic_continuous));
+
+    // a point stated at 25 C is the 25 C rating
+    auto both = kelvin::extract_igbt(igbt(json::parse(
+        R"([{"value":50,"temperature":95},{"value":75,"temperature":25}])")));
+    REQUIRE(both.has_value());
+    CHECK(both->ic_continuous == 75.0);
+
+    // the bare number is unchanged
+    auto bare = kelvin::extract_igbt(igbt(json(40.0)));
+    REQUIRE(bare.has_value());
+    CHECK(bare->ic_continuous == 40.0);
+
+    // a non-positive 25 C point is unreadable, exactly like a non-positive bare number
+    CHECK_FALSE(kelvin::extract_igbt(igbt(json::parse(R"([{"value":0,"temperature":25}])")))
+                    .has_value());
+
+    // a malformed point is an error naming the part, never a silent skip
+    CHECK_THROWS(kelvin::extract_igbt(igbt(json::parse(R"([{"value":50}])"))));
+    CHECK_THROWS(kelvin::extract_igbt(igbt(json::parse(R"([])"))));
+    CHECK_THROWS(kelvin::extract_igbt(igbt(json::parse(
+        R"([{"value":50,"temperature":25},{"value":60,"temperature":25}])"))));
+}
+
 // ---------------------------------------------------------------------------
 // A distance's best possible value is zero, so zero cannot also mean "nothing
 // seen yet". It did, and the collision cost exactly the parts the field exists

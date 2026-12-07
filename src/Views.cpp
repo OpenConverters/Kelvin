@@ -2085,6 +2085,34 @@ std::optional<SemiRefs> semi_refs(const json& env, const char* kind, const json&
 }
 }  // namespace
 
+namespace {
+// SAS igbt.json continuousCollectorCurrent, list branch: [{value [A], temperature [C]}], each
+// rating at its own case temperature (a bare number is the Tc = 25 C rating). IgbtRow's
+// ic_continuous is that 25 C rating -- every Ic filter, tiebreak and cross-reference compares
+// it -- so a list yields only a point stated at 25 C. A list without one leaves the rating
+// unstated: nullopt, never a value derated or extrapolated to 25 C. A malformed point throws
+// with the part, as the curve readers do: the schema requires both numbers.
+std::optional<double> ic_at_25c_from_points(const json& pts, const std::string& who) {
+    if (pts.empty())
+        throw std::runtime_error(who + ": continuousCollectorCurrent is an empty list of points");
+    std::optional<double> at25;
+    for (const auto& p : pts) {
+        const json* v = p.is_object() ? obj_get(p, "value") : nullptr;
+        const json* t = p.is_object() ? obj_get(p, "temperature") : nullptr;
+        if (!v || !t || !v->is_number() || v->is_boolean() || !t->is_number() || t->is_boolean())
+            throw std::runtime_error(who + ": continuousCollectorCurrent point is not "
+                                     "{value, temperature} numbers");
+        if (t->get<double>() == 25.0) {
+            if (at25 && *at25 != v->get<double>())
+                throw std::runtime_error(who + ": continuousCollectorCurrent states two "
+                                         "different ratings at Tc = 25 C");
+            at25 = v->get<double>();
+        }
+    }
+    return at25;
+}
+}  // namespace
+
 std::optional<IgbtRow> extract_igbt(const json& env) {
     const json empty = json::object();
     auto refs = semi_refs(env, "igbt", empty);
@@ -2094,8 +2122,15 @@ std::optional<IgbtRow> extract_igbt(const json& env) {
     auto manuf = get_str(*refs->mi, "name");
     if (!mpn || !manuf) return std::nullopt;
     auto vces = get_num(*refs->elec, "collectorEmitterVoltage");
-    auto ic = get_num(*refs->elec, "continuousCollectorCurrent");
-    if (!pos(vces) || !pos(ic)) return std::nullopt;
+    // Bare number: the 25 C rating, and the row needs it. Points list: only a point stated at
+    // 25 C is that rating; without one the row is kept with Ic unstated (it was dropped before,
+    // which hid every module whose sheet rates IC only at Tc = 80/95/100 C).
+    const json* ic_field = obj_get(*refs->elec, "continuousCollectorCurrent");
+    const bool ic_listed = ic_field && ic_field->is_array();
+    auto ic = ic_listed ? ic_at_25c_from_points(*ic_field, *mpn)
+                        : get_num(*refs->elec, "continuousCollectorCurrent");
+    if (!pos(vces)) return std::nullopt;
+    if (ic_listed ? (ic && !pos(ic)) : !pos(ic)) return std::nullopt;
     IgbtRow r;
     r.mpn = *mpn;
     r.order_codes = read_orderable_codes(*refs->mi, *mpn);  // v28
@@ -2103,7 +2138,7 @@ std::optional<IgbtRow> extract_igbt(const json& env) {
     const json* dinfo_dims = obj_get(*refs->mi, "datasheetInfo");
     if (dinfo_dims) fill_dimensions(r, *dinfo_dims, *refs->part);
     r.vces_rated = *vces;
-    r.ic_continuous = *ic;
+    if (ic) r.ic_continuous = *ic;  // unstated stays NaN: unknown, never 0
     // Unstated Vce(sat) stays NaN, never 0 (owner 2026-11-15): a 0 ranked first under
     // lowest_vce_sat and matched a browse filter starting at 0.
     if (auto vs = get_num(*refs->elec, "collectorEmitterSaturation")) r.vce_sat = *vs;
