@@ -1466,6 +1466,9 @@ inline WorkingVoltage resistor_working_voltage(const json& original, const json&
 struct ConnectorPitchFit {
     const char* verdict = nullptr;  // PASS / FAIL / UNVERIFIED; nullptr = not decided here
     double per_row = 0.0;           // contacts per row the verdict was taken over (0 = unknown)
+    // The records' own per-row count was below 2 and per_row is the lower bound of 2 (two
+    // contacts a stated pitch apart), not a stated row length (ABT #3192).
+    bool per_row_is_bound = false;
     double offset_mm = 0.0;         // end-pin offset over that row
     bool rows_differ = false;       // both records state rows, and they differ
     double o_rows = 0.0, s_rows = 0.0;
@@ -1502,7 +1505,10 @@ inline ConnectorPitchFit connector_pitch_fit(const json& original, const json& c
     // 10167520-121253CLF states 6 positions in 6 rows; the per-row count came out 1, the
     // end-pin offset 0, and its 3.0 mm pitch was graded 'pass' against TE 3-641148-5's
     // 3.96 mm (Qarlos r17 seed 27487410).
-    if (per_row > 0.0) per_row = std::max(per_row, 2.0);
+    if (per_row > 0.0 && per_row < 2.0) {
+        per_row = 2.0;
+        f.per_row_is_bound = true;
+    }
     const std::string pitches =
         "pitch " + mm(*o_p * 1e-3) + " -> " + mm(*s_p * 1e-3) + " mm";
     if (per_row > 0.0) {
@@ -6994,7 +7000,14 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             else n = num(original, "positions");
             // Without a stated row count the verdict rests on the adjacent contact alone
             // (connector_pitch_fit); the end-pin figure is then for a single row, said so.
-            if (n && *n >= 2.0)
+            // When the records' rows hold one contact each, the 2 is connector_pitch_fit's lower
+            // bound, not a row length any record states: the note names only the neighbouring
+            // contact (R4, ABT #3192: Amphenol 10131318-021210RLF, 2 positions in 2 rows, was
+            // said to have "2 positions per row").
+            if (connector_pitch.per_row_is_bound)
+                note += "; the neighbouring contact sits " +
+                        mm(std::fabs(*s_pitch - *o_pitch) * 1e-3) + " mm off its pad";
+            else if (n && *n >= 2.0)
                 note += (connector_pitch.per_row > 0.0 ? "; over " : "; in a single row of ") +
                         std::to_string(static_cast<long>(*n)) +
                         (connector_pitch.per_row > 0.0 ? " positions per row" : " positions") +

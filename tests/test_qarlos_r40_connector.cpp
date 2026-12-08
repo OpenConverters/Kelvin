@@ -1,5 +1,5 @@
 // Qarlos rounds 40-42 (Kelvin v27 49e5758, TAS 5bcf4c5 shards 2026-12-06), the connector batch:
-// ABT #3070 (solder-tail length), #3085 (dielectric withstanding voltage), #3101 (terminal-block levels), #3102 (board-to-board stack height), #3071 / #3165 (card-edge pitch). Real catalogue records, copied verbatim from the live public
+// ABT #3070 (solder-tail length), #3085 (dielectric withstanding voltage), #3101 (terminal-block levels), #3102 (board-to-board stack height), #3071 / #3165 (card-edge pitch), #3192 (positions-per-row note). Real catalogue records, copied verbatim from the live public
 // data into tests/fixtures/qarlos_<ticket>_*.ndjson. Each is extracted into a shard, serialised
 // and read back (the shard format), browsed (the row the web receives), turned into the ranker
 // spec the way web/src/crossref.js builds it, and ranked with the options the web passes.
@@ -308,4 +308,28 @@ TEST_CASE("ABT #3165: a 2.54 mm card-edge connector is not a substitute for a 3.
     INFO(c.dump(1));
     CHECK(c.at("status") == "no_substitute");
     CHECK(has_note(c, "card-edge contact pitch differs: 3.96 -> 2.54 mm"));
+}
+
+// ABT #3192 (R4): Amphenol 10131318-021210RLF states 2 positions in 2 rows (one contact per row)
+// at 4.2 mm; TE 2178649-2 states 2 positions at 6.35 mm and no row count. The pitch FAILs (the
+// neighbouring contact is 2.15 mm off), but the note claimed "over 2 positions per row", a row
+// length neither record states. The note must name only what the records support.
+TEST_CASE("ABT #3192: the pitch note does not claim a per-row count the records do not state",
+          "[qarlos-3192][crossref][connector]") {
+    const json rows = rows_by_mpn("qarlos_3192_connector_rows.ndjson");
+    REQUIRE(rows.size() == 2);
+    const json orig = connector_spec(rows.at("10131318-021210RLF"));
+    const json sub = connector_spec(rows.at("2178649-2"));
+    // Premise: one contact per row on the original, no row count on the substitute.
+    REQUIRE(orig.at("positions") == 2.0);
+    REQUIRE(orig.at("rows") == 2.0);
+    REQUIRE(sub.at("rows").is_null());
+    REQUIRE(sub.at("pitch_mm") == 6.35);
+
+    const json c = rank_one(orig, sub);
+    INFO(c.dump(1));
+    CHECK(verdict_of(c, "pitch_mm") == "fail");
+    CHECK(has_note(c, "pitch differs: 4.2 -> 6.35 mm"));
+    CHECK(has_note(c, "the neighbouring contact sits 2.15 mm off its pad"));
+    CHECK_FALSE(has_note(c, "positions per row"));
 }
