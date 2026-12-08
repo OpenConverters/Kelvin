@@ -1151,16 +1151,28 @@ inline const std::vector<std::string>& sot227_group() {
     static const std::vector<std::string> g = {"SOT227", "SOT227B", "SOT227BMINIBLOC", "ISOTOP"};
     return g;
 }
+// D2PAK = TO-263 / TO-263AB / TO-263AA / D2PAK-3 / TO-263-3 / TO-263-2 / PG-TO263-3, one
+// registered outline (see the MOSFET table note above). TO-263AA is IXYS / Littelfuse's name
+// for its D2PAK (ABT #2957): IXYA50N65C3 "TO-263" against its own tape-and-reel
+// IXYA50N65C3-TRL "TO-263AA" was "a different land pattern". Digi-Key lists that part as
+// supplier package "TO-263AA", Package / Case "TO-263-3, D2PAK (2 Leads + Tab), TO-263AB"; the
+// catalogue's 2 TO-263AA records (IXYA15N65C3D1, IXYA50N65C3-TRL) carry the same 3-lead + tab
+// land as the TO-263 / TO-263AB ones. Vishay's TO-263AC is the SMPD diode outline and stays
+// apart. Shared by the MOSFET and the diode tables (ABT #3234): a rectifier in a D2PAK is the
+// same registered outline as a MOSFET in one, yet the diode table held no D2PAK group, so
+// Vishay VB30202C-M3/4W "D2PAK (TO-263AB)" against onsemi MBRB40250TT4G "D2PAK-3 / TO-263-2"
+// (the record whose case string states the 2-lead + tab equivalence) was "a different land
+// pattern". Vishay's "D2PAK 2L (TO-263AB 2L)", "TO-263-2L" and the 7-lead outlines are not
+// members and stay themselves.
+inline const std::vector<std::string>& d2pak_group() {
+    static const std::vector<std::string> g = {"D2PAK",  "TO263",  "TO263AB", "TO263AA",
+                                               "D2PAK3", "TO2633", "TO2632",  "PGTO2633"};
+    return g;
+}
 inline const std::vector<std::vector<std::string>>& mosfet_case_groups() {
     static const std::vector<std::vector<std::string>> kGroups = {
         {"DPAK", "TO252", "TO252AA", "DPAK3", "TO2523", "PGTO2523"},
-        // TO-263AA is IXYS / Littelfuse's name for its D2PAK (ABT #2957): IXYA50N65C3 "TO-263"
-        // against its own tape-and-reel IXYA50N65C3-TRL "TO-263AA" was "a different land
-        // pattern". Digi-Key lists that part as supplier package "TO-263AA", Package / Case
-        // "TO-263-3, D2PAK (2 Leads + Tab), TO-263AB"; the catalogue's 2 TO-263AA records
-        // (IXYA15N65C3D1, IXYA50N65C3-TRL) carry the same 3-lead + tab land as the TO-263 /
-        // TO-263AB ones. Vishay's TO-263AC is the SMPD diode outline and stays apart.
-        {"D2PAK", "TO263", "TO263AB", "TO263AA", "D2PAK3", "TO2633", "TO2632", "PGTO2633"},
+        d2pak_group(),
         {"IPAK", "TO251", "TO251AA"},
         {"I2PAK", "TO262", "TO2623"},
         {"TO220", "TO2203", "TO220AB", "PGTO2203"},
@@ -1208,7 +1220,7 @@ inline const std::vector<std::vector<std::string>>& diode_case_groups() {
         {"DO219AC", "MICROSMF"}, {"DO219AD", "MICROSMP"}, {"DO220AA", "SMP"},
         {"DO215AA", "SMBG"},     {"DO215AB", "SMCG"},    {"DO221AC", "SLIMSMA"},
         {"DO221BC", "SMPA"},     {"TO277A", "SMPC"},     {"TO263AC", "SMPD"},
-        sot227_group()};
+        d2pak_group(),           sot227_group()};
     return kGroups;
 }
 // onsemi's "<name> LxW[xH][, pitchP]" form (see diode_case_groups above), for any group table:
