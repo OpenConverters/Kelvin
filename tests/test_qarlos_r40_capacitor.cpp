@@ -177,3 +177,28 @@ TEST_CASE("ABT #3080: the over-voltage note keeps the body claim for a body on r
     CHECK(has_note(c, "the recorded body is bigger than the original's"));
 }
 
+// ABT #3216: Taiyo Yuden RAVV5470M4EEH0002U is rated from -40 degC; Vishay MAL214297805E3's
+// record states a +105 degC maximum and no minimum. The minimum was compared only when both
+// records stated it, so the gap had no row and no note. One side unstated is UNVERIFIED with a
+// note naming the original's -40 degC; no demotion, no cap (a secondary axis).
+TEST_CASE("ABT #3216: a capacitor minimum operating temperature stated by one record only is "
+          "unverified and noted",
+          "[qarlos][crossref][capacitor][r40][abt3216]") {
+    const auto rows = capacitor_rows("qarlos_r40_capacitor_temp_df.ndjson");
+    // Premise: the original states -40 degC, the substitute's record no minimum.
+    REQUIRE(row(rows, "RAVV5470M4EEH0002U").value("temp_min_c", json()) == json(-40.0));
+    REQUIRE(row(rows, "MAL214297805E3").value("temp_min_c", json()).is_null());
+    const json r = rank_pair(rows, "RAVV5470M4EEH0002U", "MAL214297805E3");
+    const json& c = only_cand(r, "MAL214297805E3");
+    INFO(notes_of(c));
+    CHECK(verdict_of(c, "temp_min_C") == "unverified");
+    CHECK(has_note(c, "minimum operating temperature of -40 degC; the substitute's record "
+                      "states no minimum operating temperature"));
+    // Both stated and covered: a pass, no note (KEMET EDH476M063A9MAA, -40 degC).
+    const json r2 = rank_pair(rows, "RAVV5470M4EEH0002U", "EDH476M063A9MAA");
+    const json& c2 = only_cand(r2, "EDH476M063A9MAA");
+    INFO(notes_of(c2));
+    CHECK(verdict_of(c2, "temp_min_C") == "pass");
+    CHECK_FALSE(has_note(c2, "minimum operating temperature"));
+}
+

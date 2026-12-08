@@ -904,6 +904,12 @@ inline const std::vector<ParamSpec>& params_for(const std::string& category) {
         {"technology", D::ClassMatch, 0.0, std::nullopt, false, false, &dielectric_rank()},
         {"dielectric_code", D::ClassMatch, 0.0, std::nullopt, false, false, &dielectric_rank()},
         {"temp_max_C", D::Higher, 0.0, 5.0, false, false, nullptr},
+        // The minimum operating temperature (CAS thermal.temperature.minimum; ABT #3216:
+        // RAVV5470M4EEH0002U, -40 degC, took MAL214297805E3, whose record states no minimum,
+        // with no row and no word). A higher minimum keeps the FAIL the operating-range block
+        // always gave it (no band, as every other family's temp_min_C); one side unstated is
+        // UNVERIFIED with a note (CrossRef.hpp), no demotion, no cap; neither side, no row.
+        {"temp_min_C", D::Lower, 0.0, 0.0, false, false, nullptr},
         {"tolerance_pct", D::Lower, 2.0, std::nullopt, false, false, nullptr},
         // The rated endurance (CAS lifetime.lifetimeEndurance, h; ABT #2676: Cornell Dubilier
         // 381EL681M250A032, 7000 h, took Vishay 259 PHM-SI, 3000 h, as 'equivalent'). The

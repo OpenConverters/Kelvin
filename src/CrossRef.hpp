@@ -8238,6 +8238,32 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             notes.push_back("rated only to " + degc(*s_hi) + " degC vs the original's " +
                             degc(*o_hi) + " degC — verify the enclosure ambient");
         }
+        // A capacitor's operating-range end stated by one record only (ABT #3216): the table row
+        // is UNVERIFIED, and the note names the end and the one stated temperature (the
+        // resistor / magnetic wording above, both directions).
+        if (cat == "capacitor") {
+            auto unverified = [&](const char* name) {
+                for (const auto& p : params)
+                    if (p.value("name", "") == name) return p.value("verdict", "") == UNVERIFIED;
+                return false;
+            };
+            for (const char* k : {"temp_min_C", "temp_max_C"}) {
+                if (!unverified(k)) continue;
+                const auto o_t = num(original, k), s_t = num(cand, k);
+                const char* end = std::string(k) == "temp_min_C" ? "minimum" : "maximum";
+                if (o_t && !s_t)
+                    notes.push_back(std::string("the original is rated to a ") + end +
+                                    " operating temperature of " + degc(*o_t) +
+                                    " degC; the substitute's record states no " + end +
+                                    " operating temperature — confirm it from the datasheet");
+                else if (s_t && !o_t)
+                    notes.push_back(std::string("the substitute is rated to a ") + end +
+                                    " operating temperature of " + degc(*s_t) +
+                                    " degC; the original's record states no " + end +
+                                    " operating temperature — confirm the original's from its "
+                                    "datasheet");
+            }
+        }
     }
 
     // ── MOSFET gate-drive compatibility ─────────────────────────────────────
