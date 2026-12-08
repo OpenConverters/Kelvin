@@ -263,3 +263,45 @@ TEST_CASE("ABT #3233: a supply window inside the original's does not claim the o
     CHECK_FALSE(has_note(c, "will not run correctly from any rail"));
 }
 
+// ABT #3178. 416F25033ADT states no case string, only a 1.6 x 1.2 mm body. The 3225 candidate
+// (read through the chip table as 3.2 x 2.5 mm) met the 2x footprint-area rule (FAIL,
+// major_review), while the LARGER 5032 (8.3x) and the 2520 (2.6x) stayed a WARN / minor_review:
+// their body codes sized nothing. Each body its case string names is now weighed by the area
+// rule. The HC-49/US holder outline keeps its ABT #2986 treatment (an approximate standard
+// size: an established different case, WARN, minor_review), untouched here.
+TEST_CASE("ABT #3178: a 5032 or 2520 crystal against a 1.6 x 1.2 mm original meets the "
+          "footprint-area rule like a 3225",
+          "[qarlos-3178][crossref][timing][footprint]") {
+    const json rows =
+        rows_by_mpn(kelvin::build_timing_shard(fixture("qarlos_3178_timing_body_area.ndjson")));
+    REQUIRE(rows.size() == 5);
+    const json& o = rows.at("416F25033ADT");
+    REQUIRE(o.value("caseCode", "").empty());
+    REQUIRE(o.at("lengthM").get<double>() == 0.0016);
+    REQUIRE(o.at("widthM").get<double>() == 0.0012);
+
+    json cands = json::array();
+    for (const char* m : {"ABM3C-25.000MHZ-B4Y-T", "ABM81-25.000MHZ-B4Y-T3",
+                          "ILCX18-FF3F18-25.000 MHZ", "FC4SDCCLF25.0-T1"})
+        cands.push_back(timing_spec(rows.at(m)));
+    const json r = kelvin::crossref::cross_reference("timeBase", timing_spec(o), cands);
+    struct Want {
+        const char* mpn;
+        const char* area_note;
+    };
+    for (const Want& w : {Want{"ABM3C-25.000MHZ-B4Y-T", "footprint area 8.33x larger"},
+                          Want{"ABM81-25.000MHZ-B4Y-T3", "footprint area 4.17x larger"},
+                          Want{"ILCX18-FF3F18-25.000 MHZ", "footprint area 2.6x larger"}}) {
+        const json& c = cand_of(r, w.mpn);
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "footprint") == "fail");
+        CHECK(c.value("footprint", "") == "different_case");
+        CHECK(has_note(c, w.area_note));
+        CHECK(c.value("grade", "") == "major_review");
+    }
+    const json& hc49 = cand_of(r, "FC4SDCCLF25.0-T1");
+    INFO(hc49.dump(1));
+    CHECK(verdict_of(hc49, "footprint") == "warn");
+    CHECK(hc49.value("footprint", "") == "different_case");
+}
+

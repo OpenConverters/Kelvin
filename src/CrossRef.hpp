@@ -7902,7 +7902,31 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         // different board layout. Below 2x it stays the WARN it was. Every family that compares
         // bodies, on the two complete lands the compare above used (length x width, as stated
         // or as the case table resolved them). Penalty unchanged.
-        if (o_dims && s_dims && has_land(*o_dims) && has_land(*s_dims)) {
+        // A timing side whose land did not resolve but whose case string names a standard
+        // crystal / oscillator body (timing_case_body_code, LLWW in tenths of a millimetre; the
+        // body the case gate above already reads) is weighed at that body (ABT #3178). Only the
+        // chip tables sized a timing body before, so "3225" (read as the metric 1210 chip) met
+        // this rule — 416F25033ADT (1.6 x 1.2 mm) -> ABM81 "3225 4-SMD" FAILed at 4.17x — while
+        // the larger "5032 4-SMD" (8.3x) and "2520 4-SMD" (2.6x) bodies stayed a WARN and
+        // ranked minor_review. Used for this rule only: it never makes a land 'fit'.
+        std::optional<Dims> o_area_dims = o_dims, s_area_dims = s_dims;
+        if (cat == "timeBase") {
+            auto body_land = [&](std::optional<Dims>& d, const json& p) {
+                if (d && has_land(*d)) return;
+                const auto body = timing_case_body_code(str(p, "case_code"), num(p, "length_m"),
+                                                        num(p, "width_m"));
+                if (!body) return;
+                Dims b;
+                b.length = std::stod(body->substr(0, 2)) * 1e-4;
+                b.width = std::stod(body->substr(2)) * 1e-4;
+                d = b;
+            };
+            body_land(o_area_dims, original);
+            body_land(s_area_dims, cand);
+        }
+        if (o_area_dims && s_area_dims && has_land(*o_area_dims) && has_land(*s_area_dims)) {
+            const auto& o_dims = o_area_dims;
+            const auto& s_dims = s_area_dims;
             const double oa = *o_dims->length * *o_dims->width,
                          sa = *s_dims->length * *s_dims->width;
             const double ratio = std::max(sa / oa, oa / sa);

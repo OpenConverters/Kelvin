@@ -9388,7 +9388,10 @@ TEST_CASE("qarlos night C: stated timing dims contradicting the other side's bod
     auto r = kelvin::crossref::cross_reference("timeBase", orig, json::array({cand}));
     REQUIRE(r["candidates"].size() == 1);
     const json& c = r["candidates"][0];
-    CHECK(verdict_of(c, "footprint") == "warn");
+    // Was "warn": a timing side is now weighed at the body its case code names (5032 against
+    // the stated 3.2 x 2.5 mm), which reads FAIL (approved assertion change, Alf 2026-12-08,
+    // ABT #3178).
+    CHECK(verdict_of(c, "footprint") == "fail");
     CHECK(c.value("footprint", "") == "different_case");
     CHECK(has_note(c, "the substitute's case names the 5032 body; the original's record states 3.2 x 2.5 mm"));
     // Agreeing dims stay the same body (Qarlos r31), not a different case.
