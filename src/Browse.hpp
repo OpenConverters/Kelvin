@@ -408,6 +408,7 @@ inline const FieldTable<ConnectorRow>& fields<ConnectorRow>() {
          {"tail_length", &ConnectorRow::tail_length},  // v29 (ABT #3070)
          {"dielectric_withstanding_voltage",
           &ConnectorRow::dielectric_withstanding_voltage},  // v29 (ABT #3085)
+         {"levels", &ConnectorRow::levels},  // v29 (ABT #3101)
          {"body_length", &ConnectorRow::length_m},
          {"body_width", &ConnectorRow::width_m},
          {"body_height", &ConnectorRow::height_m}},

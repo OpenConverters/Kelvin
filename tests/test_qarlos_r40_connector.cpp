@@ -1,5 +1,5 @@
 // Qarlos rounds 40-42 (Kelvin v27 49e5758, TAS 5bcf4c5 shards 2026-12-06), the connector batch:
-// ABT #3070 (solder-tail length), #3085 (dielectric withstanding voltage). Real catalogue records, copied verbatim from the live public
+// ABT #3070 (solder-tail length), #3085 (dielectric withstanding voltage), #3101 (terminal-block levels). Real catalogue records, copied verbatim from the live public
 // data into tests/fixtures/qarlos_<ticket>_*.ndjson. Each is extracted into a shard, serialised
 // and read back (the shard format), browsed (the row the web receives), turned into the ranker
 // spec the way web/src/crossref.js builds it, and ranked with the options the web passes.
@@ -77,6 +77,7 @@ json connector_spec(const json& r) {
     s["mating_cycles"] = num_at(r, "mating_cycles");
     s["tail_length_m"] = num_at(r, "tail_length");
     s["dielectric_withstanding_V"] = num_at(r, "dielectric_withstanding_voltage");
+    s["levels"] = num_at(r, "levels");
     return s;
 }
 
@@ -190,4 +191,37 @@ TEST_CASE("ABT #3085: a connector's dielectric withstanding voltage is carried a
     CHECK(has_note(l, "lower dielectric withstanding voltage: 500 V against the original's "
                       "1000 V"));
     CHECK(verdict_of(rank_one(nrbc, same), "dielectric_withstanding_V") == "pass");
+}
+
+// ABT #3101: CUI TB0014-508-12BE states one wiring level (familyDetails.levels); Molex 398800512
+// (series "Eurostyle Multi-Level") states none, WAGO 738-303 states four and WAGO 741-242 one.
+// The level count was dropped on the way into the shard, so the multi-level block came with no
+// word about it. Rule R1: one side only is unverified with a note; both stated and different is
+// a WARN naming both counts. The series name is not read.
+TEST_CASE("ABT #3101: a terminal block's number of wiring levels is carried and compared",
+          "[qarlos-3101][crossref][connector]") {
+    const json rows = rows_by_mpn("qarlos_3101_terminal_levels.ndjson");
+    REQUIRE(rows.size() == 4);
+    const json orig = connector_spec(rows.at("TB0014-508-12BE"));
+    const json multi = connector_spec(rows.at("398800512"));
+    const json four = connector_spec(rows.at("738-303"));
+    const json one = connector_spec(rows.at("741-242"));
+    CHECK(orig.at("levels") == 1.0);
+    CHECK(multi.at("levels").is_null());
+    CHECK(four.at("levels") == 4.0);
+    CHECK(one.at("levels") == 1.0);
+
+    const json m = rank_one(orig, multi);
+    INFO(m.dump(1));
+    CHECK(verdict_of(m, "levels") == "unverified");
+    CHECK(has_note(m, "number of wiring levels not established (original: 1, substitute: not "
+                      "stated)"));
+
+    const json f = rank_one(orig, four);
+    INFO(f.dump(1));
+    CHECK(verdict_of(f, "levels") == "warn");
+    CHECK(has_note(f, "number of wiring levels differs: 1 -> 4"));
+    CHECK(f.at("grade") != "drop_in");
+
+    CHECK(verdict_of(rank_one(orig, one), "levels") == "pass");
 }

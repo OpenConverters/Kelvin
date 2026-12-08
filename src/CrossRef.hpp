@@ -343,6 +343,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "tail_length_m") return {"familyDetails.tailLength"};  // ABT #3070
         if (name == "dielectric_withstanding_V")  // ABT #3085
             return {"electrical.dielectricWithstandingVoltage"};
+        if (name == "levels") return {"familyDetails.levels"};  // ABT #3101
         if (name == "orientation") return {"mechanical.orientation"};
         if (name == "polarity") return {"part.matingPolarity"};
         if (name == "contact_plating") return {"material.contactPlating"};
@@ -5014,6 +5015,10 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         //     through the board and form its joint, and a long tail is chosen for a thick
         //     board, a spacer or a wrap post — 2.79 mm tails came back for a 20.57 mm one with
         //     nothing said.
+        //   levels (familyDetails.levels, ABT #3101): a terminal block's wiring decks — a
+        //     multi-level block puts its clamps in two or more tiers over one footprint, so the
+        //     wiring and the space above the board change; Eurostyle Multi-Level blocks came
+        //     back for a single-level one with nothing said.
         struct FitAxis {
             const char* key;
             const char* what;
@@ -5028,6 +5033,10 @@ inline json score_candidate(const std::string& cat, const json& original, const 
              "a shorter tail may not pass through the board, a longer one stands further "
              "out under it; check the board thickness and the clearance below it",
              kFitRoundingFrac},
+            {"levels", "number of wiring levels", 1.0, "",
+             "a different number of clamp tiers changes the wiring and the height above the "
+             "board; not a drop-in for a built harness",
+             0.0},
         };
         const auto fig = [](double v, const FitAxis& a) {
             char b[64];

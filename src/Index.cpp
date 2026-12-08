@@ -230,6 +230,8 @@ constexpr char kCurveMagic[8] = {'K', 'E', 'L', 'V', 'C', 'R', 'V', '\1'};
 // v29 also carries a connector's dielectric withstanding voltage
 // (ConnectorRow.dielectric_withstanding_voltage; CONAS electrical.dielectricWithstandingVoltage;
 // ABT #3085), in the same unreleased v29 revision.
+// v29 also carries a terminal block's number of wiring levels (ConnectorRow.levels; CONAS
+// familyDetails.levels; ABT #3101), in the same unreleased v29 revision.
 constexpr uint32_t kFormatVersion = 29;
 
 // Identity of the code that produces rows, so a cached shard can be recognised as
@@ -786,6 +788,7 @@ void row_io(Ar& ar, ConnectorRow& r) {
     ar.str(r.coupling_type);  // v21
     ar.dbl(r.tail_length);    // v29 (ABT #3070: familyDetails.tailLength)
     ar.dbl(r.dielectric_withstanding_voltage);  // v29 (ABT #3085)
+    ar.dbl(r.levels);         // v29 (ABT #3101: familyDetails.levels)
     ar.boolean(r.is_production);
 }
 

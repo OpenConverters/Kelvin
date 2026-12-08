@@ -369,7 +369,10 @@ export const XREF = [
       tail_length_m: nz(r.tail_length),
       // v29 (ABT #3085): electrical.dielectricWithstandingVoltage, V — higher is better, a lower
       // one warns with both figures named. null when unstated.
-      dielectric_withstanding_V: nz(r.dielectric_withstanding_voltage) }),
+      dielectric_withstanding_V: nz(r.dielectric_withstanding_voltage),
+      // v29 (ABT #3101): familyDetails.levels, a terminal block's wiring decks — a different
+      // count warns with both named; one side only is unverified with a note. null when unstated.
+      levels: nz(r.levels) }),
     params: [
       { key: 'positions', label: 'pos', row: 'positions', unit: '' },
       { key: 'pitch_mm', label: 'pitch', row: 'pitch', unit: 'm' },

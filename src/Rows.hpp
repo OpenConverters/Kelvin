@@ -1211,6 +1211,11 @@ struct ConnectorRow : RowBase {
     // Not carried, a 750 V substitute for a 1000 V-rated original showed only 'unverified'
     // with nothing named. NaN when unstated.
     double dielectric_withstanding_voltage = kNaN();
+    // v29 (ABT #3101): familyDetails.levels — a terminal block's number of wiring levels
+    // (decks), stated by 10,356 catalogue rows (2026-12-08). Not carried, a multi-level block
+    // came back for CUI TB0014-508-12BE, a single-level one, with nothing said. NaN when
+    // unstated.
+    double levels = kNaN();
     bool is_production = false;
 };
 
