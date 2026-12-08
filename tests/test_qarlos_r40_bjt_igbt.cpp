@@ -199,3 +199,34 @@ TEST_CASE("ABT #3187: a maximum hFE stated by one record only is unverified with
     CHECK(verdict_of(s, "hfe_max") == "unverified");
     CHECK(has_note(s, "maximum DC current gain stated by the substitute only (hFE 200)"));
 }
+
+// ABT #3188 (Qarlos seed 39950161): Nexperia PBSS4032NT (a 2.6 A switching transistor, no fT on
+// record) came back 'recommended / drop_in' for Diodes MMBTH10Q (fT 650 MHz, an RF transistor):
+// the fT row was UNVERIFIED with no word. Rule R1 (2026-12-08): one side unstated = UNVERIFIED
+// with a note naming the side that states it.
+TEST_CASE("ABT #3188: an fT stated by one record only is unverified with a note",
+          "[abt-3188][crossref][bjt][ft]") {
+    const json rows = bjt_rows("qarlos_3188_bjt_ft.ndjson", 4);
+    // Premise: the original states fT, the substitute does not.
+    REQUIRE(rows.at("MMBTH10Q").at("transition_frequency") == 650e6);
+    REQUIRE(rows.at("PBSS4032NT").at("transition_frequency").is_null());
+
+    const json c = rank_bjt(rows, "MMBTH10Q", "PBSS4032NT");
+    INFO(c.dump(1));
+    CHECK(verdict_of(c, "transition_frequency") == "unverified");
+    CHECK(has_note(c, "the original's transition frequency (fT) is 650 MHz; the substitute's "
+                      "record states none"));
+
+    // The other side: BD679AS states no fT, 2N3020 states 100 MHz.
+    REQUIRE(rows.at("BD679AS").at("transition_frequency").is_null());
+    const json s = rank_bjt(rows, "BD679AS", "2N3020");
+    INFO(s.dump(1));
+    CHECK(verdict_of(s, "transition_frequency") == "unverified");
+    CHECK(has_note(s, "transition frequency (fT) stated by the substitute only (100 MHz)"));
+
+    // Neither states fT: no row and no note.
+    const json b = rank_bjt(rows, "PBSS4032NT", "BD679AS");
+    INFO(b.dump(1));
+    CHECK(verdict_of(b, "transition_frequency").empty());
+    CHECK_FALSE(has_note(b, "transition frequency (fT)"));
+}

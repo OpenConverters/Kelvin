@@ -5741,6 +5741,30 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                   *s_h);
                 notes.push_back(std::string(hb) + " — confirm the gain group from the datasheets");
             }
+            // The transition frequency fT stated by one record only (ABT #3188, rule R1
+            // 2026-12-08): the row was UNVERIFIED with no word, so Nexperia PBSS4032NT (no fT on
+            // record) came back for Diodes MMBTH10Q (fT 650 MHz, an RF transistor) with nothing
+            // saying the frequency was never compared. Noted, naming the side that states it; no
+            // demotion and no cap. Neither stated: no row, nothing said.
+            const auto o_f = num(original, "transition_frequency"),
+                       s_f = num(cand, "transition_frequency");
+            if (verdict_of("transition_frequency") == UNVERIFIED &&
+                o_f.has_value() != s_f.has_value()) {
+                char fb[240];
+                if (o_f)
+                    std::snprintf(fb, sizeof fb,
+                                  "the original's transition frequency (fT) is %g MHz; the "
+                                  "substitute's record states none",
+                                  *o_f / 1e6);
+                else
+                    std::snprintf(fb, sizeof fb,
+                                  "transition frequency (fT) stated by the substitute only (%g "
+                                  "MHz); the original's record states none",
+                                  *s_f / 1e6);
+                notes.push_back(std::string(fb) +
+                                " — whether it switches or amplifies at the original's frequency "
+                                "is unknown; confirm fT from the datasheets");
+            }
         }
     }
     // A converter's signal-to-noise ratio (snr_db in kAnalog; ABT #2660). A WARN / FAIL is
