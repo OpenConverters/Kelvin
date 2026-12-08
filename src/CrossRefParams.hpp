@@ -495,6 +495,40 @@ inline std::optional<double> curve_current_at_drop(const BiasCurve& c, double dr
     }
     return std::nullopt;  // not reached inside the measured range
 }
+// The Isat a record STATES at exactly `drop_pct` % inductance drop — a saturation table it
+// states, not one read off its own curve — at room temperature or at none. nullopt when it
+// states none there.
+inline std::optional<double> stated_isat_at(const nlohmann::json& side, double drop_pct) {
+    if (!side.is_object() || side.value("saturation_from_curve", false)) return std::nullopt;
+    auto pts = side.find("saturation_points");
+    if (pts == side.end() || !pts->is_array()) return std::nullopt;
+    for (const auto& p : *pts) {
+        if (!p.is_object()) continue;
+        const auto c = detail::jnum(p, "current"), d = detail::jnum(p, "percent_drop");
+        if (!c || !(*c > 0) || !d || std::abs(*d - drop_pct) > 1e-9) continue;
+        if (const auto t = detail::jnum(p, "temperature"); t && !is_room_temperature(*t))
+            continue;
+        return c;
+    }
+    return std::nullopt;
+}
+// Owner 2026-12-08 (ABT #3127): when a record carrying a typical L(I) curve ALSO states its
+// datasheet Isat at the criterion the curve would be read at, the datasheet figure decides and
+// the curve reading is a note only. A curve resolves a basis mismatch; where the datasheets
+// share a criterion there is none to resolve. VLCF5028T-150MR85-2 states 0.85 A at 30 % drop,
+// its typical curve falls 30 % at 0.971 A, and the curve passed it against
+// LLXED4040WFL150M's 0.9 A at 30 % (Qarlos r40-42 seed 39635974).
+inline std::string curve_reference_note(const std::string& readings) {
+    return "typical L(I) curve read for reference only (" + readings +
+           ") — the datasheets state Isat at the same inductance-drop criterion, and the "
+           "stated figures decide";
+}
+inline std::string amps_or_unreached(const std::optional<double>& a) {
+    if (!a) return std::string("not reached");
+    char b[32];
+    std::snprintf(b, sizeof b, "%.3g A", *a);
+    return std::string(b);
+}
 struct CurveCriterion {
     double drop_pct;
     std::optional<double> orig_at, sub_at;
@@ -541,6 +575,25 @@ inline CurveCompare compare_curves(const nlohmann::json& orig, const nlohmann::j
     out.stated_criterion = !drops.empty();
     if (drops.empty()) drops = {10.0, 20.0, 30.0};
     std::sort(drops.begin(), drops.end());
+    // Both datasheets state Isat at one of the original's stated criteria: the stated figures
+    // decide and the two curves are a note only (owner 2026-12-08, ABT #3127).
+    if (out.stated_criterion) {
+        std::string readings;
+        bool shared = false;
+        for (double d : drops) {
+            shared = shared || (stated_isat_at(orig, d) && stated_isat_at(sub, d));
+            char buf[48];
+            std::snprintf(buf, sizeof buf, "%g %% drop: substitute ", d);
+            readings += (readings.empty() ? "" : "; ") + std::string(buf) +
+                        amps_or_unreached(curve_current_at_drop(*sc, d)) + " vs original " +
+                        amps_or_unreached(curve_current_at_drop(*oc, d));
+        }
+        if (shared) {
+            out.applies = false;
+            out.not_applied_note = curve_reference_note(readings);
+            return out;
+        }
+    }
     auto rank = [](const char* v) {
         return std::string(v) == FAIL ? 2 : std::string(v) == UNVERIFIED ? 1 : 0;
     };
@@ -583,6 +636,9 @@ struct OneCurveCompare {
     std::vector<CurveCriterion> rows;
     const char* verdict = PASS;
     std::optional<size_t> decisive;
+    // The curve's record also states Isat at a criterion the other record states: not
+    // applied, and this names the curve reading as a reference (owner 2026-12-08, ABT #3127).
+    std::string not_applied_note;
 };
 inline OneCurveCompare compare_one_curve(const nlohmann::json& orig, const nlohmann::json& sub,
                                          double margin) {
@@ -609,6 +665,29 @@ inline OneCurveCompare compare_one_curve(const nlohmann::json& orig, const nlohm
     }
     if (stated.empty()) return out;
     std::sort(stated.begin(), stated.end());
+    // The curve's own record states its datasheet Isat at one of these criteria: the stated
+    // figures decide (compared like for like downstream) and the curve is a note only.
+    {
+        const nlohmann::json& curve_side = oc ? orig : sub;
+        std::string readings;
+        bool shared = false;
+        for (const auto& [d, c] : stated) {
+            const auto own = stated_isat_at(curve_side, d);
+            if (!own) continue;
+            shared = true;
+            char buf[160];
+            std::snprintf(buf, sizeof buf, "%g %% drop: the %s's curve ", d,
+                          oc ? "original" : "substitute");
+            readings += (readings.empty() ? "" : "; ") + std::string(buf) +
+                        amps_or_unreached(curve_current_at_drop(curve, d)) + ", its datasheet " +
+                        amps_or_unreached(own) + ", the " + (oc ? "substitute" : "original") +
+                        "'s datasheet " + amps_or_unreached(c);
+        }
+        if (shared) {
+            out.not_applied_note = curve_reference_note(readings);
+            return out;
+        }
+    }
     out.curve_on_substitute = sc.has_value();
     auto rank = [](const char* v) {
         return std::string(v) == FAIL ? 2 : std::string(v) == UNVERIFIED ? 1 : 0;

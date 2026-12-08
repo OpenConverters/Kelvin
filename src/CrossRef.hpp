@@ -4307,6 +4307,12 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                     ? isat::compare_curves(original, cand, spec.tol_factor)
                                     : isat::CurveCompare{};
             if (!curves.not_applied_note.empty()) notes.push_back(curves.not_applied_note);
+            // One record's L(I) curve read at the other's stated criterion; when the curve's
+            // record states its own Isat there, the curve is a reference note (ABT #3127).
+            const auto one = spec.key == "saturation_current" && !curves.applies
+                                 ? isat::compare_one_curve(original, cand, spec.tol_factor)
+                                 : isat::OneCurveCompare{};
+            if (!one.not_applied_note.empty()) notes.push_back(one.not_applied_note);
             if (curves.applies) {
                 // Owner 2026-11-13, Z5: the two L(I) curves decided (compare_saturation_current).
                 // Direction from the worst criterion read on both; none read -> blind.
@@ -4335,11 +4341,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                 } else {
                     basis_mismatch = true;
                 }
-            } else if (const auto one = spec.key == "saturation_current"
-                                            ? isat::compare_one_curve(original, cand,
-                                                                      spec.tol_factor)
-                                            : isat::OneCurveCompare{};
-                       one.applies) {
+            } else if (one.applies) {
                 // One record's L(I) curve read at the other's stated criterion (Qarlos r33,
                 // seed 35761001; compare_saturation_current).
                 notes.push_back(isat::one_curve_note(one));

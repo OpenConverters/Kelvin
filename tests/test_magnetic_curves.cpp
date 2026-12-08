@@ -327,16 +327,19 @@ TEST_CASE("curves: rated-current points are extracted per temperature rise",
 
 // 11. With rated-current points on both records the rating is compared at a COMMON rise, read
 // between a record's two stated rises when needed (never extrapolated). TDK CLF6045T-1R0N is
-// rated 4.5 A at 30 K; Coilcraft XFL7015-102MEC 7.5 A at 20 K and 10.5 A at 40 K, so at 30 K it
-// carries 9 A (the largest-current scalar compared 10.5 A at 40 K instead).
+// rated 4.5 A at 30 K; Coilcraft MSS1038-102NLC 7.3 A at 20 K and 10 A at 40 K, so at 30 K it
+// carries 8.65 A (the largest-current scalar compared 10 A at 40 K instead). The substitute was
+// XFL7015-102MEC until the #3127 Isat rule (the stated Isat at the original's criterion decides)
+// rejected it on saturation current before this row (Alf 2026-12-09). The MSS1038-102NLC line
+// is verbatim from TAS main 66e681c data/magnetics.ndjson (it states no distributorsInfo).
 TEST_CASE("curves: rated current is compared at a common temperature rise",
           "[magcurves][crossref][rated]") {
     const json c = rank("magnetic", spec_of(row_of("CLF6045T-1R0N")),
-                        spec_of(row_of("XFL7015-102MEC")));
+                        spec_of(row_of("MSS1038-102NLC")));
     INFO(c.dump());
     CHECK(verdict_of(c, "rated_current") == "pass");
     CHECK(note_with(c, "rated current compared at a common temperature rise: at 30 K the "
-                       "substitute carries 9 A against the original's 4.5 A") != "");
+                       "substitute carries 8.65 A against the original's 4.5 A") != "");
 }
 
 // 12. No common rise: Coilcraft 1008CS-102XFLC is rated 0.37 A at 15 K, 1008PS-102KLB 1.4 A at
