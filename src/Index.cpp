@@ -225,6 +225,8 @@ constexpr char kCurveMagic[8] = {'K', 'E', 'L', 'V', 'C', 'R', 'V', '\1'};
 // shard) and every priced family's quantity price tiers (MosfetRow / DiodeRow / CapacitorRow /
 // MagneticRow price_breaks; PEAS distributorInfo.priceBreaks[]). Every v28 shard must be
 // rebuilt and every engine (Kelvin, Kirchhoff's deps/Kelvin) redeployed together.
+// v29 also carries a connector's solder-tail length (ConnectorRow.tail_length; CONAS
+// familyDetails.tailLength; ABT #3070), in the same unreleased v29 revision.
 constexpr uint32_t kFormatVersion = 29;
 
 // Identity of the code that produces rows, so a cached shard can be recognised as
@@ -779,6 +781,7 @@ void row_io(Ar& ar, ConnectorRow& r) {
     ar.str(r.shell_size);     // v21
     ar.str(r.coding);         // v21
     ar.str(r.coupling_type);  // v21
+    ar.dbl(r.tail_length);    // v29 (ABT #3070: familyDetails.tailLength)
     ar.boolean(r.is_production);
 }
 

@@ -1,0 +1,153 @@
+// Qarlos rounds 40-42 (Kelvin v27 49e5758, TAS 5bcf4c5 shards 2026-12-06), the connector batch:
+// ABT #3070 (solder-tail length). Real catalogue records, copied verbatim from the live public
+// data into tests/fixtures/qarlos_<ticket>_*.ndjson. Each is extracted into a shard, serialised
+// and read back (the shard format), browsed (the row the web receives), turned into the ranker
+// spec the way web/src/crossref.js builds it, and ranked with the options the web passes.
+#include <string>
+
+#include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+
+#include "Browse.hpp"
+#include "CrossRef.hpp"
+#include "Index.hpp"
+
+using nlohmann::json;
+
+namespace {
+std::string fixture(const char* f) { return std::string(KELVIN_TEST_DIR) + "/fixtures/" + f; }
+
+json nz(const json& v) { return v.is_number() && v.get<double>() > 0 ? v : json(nullptr); }
+json num_at(const json& r, const char* k) { return r.contains(k) ? nz(r[k]) : json(nullptr); }
+json raw(const json& r, const char* k) {
+    return r.contains(k) && !r[k].is_null() ? r[k] : json(nullptr);
+}
+json str_or_null(const json& r, const char* k) {
+    const std::string v = r.contains(k) && r[k].is_string() ? r[k].get<std::string>() : "";
+    return v.empty() ? json(nullptr) : json(v);
+}
+
+// web/src/crossref.js base().
+json base(const json& r) {
+    json s;
+    s["mpn"] = r.at("mpn");
+    s["length_m"] = num_at(r, "lengthM");
+    s["width_m"] = num_at(r, "widthM");
+    s["height_m"] = num_at(r, "heightM");
+    s["case_code"] = r.value("caseCode", "");
+    s["mount"] = r.value("mount", "");
+    s["lead_pitch_m"] = num_at(r, "leadPitchM");
+    s["is_production"] = raw(r, "is_production");
+    s["lifecycle_status"] = raw(r, "lifecycleStatus");
+    s["provenance_retracted"] = r.value("provenanceRetracted", false);
+    s["provenance_inferred_only"] = r.value("provenanceInferredOnly", false);
+    s["retracted_fields"] = r.contains("provenanceRetractedFields") &&
+                                    r["provenanceRetractedFields"].is_array()
+                                ? r["provenanceRetractedFields"]
+                                : json::array();
+    s["retraction_reason"] = r.value("provenanceRetractionReason", "");
+    s["box_axes_ambiguous"] = r.value("boxAxesAmbiguous", false);
+    return s;
+}
+
+// web/src/crossref.js XREF connector spec().
+json connector_spec(const json& r) {
+    json s = base(r);
+    s["family"] = r.value("family", "");
+    s["positions"] = num_at(r, "positions");
+    s["polarity"] = str_or_null(r, "polarity");
+    s["interface_standard"] = str_or_null(r, "interface_standard");
+    s["pitch_mm"] = r.contains("pitch") && r["pitch"].is_number() && r["pitch"].get<double>() > 0
+                        ? json(r["pitch"].get<double>() * 1e3)
+                        : json(nullptr);
+    s["rows"] = num_at(r, "rows");
+    s["rated_current_A"] = num_at(r, "rated_current");
+    s["rated_voltage_V"] = num_at(r, "rated_voltage");
+    s["current_ambient_curve"] = raw(r, "current_ambient_curve");
+    s["temp_min_C"] = raw(r, "temp_min_c");
+    s["temp_max_C"] = raw(r, "temp_max_c");
+    s["contact_plating"] = str_or_null(r, "contact_plating");
+    s["termination"] = str_or_null(r, "termination");
+    s["mounting"] = str_or_null(r, "mount");
+    s["orientation"] = str_or_null(r, "orientation");
+    const std::string pl = r.value("pluggable", "");
+    s["pluggable"] = pl == "true" ? json(true) : pl == "false" ? json(false) : json(nullptr);
+    for (const char* k : {"actuator_type", "shell_size", "coding", "coupling_type"})
+        s[k] = str_or_null(r, k);
+    s["mating_cycles"] = num_at(r, "mating_cycles");
+    s["tail_length_m"] = num_at(r, "tail_length");
+    return s;
+}
+
+// mpn -> browse row, from a connector shard serialised and read back.
+json rows_by_mpn(const char* f) {
+    // The base shard and its curve shard, both read back, as the web loads them (a connector
+    // row's curve slot is detached until its curve shard is attached).
+    const auto built = kelvin::build_connector_shard(fixture(f));
+    auto sh = kelvin::deserialize_connector_shard(kelvin::serialize_shard(built));
+    kelvin::attach_curve_shard(sh, kelvin::serialize_curve_shard(built));
+    json m = json::object();
+    const json page = kelvin::browse::browse_rows(sh, json{{"limit", 100}, {"curves", true}});
+    for (const auto& r : page.at("rows")) m[r.at("mpn").get<std::string>()] = r;
+    return m;
+}
+
+std::string verdict_of(const json& c, const std::string& name) {
+    for (const auto& p : c.at("params"))
+        if (p.value("name", "") == name) return p.value("verdict", "");
+    return "";
+}
+bool has_note(const json& c, const std::string& needle) {
+    if (!c.contains("notes") || !c["notes"].is_array()) return false;
+    for (const auto& n : c["notes"])
+        if (n.get<std::string>().find(needle) != std::string::npos) return true;
+    return false;
+}
+// The original ranked against each substitute on its own, as the web passes it.
+json rank_one(const json& orig, const json& sub) {
+    kelvin::crossref::Options opt;
+    opt.original_verified = true;
+    opt.max_results = 12;
+    const json r = kelvin::crossref::cross_reference("connector", orig, json::array({sub}), opt);
+    REQUIRE(r.at("candidates").size() == 1);
+    return r.at("candidates").at(0);
+}
+}  // namespace
+
+// ABT #3070: Sullins NRBC040DFHN-RC states a 20.57 mm solder tail (familyDetails.tailLength).
+// Molex 10897803 states 2.79 mm; Molex 10897800 states none. The tail length was dropped on the
+// way into the shard, so neither came with a word about it. Rule R1: both stated and different
+// is a WARN naming both figures; one side only is unverified with a note.
+TEST_CASE("ABT #3070: a connector's solder-tail length is carried and compared",
+          "[qarlos-3070][crossref][connector]") {
+    const json rows = rows_by_mpn("qarlos_3070_connector_tail.ndjson");
+    REQUIRE(rows.size() == 3);
+    const json orig = connector_spec(rows.at("NRBC040DFHN-RC"));
+    const json shorter = connector_spec(rows.at("10897803"));
+    const json unstated = connector_spec(rows.at("10897800"));
+    // The extractor and the shard carry the stated tails, and only those.
+    CHECK(orig.at("tail_length_m") == 0.02057);
+    CHECK(shorter.at("tail_length_m") == 0.00279);
+    CHECK(unstated.at("tail_length_m").is_null());
+
+    const json c = rank_one(orig, shorter);
+    INFO(c.dump(1));
+    CHECK(verdict_of(c, "tail_length_m") == "warn");
+    CHECK(has_note(c, "solder-tail length differs: 20.57 mm -> 2.79 mm"));
+    CHECK(c.at("grade") != "drop_in");
+
+    const json u = rank_one(orig, unstated);
+    INFO(u.dump(1));
+    CHECK(verdict_of(u, "tail_length_m") == "unverified");
+    CHECK(has_note(u, "solder-tail length not established (original: 20.57 mm, substitute: "
+                      "not stated)"));
+
+    // R3 (the #3023 rounding rule): a tail within 0.5 % of the original's is the same tail;
+    // one just past it warns.
+    json near = shorter, past = shorter;
+    near["tail_length_m"] = 0.02057 * 1.004;
+    past["tail_length_m"] = 0.02057 * 1.006;
+    CHECK(verdict_of(rank_one(orig, near), "tail_length_m") == "pass");
+    CHECK(verdict_of(rank_one(orig, past), "tail_length_m") == "warn");
+
+}

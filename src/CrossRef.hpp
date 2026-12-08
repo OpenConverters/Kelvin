@@ -340,6 +340,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "pitch_mm") return {"mechanical.pitch"};
         if (name == "rows") return {"mechanical.rows"};
         if (name == "mating_cycles") return {"mechanical.matingCycles"};
+        if (name == "tail_length_m") return {"familyDetails.tailLength"};  // ABT #3070
         if (name == "orientation") return {"mechanical.orientation"};
         if (name == "polarity") return {"part.matingPolarity"};
         if (name == "contact_plating") return {"material.contactPlating"};
@@ -4993,6 +4994,65 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                 ", substitute: " + said(sp) +
                                 ") — confirm both are the same form (pluggable plug or fixed "
                                 "PCB block) from the datasheets");
+            }
+        }
+        // ── board-fit figures the catalogue states as numbers (Qarlos r40-42) ──
+        // Each is a figure the assembly is built around, so a different one is a change in
+        // either direction, not a better or worse rating. The rule for a field the catalogue
+        // states (lead decision 2026-12-08, R1):
+        //   both stated, the same -> pass;
+        //   both stated, different -> WARN with a note naming both figures (not a primary
+        //                             limit, so never a FAIL and never a reject);
+        //   stated on one side    -> unverified with a note naming both sides, no cap;
+        //   stated on neither     -> no row.
+        // "The same" for a length (tail, stack height) is the datasheet-rounding rule of
+        // ABT #3023 (R3, lead decision 2026-12-08): a difference of at most 0.5 % of the
+        // original's figure is the same value. A count (levels) is the same stated number.
+        //   tail_length_m (familyDetails.tailLength, ABT #3070): the solder tail must pass
+        //     through the board and form its joint, and a long tail is chosen for a thick
+        //     board, a spacer or a wrap post — 2.79 mm tails came back for a 20.57 mm one with
+        //     nothing said.
+        struct FitAxis {
+            const char* key;
+            const char* what;
+            double to_unit;     // record unit -> printed unit
+            const char* unit;   // printed unit ("" for a count)
+            const char* why;    // what a different figure does to the assembly
+            double same_frac;   // |s - o| <= same_frac * |o| is rounding; 0 = exact
+        };
+        constexpr double kFitRoundingFrac = 0.005;  // the #3023 rule (R3)
+        static const FitAxis kFitAxes[] = {
+            {"tail_length_m", "solder-tail length", 1e3, " mm",
+             "a shorter tail may not pass through the board, a longer one stands further "
+             "out under it; check the board thickness and the clearance below it",
+             kFitRoundingFrac},
+        };
+        const auto fig = [](double v, const FitAxis& a) {
+            char b[64];
+            std::snprintf(b, sizeof b, "%g", v * a.to_unit);
+            return std::string(b) + a.unit;
+        };
+        for (const FitAxis& a : kFitAxes) {
+            const auto o = num(original, a.key), s = num(cand, a.key);
+            if (!o && !s) continue;
+            const bool same = o && s &&
+                              (same_stated_value(*o, *s) ||
+                               std::fabs(*s - *o) <= a.same_frac * std::fabs(*o));
+            if (same) {
+                params.push_back({{"name", a.key}, {"verdict", PASS}});
+            } else if (o && s) {
+                params.push_back({{"name", a.key}, {"verdict", WARN}});
+                demote();
+                penalty += opt.gate_weight * warn_penalty(std::nullopt);
+                notes.push_back(std::string(a.what) + " differs: " + fig(*o, a) + " -> " +
+                                fig(*s, a) + " — " + a.why);
+            } else {
+                params.push_back({{"name", a.key}, {"verdict", UNVERIFIED}});
+                notes.push_back(std::string(a.what) + " not established (original: " +
+                                (o ? fig(*o, a) : std::string("not stated")) +
+                                ", substitute: " +
+                                (s ? fig(*s, a) : std::string("not stated")) +
+                                ") — confirm it from the datasheets");
             }
         }
     }

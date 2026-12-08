@@ -3387,6 +3387,8 @@ std::optional<ConnectorRow> extract_connector(const json& env) {
         r.shell_size = get_str(*fd, "shellSize").value_or("");
         r.coding = get_str(*fd, "coding").value_or("");
         r.coupling_type = get_str(*fd, "couplingType").value_or("");
+        // A pin header's / socket's solder-tail length, m (ABT #3070); NaN when unstated.
+        set_if_pos(r.tail_length, get_num(*fd, "tailLength"));
     }
     // The separable interface itself: only the mating-area material, which is what decides
     // whether two halves may be mated at all (gold onto tin frets and corrodes). The

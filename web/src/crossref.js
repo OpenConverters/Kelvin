@@ -363,7 +363,10 @@ export const XREF = [
       // with a note. null when unstated, never '' (an empty string would read as stated).
       actuator_type: r.actuator_type || null, shell_size: r.shell_size || null,
       coding: r.coding || null, coupling_type: r.coupling_type || null,
-      mating_cycles: nz(r.mating_cycles) }),
+      mating_cycles: nz(r.mating_cycles),
+      // v29 (ABT #3070): familyDetails.tailLength, m — a different solder-tail length warns
+      // with both figures named; one side only is unverified with a note. null when unstated.
+      tail_length_m: nz(r.tail_length) }),
     params: [
       { key: 'positions', label: 'pos', row: 'positions', unit: '' },
       { key: 'pitch_mm', label: 'pitch', row: 'pitch', unit: 'm' },
@@ -373,6 +376,7 @@ export const XREF = [
       { key: 'contact_plating', label: 'plating', row: 'contact_plating', str: true },
       { key: 'mounting', label: 'mount', row: 'mount', str: true },
       { key: 'orientation', label: 'orientation', row: 'orientation', str: true },
+      { key: 'tail_length_m', label: 'tail', row: 'tail_length', unit: 'm' },
     ],
   },
   {

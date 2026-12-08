@@ -159,7 +159,8 @@ if (KELVIN_BUILD_TESTS AND NOT EMSCRIPTEN AND KELVIN_TOP)
         tests/test_qarlos_r38_analog.cpp
         tests/test_qarlos_r39.cpp
         tests/test_orderable_codes.cpp
-        tests/test_curve_families_price_breaks.cpp)
+        tests/test_curve_families_price_breaks.cpp
+        tests/test_qarlos_r40_connector.cpp)
     target_compile_definitions(test_kelvin PRIVATE
         KELVIN_TEST_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
     target_link_libraries(test_kelvin PRIVATE kelvin Catch2::Catch2WithMain)

@@ -1201,6 +1201,11 @@ struct ConnectorRow : RowBase {
     std::string shell_size;
     std::string coding;
     std::string coupling_type;
+    // v29 (ABT #3070): familyDetails.tailLength, m — the solder-tail length of a pin header /
+    // socket, stated by 91,629 of the catalogue rows (2026-12-08). Not carried, 2.79-3.18 mm
+    // tail headers came back for Sullins NRBC040DFHN-RC, a 20.57 mm long-tail header, with
+    // nothing said. NaN when unstated.
+    double tail_length = kNaN();
     bool is_production = false;
 };
 
