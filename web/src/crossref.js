@@ -79,6 +79,10 @@ export const XREF = [
       // v26 (ABT #2665 follow-up): MAS part.shielded as 'yes' / 'no'; '' (unstated) -> null,
       // never 'no'. A shielded original against an unshielded substitute warns.
       shielded: r.shielded || null,
+      // v29 (owner 2026-12-08, ABT #3199): MAS part.automotive as 'yes' / 'no'; '' (unstated)
+      // -> null, never 'no'. A stated-automotive original is never 'recommended' against a
+      // substitute not stated automotive.
+      automotive: r.automotive || null,
       ...magneticCurves(r) }),
     params: [
       { key: 'value', label: 'L', row: 'inductance', unit: 'H' },
@@ -801,6 +805,8 @@ const BEAD_VARIANT = {
     // as on the inductor model.
     device_type: r.device_type ?? '',
     rated_current_points: r.rated_current_points ?? null,
+    // v29 (owner 2026-12-08, ABT #3199): MAS part.automotive, as on the inductor model.
+    automotive: r.automotive || null,
     ...magneticCurves(r) }),
   params: [
     { key: 'impedance_100mhz', label: 'Z@100M', row: 'impedance_100mhz', unit: 'Ω' },

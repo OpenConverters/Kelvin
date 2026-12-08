@@ -329,6 +329,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
             return {"electrical.impedancePoints"};
         if (name == "temp_min_C" || name == "temp_max_C") return kOpTemp;
         if (name == "shielded") return {"part.shielded"};
+        if (name == "automotive_grade") return {"part.automotive"};  // v29 (ABT #3199)
         return {};
     }
     if (cat == "connector") {
@@ -8504,6 +8505,35 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                        : "says \"" + q + "\" but names no AEC-Q qualification") +
                 ", so its grade is UNVERIFIED — confirm AEC-Q qualification from the datasheet");
         }
+    }
+
+    // ── magnetic automotive (MAS part.automotive; owner 2026-12-08, ABT #3199) ──────────
+    // A magnetic record states its automotive grade only as the MAS boolean part.automotive
+    // (MagneticRow.automotive, "yes" / "no" / "" unstated), never as a qualification string, so
+    // the grade gate above never saw it: Pulse's ABSY00100505481Y00 (automotive: true) took
+    // Murata BLM15BX471SN1D (automotive: false) and others as 'recommended' with no word
+    // (Qarlos r40-42 seed 40159619). The boolean names a market, not an AEC-Q qualification
+    // (the label rule above). Rule (owner 2026-12-08, follows ABT #884 and #2966): against a
+    // stated-automotive original, a substitute that STATES it is not automotive FAILS the
+    // automotive_grade row (demoted, fail penalty -> major_review, as ABT #884 ruled for beads);
+    // a substitute that states nothing is UNVERIFIED, demoted, with a note, no penalty and no
+    // grade cap. A substitute stated automotive passes silently; an original not stated
+    // automotive holds nothing. Decided on the row's tri-state value only, nothing decoded from
+    // an MPN.
+    if ((cat == "magnetic" || cat == "chipBead") && str(original, "automotive") == "yes" &&
+        str(cand, "automotive") != "yes") {
+        const bool stated_no = str(cand, "automotive") == "no";
+        params.push_back({{"name", "automotive_grade"}, {"verdict", stated_no ? FAIL : UNVERIFIED}});
+        demote();
+        if (stated_no) penalty += opt.gate_weight * kVerdictFailPenalty;
+        notes.push_back(std::string("the original is stated an automotive part; the substitute's "
+                                    "record ") +
+                        (stated_no ? std::string("states it is not an automotive part, so it "
+                                                 "does not replace an automotive original")
+                                   : std::string("does not state whether it is an automotive "
+                                                 "part — confirm its automotive (AEC-Q200) "
+                                                 "qualification from the datasheet before this "
+                                                 "swap")));
     }
 
     // ── qualified reliability (MIL / established-reliability level) ──────────

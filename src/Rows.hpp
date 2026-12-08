@@ -964,6 +964,11 @@ struct MagneticRow : RowBase {
     // AnalogRow.rail_to_rail_input: "yes" / "no" for a stated boolean, "" when unstated (never
     // "no"). The cross-reference warns when a shielded original meets an unshielded substitute.
     std::string shielded;
+    // v29 (owner 2026-12-08, ABT #3199): MAS part.automotive as the record states it, tri-state
+    // like shielded: "yes" / "no" for a stated boolean, "" when unstated (never "no"). 8,678
+    // magnetic records state true and 9,185 false (TAS shards 2026-12-06). A stated-automotive
+    // original against a substitute not stated automotive is never 'recommended'.
+    std::string automotive;
     // v20: the operating-temperature range (PEAS thermal.operatingTemperature, degC), which the
     // cross-reference compares: a 200 degC original took 125 degC parts with no caveat (Qarlos
     // 2026-11-09, seed 20680025). NaN = not stated, never a typical range.

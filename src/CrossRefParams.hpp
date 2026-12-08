@@ -1052,13 +1052,10 @@ inline const std::vector<ParamSpec>& params_for(const std::string& category) {
         {"srf", D::Higher, 0.8, std::nullopt, false, false, nullptr},
         {"dcr", D::Lower, 1.3, std::nullopt, false, false, nullptr},
         {"rated_current", D::Higher, 0.9, std::nullopt, false, false, nullptr},
-        // Qualification grade. Two beads can agree on every parameter above and
-        // still not be interchangeable: an AEC-Q200 part and a general-grade one
-        // differ in qualification, not in physics, and the grade is often the
-        // whole reason a specific part is on the BOM. A downgrade FAILs; an
-        // unknown grade on the substitute is UNVERIFIED, which the caller treats
-        // as demoting rather than passing (ABT #884).
-        {"automotive", D::ClassMatch, 0.0, std::nullopt, false, false, &automotive_rank()},
+        // Qualification grade: not a table row. The bead's "automotive" ClassMatch entry (ABT
+        // #884) read a key no magnetic row carried, so it never fired; a magnetic record states
+        // the grade only as MAS part.automotive, which the magnetic automotive gate in
+        // score_candidate compares (owner 2026-12-08, ABT #3199).
         // Operating range: the magnetic table's rule (above), because a bead or a signal CMC
         // is a part of the same magnetic catalogue ranked by its impedance instead of its
         // inductance. MFBA3V1608K-471-R (-55..150 degC) took MMZ1608Y471BTA00 (to 125 degC)

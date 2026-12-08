@@ -3035,6 +3035,10 @@ std::optional<MagneticRow> extract_magnetic(const json& env) {
     // data fix moves it into part.shielded) or from a part number.
     if (const json* sh = obj_get(*part, "shielded"); sh && sh->is_boolean())
         r.shielded = sh->get<bool>() ? "yes" : "no";
+    // Automotive (v29, owner 2026-12-08, ABT #3199): MAS part.automotive, a boolean, read the
+    // same tri-state way. Nothing is decoded from a part number or a series.
+    if (const json* au = obj_get(*part, "automotive"); au && au->is_boolean())
+        r.automotive = au->get<bool>() ? "yes" : "no";
     // Operating-temperature range (v20): PEAS datasheetInfoThermal thermal.operatingTemperature,
     // the only temperature key the magnetic catalogue uses (survey of magnetics.ndjson,
     // 2026-11-09: 80,794 of 97,191 records state it, 74,954 with a minimum). Straight from the

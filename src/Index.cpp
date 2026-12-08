@@ -699,6 +699,7 @@ void row_io(Ar& ar, MagneticRow& r) {
     ar.str(r.shielded);                    // v26 (part.shielded, tri-state)
     ar.dbl(r.impedance_spot);       // v29 (owner 2026-12-08, ABT #3077: |Z| at one frequency)
     ar.dbl(r.impedance_spot_freq);  // v29
+    ar.str(r.automotive);           // v29 (owner 2026-12-08, ABT #3199: part.automotive)
     ar.boolean(r.is_production);
 }
 

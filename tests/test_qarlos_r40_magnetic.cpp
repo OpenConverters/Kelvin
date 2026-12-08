@@ -245,3 +245,43 @@ TEST_CASE("ABT #3077: a |Z| rated at 50 MHz passes when the substitute's curve r
     CHECK(has_note(*c, "read on the substitute's |Z|(f) curve"));
 }
 
+// ── ABT #3199: a stated-automotive bead is never replaced as 'recommended' ───────────────
+// Pulse ABSY00100505481Y00 states part.automotive true. Murata BLM15BX471SN1D states false,
+// Eaton MFBM1V1005-601-R states nothing, Wurth 782422331 states true. Owner 2026-12-08 (follows
+// ABT #884 and #2966): the substitute STATING non-automotive FAILS automotive_grade
+// (major_review); the one stating nothing is UNVERIFIED, demoted, with a note, no grade cap; the
+// automotive substitute is not touched.
+TEST_CASE("ABT #3199: a stated-automotive original fails a non-automotive bead, demotes an unknown",
+          "[qarlos-3199][crossref][chipBead]") {
+    const json rows = rows_by_mpn(
+        kelvin::build_magnetic_shard(fixture("qarlos_3199_bead_automotive.ndjson")));
+    REQUIRE(rows.size() == 4);
+    REQUIRE(rows.at("ABSY00100505481Y00").at("automotive") == "yes");
+    REQUIRE(rows.at("BLM15BX471SN1D").at("automotive") == "no");
+    REQUIRE(rows.at("MFBM1V1005-601-R").at("automotive") == "");
+    REQUIRE(rows.at("782422331").at("automotive") == "yes");
+    const json orig = bead_spec(rows.at("ABSY00100505481Y00"));
+    json subs = json::array();
+    for (const char* m : {"BLM15BX471SN1D", "MFBM1V1005-601-R", "782422331"})
+        subs.push_back(bead_spec(rows.at(m)));
+    const json r = kelvin::crossref::cross_reference("chipBead", orig, subs);
+    INFO(r.dump(1));
+    auto rank = [](const std::string& g) {
+        return g == "drop_in" ? 0 : g == "minor_review" ? 1 : g == "major_review" ? 2 : 3;
+    };
+    const json* no = cand(r, "BLM15BX471SN1D");
+    REQUIRE(no != nullptr);
+    CHECK(no->value("status", "") != "recommended");
+    CHECK(verdict_of(*no, "automotive_grade") == "fail");
+    CHECK(rank(no->value("grade", "")) >= 2);
+    CHECK(has_note(*no, "states it is not an automotive part"));
+    const json* unk = cand(r, "MFBM1V1005-601-R");
+    REQUIRE(unk != nullptr);
+    CHECK(unk->value("status", "") != "recommended");
+    CHECK(verdict_of(*unk, "automotive_grade") == "unverified");
+    CHECK(has_note(*unk, "does not state whether it is an automotive part"));
+    const json* a = cand(r, "782422331");
+    REQUIRE(a != nullptr);
+    CHECK(verdict_of(*a, "automotive_grade") == "");
+}
+
