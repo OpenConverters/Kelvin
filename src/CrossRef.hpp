@@ -384,6 +384,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "hfe_min") return {"electrical.dcCurrentGain"};
         if (name == "transition_frequency") return {"electrical.transitionFrequency"};
         if (name == "vcbo") return {"electrical.collectorBaseVoltage"};
+        if (name == "hfe_max") return {"electrical.dcCurrentGain"};
         if (name == "power_dissipation") return {"electrical.powerDissipation"};
         if (name == "vce_sat" || name == "vce_sat_basis") return {"electrical.saturationVoltage"};
         if (name == "tj_max") return {"thermal.junctionTemperatureMax"};
@@ -3704,6 +3705,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                 (cat == "diode" && spec.key == "vf" && vf_basis_unverified) ||
                                 (spec.key == "vce_sat" && vce_sat_basis_unverified) ||
                                 (spec.key == "hfe_min" && hfe_basis_unverified) ||
+                                (spec.key == "hfe_max" && hfe_basis_unverified) ||
                                 (cat == "analog" && spec.key == "snr_db" &&
                                  snr_basis_unverified) ||
                                 (cat == "capacitor" && spec.key == "endurance_h" &&
@@ -5701,6 +5703,43 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                   "only (%g V); the original's record states none",
                                   *s_v);
                 notes.push_back(std::string(b) + " — confirm it from the datasheets");
+            }
+            // The stated maximum DC current gain (hfe_max in kBjt; ABT #3187, rule R1
+            // 2026-12-08). A WARN is already counted worse and penalised by the table loop; name
+            // both gain ranges. Stated by one record only: UNVERIFIED and noted, naming the side.
+            // Both stated on different hFE bases: the hfe_basis note already says so.
+            const auto o_h = num(original, "hfe_max"), s_h = num(cand, "hfe_max");
+            const auto o_l = num(original, "hfe_min"), s_l = num(cand, "hfe_min");
+            const std::string hv = verdict_of("hfe_max");
+            auto range = [](std::optional<double> lo, double hi) {
+                char r[64];
+                if (lo)
+                    std::snprintf(r, sizeof r, "%g-%g", *lo, hi);
+                else
+                    std::snprintf(r, sizeof r, "<= %g", hi);
+                return std::string(r);
+            };
+            char hb[320];
+            if (hv == WARN && o_h && s_h) {
+                std::snprintf(hb, sizeof hb,
+                              "higher maximum DC current gain: hFE %s against the original's %s "
+                              "(a different gain group)",
+                              range(s_l, *s_h).c_str(), range(o_l, *o_h).c_str());
+                notes.push_back(std::string(hb) +
+                                " — check any circuit that relies on the gain's upper bound "
+                                "(bias point, base-current limiting, gain-set stages)");
+            } else if (hv == UNVERIFIED && (o_h.has_value() != s_h.has_value())) {
+                if (o_h)
+                    std::snprintf(hb, sizeof hb,
+                                  "the original's maximum DC current gain is hFE %g; the "
+                                  "substitute's record states no maximum",
+                                  *o_h);
+                else
+                    std::snprintf(hb, sizeof hb,
+                                  "maximum DC current gain stated by the substitute only (hFE "
+                                  "%g); the original's record states none",
+                                  *s_h);
+                notes.push_back(std::string(hb) + " — confirm the gain group from the datasheets");
             }
         }
     }

@@ -259,6 +259,7 @@ inline const FieldTable<BjtRow>& fields<BjtRow>() {
          {"bias_r1", &BjtRow::bias_r1},   // v25 (ABT #2445)
          {"bias_r2", &BjtRow::bias_r2},
          {"vcbo_rated", &BjtRow::vcbo_rated},  // v27 (ABT #3093)
+         {"hfe_max", &BjtRow::hfe_max},        // v27 (ABT #3187)
          {"body_length", &BjtRow::length_m},
          {"body_width", &BjtRow::width_m},
          {"body_height", &BjtRow::height_m}},  // v25

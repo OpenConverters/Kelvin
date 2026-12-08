@@ -2301,6 +2301,14 @@ std::optional<BjtRow> extract_bjt(const json& env) {
     // Unstated stays NaN (owner 2026-11-15): unknown, never 0.
     if (auto h = resolve_field(*refs->elec, "dcCurrentGain", PEAS::DimensionalValues::MINIMUM); pos(h))
         r.hfe_min = *h;
+    // The stated MAXIMUM gain (v27, ABT #3187): read only when dcCurrentGain is an object that
+    // states a maximum, so the resolver cannot hand back a nominal or a minimum as one.
+    if (const json* g = obj_get(*refs->elec, "dcCurrentGain"); g && g->is_object() &&
+                                                                obj_get(*g, "maximum"))
+        if (auto h = resolve_field(*refs->elec, "dcCurrentGain",
+                                   PEAS::DimensionalValues::MAXIMUM);
+            pos(h))
+            r.hfe_max = *h;
     if (auto pd = get_num(*refs->elec, "powerDissipation"); pos(pd)) r.power_dissipation = *pd;
     r.technology = get_str(*refs->part, "technology").value_or("");
     r.polarity = polarity;

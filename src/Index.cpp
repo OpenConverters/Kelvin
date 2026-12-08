@@ -240,6 +240,8 @@ constexpr char kCurveMagic[8] = {'K', 'E', 'L', 'V', 'C', 'R', 'V', '\1'};
 // ABT #3199).
 // v29 also carries a BJT's collector-base voltage rating V_CBO (BjtRow.vcbo_rated; SAS bjt.json
 // electrical.collectorBaseVoltage; ABT #3093), in the same unreleased v29 revision.
+// v29 also carries a BJT's stated maximum DC current gain (BjtRow.hfe_max; SAS bjt.json
+// electrical.dcCurrentGain.maximum; ABT #3187), in the same unreleased v29 revision.
 constexpr uint32_t kFormatVersion = 29;
 
 // Identity of the code that produces rows, so a cached shard can be recognised as
@@ -504,7 +506,7 @@ void row_io(Ar& ar, MosfetRow& r) {
     ar.str(r.price_quotes);       // v22 (owner 2026-11-14, price)
     ar.str(r.price_breaks);  // v29 (owner 2026-12-07: distributorInfo.priceBreaks[])
     ar.dbl(r.power_dissipation);  // v27 (ABT #2845: electrical.powerDissipation)
-    ar.dbl(r.qrr);                // v27 (ABT #3133: body-diode reverse recovery)
+    ar.dbl(r.qrr);                // v29 (ABT #3133: body-diode reverse recovery)
     ar.dbl(r.trr);
     ar.boolean(r.is_production);
     ar.boolean(r.datasheet_usable);
@@ -643,6 +645,7 @@ void row_io(Ar& ar, BjtRow& r) {
     ar.boolean(r.bias_r2_open);      // v25
     ar.str(r.qualification);         // v27 (ABT #2990: part.qualification)
     ar.dbl(r.vcbo_rated);            // v29 (ABT #3093: electrical.collectorBaseVoltage)
+    ar.dbl(r.hfe_max);               // v29 (ABT #3187: electrical.dcCurrentGain.maximum)
     ar.boolean(r.is_production);
 }
 

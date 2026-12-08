@@ -71,6 +71,7 @@ json bjt_spec(const json& r) {
     s["bias_r2"] = num_at(r, "bias_r2");
     s["bias_r2_open"] = r.value("bias_r2_open", false);
     s["vcbo"] = num_at(r, "vcbo_rated");
+    s["hfe_max"] = num_at(r, "hfe_max");
     return s;
 }
 
@@ -153,4 +154,48 @@ TEST_CASE("ABT #3093: a BJT V_CBO stated by one record only is unverified with a
     INFO(n.dump(1));
     CHECK(verdict_of(n, "vcbo").empty());
     CHECK_FALSE(has_note(n, "Vcbo"));
+}
+
+// ABT #3187 (Qarlos seed 39950161): Infineon BC847BL3 (hFE 200-450, a B gain group) took onsemi
+// BC550CTA (hFE 420-800, a C group) as an 'upgrade' with no note: the row carried only the
+// minimum gain. Rule R1 (2026-12-08): the stated maximum gain is compared in its natural
+// direction, a higher maximum WARNs with a note naming both ranges; one stated by one record only
+// is UNVERIFIED with a note; neither stated, no row.
+TEST_CASE("ABT #3187: a higher stated maximum hFE warns and names both gain ranges",
+          "[abt-3187][crossref][bjt][hfe]") {
+    const json rows = bjt_rows("qarlos_3187_bjt_hfe_max.ndjson", 4);
+    // Premise: the extractor carries dcCurrentGain.maximum, and only a stated one.
+    REQUIRE(rows.at("BC847BL3").at("hfe_max") == 450.0);
+    REQUIRE(rows.at("BC550CTA").at("hfe_max") == 800.0);
+    REQUIRE(rows.at("2N3020").at("hfe_max") == 200.0);
+    REQUIRE(rows.at("BD679AS").at("hfe_max").is_null());
+    REQUIRE(rows.at("BD679AS").at("hfe_min") == 750.0);
+
+    const json c = rank_bjt(rows, "BC847BL3", "BC550CTA");
+    INFO(c.dump(1));
+    CHECK(verdict_of(c, "hfe_max") == "warn");
+    CHECK(has_note(c, "higher maximum DC current gain: hFE 420-800 against the original's "
+                      "200-450 (a different gain group)"));
+    CHECK(c.at("direction") != "upgrade");
+
+    // The reverse pair: a lower maximum stays inside the original's bound, nothing said.
+    const json r = rank_bjt(rows, "BC550CTA", "BC847BL3");
+    INFO(r.dump(1));
+    CHECK(verdict_of(r, "hfe_max") == "pass");
+    CHECK_FALSE(has_note(r, "maximum DC current gain"));
+}
+
+TEST_CASE("ABT #3187: a maximum hFE stated by one record only is unverified with a note",
+          "[abt-3187][crossref][bjt][hfe]") {
+    const json rows = bjt_rows("qarlos_3187_bjt_hfe_max.ndjson", 4);
+    const json o = rank_bjt(rows, "2N3020", "BD679AS");
+    INFO(o.dump(1));
+    CHECK(verdict_of(o, "hfe_max") == "unverified");
+    CHECK(has_note(o, "the original's maximum DC current gain is hFE 200; the substitute's "
+                      "record states no maximum"));
+
+    const json s = rank_bjt(rows, "BD679AS", "2N3020");
+    INFO(s.dump(1));
+    CHECK(verdict_of(s, "hfe_max") == "unverified");
+    CHECK(has_note(s, "maximum DC current gain stated by the substitute only (hFE 200)"));
 }

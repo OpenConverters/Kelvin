@@ -853,6 +853,12 @@ struct BjtRow : RowBase {
     // never 0). Not carried, Central 2N3020 (V_CBO 140 V) took onsemi BC63916-D27Z (100 V) with
     // nothing said about the lower rating.
     double vcbo_rated = kNaN();
+    // v27 (ABT #3187): the guaranteed MAXIMUM DC current gain, SAS bjt.json
+    // electrical.dcCurrentGain.maximum (the gain group's upper bound), at hfe_ic like hfe_min.
+    // NaN unless the record states a maximum: a bare-number or nominal-only gain states none.
+    // Not carried, Infineon BC847BL3 (hFE 200-450, a B group) took onsemi BC550CTA (420-800, a C
+    // group) as an upgrade with no note.
+    double hfe_max = kNaN();
     bool is_production = false;
     bool no_thermal() const { return !present(tj_max); }
 };

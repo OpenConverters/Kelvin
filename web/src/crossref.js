@@ -750,12 +750,15 @@ export const XREF = [
       bias_r1: nz(r.bias_r1), bias_r2: nz(r.bias_r2),
       bias_r2_open: r.bias_r2_open === true,
       // v27 (ABT #3093): the collector-base voltage rating V_CBO; null when unstated.
-      vcbo: nz(r.vcbo_rated) }),
+      vcbo: nz(r.vcbo_rated),
+      // v27 (ABT #3187): the stated maximum hFE (the gain group's upper bound); null when unstated.
+      hfe_max: nz(r.hfe_max) }),
     params: [
       { key: 'vceo', label: 'Vceo', row: 'vceo_rated', unit: 'V' },
       { key: 'vcbo', label: 'Vcbo', row: 'vcbo_rated', unit: 'V' },
       { key: 'ic', label: 'Ic', row: 'ic_continuous', unit: 'A' },
       { key: 'hfe_min', label: 'hFE min', row: 'hfe_min', unit: '' },
+      { key: 'hfe_max', label: 'hFE max', row: 'hfe_max', unit: '' },
       { key: 'transition_frequency', label: 'fT', row: 'transition_frequency', unit: 'Hz' },
       { key: 'power_dissipation', label: 'P', row: 'power_dissipation', unit: 'W' },
       { key: 'vce_sat', label: 'Vce(sat)', row: 'vce_sat', unit: 'V' },
