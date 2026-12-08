@@ -3394,6 +3394,8 @@ std::optional<ConnectorRow> extract_connector(const json& env) {
         set_if_pos(r.tail_length, get_num(*fd, "tailLength"));
         // A terminal block's number of wiring levels (decks) (ABT #3101); NaN when unstated.
         set_if_pos(r.levels, get_num(*fd, "levels"));
+        // A board-to-board pair's mated stack height, m (ABT #3102); NaN when unstated.
+        set_if_pos(r.stack_height, get_num(*fd, "stackHeight"));
     }
     // The separable interface itself: only the mating-area material, which is what decides
     // whether two halves may be mated at all (gold onto tin frets and corrodes). The

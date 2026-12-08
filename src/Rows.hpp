@@ -1216,6 +1216,11 @@ struct ConnectorRow : RowBase {
     // came back for CUI TB0014-508-12BE, a single-level one, with nothing said. NaN when
     // unstated.
     double levels = kNaN();
+    // v29 (ABT #3102): familyDetails.stackHeight, m — the mated board-to-board stack height,
+    // stated by 1,931 catalogue rows (2026-12-08). Not carried, substitutes came back for
+    // Amphenol 10159559-A30221RLF (10 mm stack) with no word about the board spacing. NaN when
+    // unstated.
+    double stack_height = kNaN();
     bool is_production = false;
 };
 

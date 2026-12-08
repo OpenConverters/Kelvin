@@ -1,5 +1,5 @@
 // Qarlos rounds 40-42 (Kelvin v27 49e5758, TAS 5bcf4c5 shards 2026-12-06), the connector batch:
-// ABT #3070 (solder-tail length), #3085 (dielectric withstanding voltage), #3101 (terminal-block levels). Real catalogue records, copied verbatim from the live public
+// ABT #3070 (solder-tail length), #3085 (dielectric withstanding voltage), #3101 (terminal-block levels), #3102 (board-to-board stack height). Real catalogue records, copied verbatim from the live public
 // data into tests/fixtures/qarlos_<ticket>_*.ndjson. Each is extracted into a shard, serialised
 // and read back (the shard format), browsed (the row the web receives), turned into the ranker
 // spec the way web/src/crossref.js builds it, and ranked with the options the web passes.
@@ -78,6 +78,7 @@ json connector_spec(const json& r) {
     s["tail_length_m"] = num_at(r, "tail_length");
     s["dielectric_withstanding_V"] = num_at(r, "dielectric_withstanding_voltage");
     s["levels"] = num_at(r, "levels");
+    s["stack_height_m"] = num_at(r, "stack_height");
     return s;
 }
 
@@ -224,4 +225,43 @@ TEST_CASE("ABT #3101: a terminal block's number of wiring levels is carried and 
     CHECK(f.at("grade") != "drop_in");
 
     CHECK(verdict_of(rank_one(orig, one), "levels") == "pass");
+}
+
+// ABT #3102: Amphenol 10159559-A30221RLF states a 10 mm mated stack height
+// (familyDetails.stackHeight). Molex PB20SD11JT states none, Amphenol 10159559-410221RLF 12 mm and
+// Amphenol 10159561-A00221RLF 10 mm. The stack height was dropped on the way into the shard, so
+// substitutes came with no word about the board spacing. Rule R1: one side only is unverified
+// with a note; both stated and different is a WARN naming both figures.
+TEST_CASE("ABT #3102: a board-to-board connector's stack height is carried and compared",
+          "[qarlos-3102][crossref][connector]") {
+    const json rows = rows_by_mpn("qarlos_3102_b2b_stack.ndjson");
+    REQUIRE(rows.size() == 4);
+    const json orig = connector_spec(rows.at("10159559-A30221RLF"));
+    const json none = connector_spec(rows.at("PB20SD11JT"));
+    const json taller = connector_spec(rows.at("10159559-410221RLF"));
+    const json same = connector_spec(rows.at("10159561-A00221RLF"));
+    CHECK(orig.at("stack_height_m") == 0.01);
+    CHECK(none.at("stack_height_m").is_null());
+    CHECK(taller.at("stack_height_m") == 0.012);
+    CHECK(same.at("stack_height_m") == 0.01);
+
+    const json n = rank_one(orig, none);
+    INFO(n.dump(1));
+    CHECK(verdict_of(n, "stack_height_m") == "unverified");
+    CHECK(has_note(n, "board-to-board stack height not established (original: 10 mm, "
+                      "substitute: not stated)"));
+
+    const json t = rank_one(orig, taller);
+    INFO(t.dump(1));
+    CHECK(verdict_of(t, "stack_height_m") == "warn");
+    CHECK(has_note(t, "board-to-board stack height differs: 10 mm -> 12 mm"));
+    CHECK(t.at("grade") != "drop_in");
+
+    CHECK(verdict_of(rank_one(orig, same), "stack_height_m") == "pass");
+    // R3 (the #3023 rounding rule): within 0.5 % of the original's stack is the same stack.
+    json near = taller, past = taller;
+    near["stack_height_m"] = 0.01 * 0.996;
+    past["stack_height_m"] = 0.01 * 0.994;
+    CHECK(verdict_of(rank_one(orig, near), "stack_height_m") == "pass");
+    CHECK(verdict_of(rank_one(orig, past), "stack_height_m") == "warn");
 }

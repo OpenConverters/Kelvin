@@ -232,6 +232,8 @@ constexpr char kCurveMagic[8] = {'K', 'E', 'L', 'V', 'C', 'R', 'V', '\1'};
 // ABT #3085), in the same unreleased v29 revision.
 // v29 also carries a terminal block's number of wiring levels (ConnectorRow.levels; CONAS
 // familyDetails.levels; ABT #3101), in the same unreleased v29 revision.
+// v29 also carries a board-to-board connector's mated stack height (ConnectorRow.stack_height;
+// CONAS familyDetails.stackHeight; ABT #3102), in the same unreleased v29 revision.
 constexpr uint32_t kFormatVersion = 29;
 
 // Identity of the code that produces rows, so a cached shard can be recognised as
@@ -789,6 +791,7 @@ void row_io(Ar& ar, ConnectorRow& r) {
     ar.dbl(r.tail_length);    // v29 (ABT #3070: familyDetails.tailLength)
     ar.dbl(r.dielectric_withstanding_voltage);  // v29 (ABT #3085)
     ar.dbl(r.levels);         // v29 (ABT #3101: familyDetails.levels)
+    ar.dbl(r.stack_height);   // v29 (ABT #3102: familyDetails.stackHeight)
     ar.boolean(r.is_production);
 }
 

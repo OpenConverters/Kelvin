@@ -372,7 +372,10 @@ export const XREF = [
       dielectric_withstanding_V: nz(r.dielectric_withstanding_voltage),
       // v29 (ABT #3101): familyDetails.levels, a terminal block's wiring decks — a different
       // count warns with both named; one side only is unverified with a note. null when unstated.
-      levels: nz(r.levels) }),
+      levels: nz(r.levels),
+      // v29 (ABT #3102): familyDetails.stackHeight, m — a different mated stack height warns
+      // with both named; one side only is unverified with a note. null when unstated.
+      stack_height_m: nz(r.stack_height) }),
     params: [
       { key: 'positions', label: 'pos', row: 'positions', unit: '' },
       { key: 'pitch_mm', label: 'pitch', row: 'pitch', unit: 'm' },
@@ -384,6 +387,7 @@ export const XREF = [
       { key: 'orientation', label: 'orientation', row: 'orientation', str: true },
       { key: 'tail_length_m', label: 'tail', row: 'tail_length', unit: 'm' },
       { key: 'dielectric_withstanding_V', label: 'DWV', row: 'dielectric_withstanding_voltage', unit: 'V' },
+      { key: 'stack_height_m', label: 'stack', row: 'stack_height', unit: 'm' },
     ],
   },
   {

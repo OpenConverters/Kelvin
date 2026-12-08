@@ -344,6 +344,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "dielectric_withstanding_V")  // ABT #3085
             return {"electrical.dielectricWithstandingVoltage"};
         if (name == "levels") return {"familyDetails.levels"};  // ABT #3101
+        if (name == "stack_height_m") return {"familyDetails.stackHeight"};  // ABT #3102
         if (name == "orientation") return {"mechanical.orientation"};
         if (name == "polarity") return {"part.matingPolarity"};
         if (name == "contact_plating") return {"material.contactPlating"};
@@ -5019,6 +5020,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         //     multi-level block puts its clamps in two or more tiers over one footprint, so the
         //     wiring and the space above the board change; Eurostyle Multi-Level blocks came
         //     back for a single-level one with nothing said.
+        //   stack_height_m (familyDetails.stackHeight, ABT #3102): the mated board-to-board
+        //     stack height sets the spacing between the two boards; substitutes came back for
+        //     a 10 mm stack with nothing said about it.
         struct FitAxis {
             const char* key;
             const char* what;
@@ -5037,6 +5041,10 @@ inline json score_candidate(const std::string& cat, const json& original, const 
              "a different number of clamp tiers changes the wiring and the height above the "
              "board; not a drop-in for a built harness",
              0.0},
+            {"stack_height_m", "board-to-board stack height", 1e3, " mm",
+             "the two boards sit at a different spacing; check the standoffs, the enclosure "
+             "and the parts between the boards",
+             kFitRoundingFrac},
         };
         const auto fig = [](double v, const FitAxis& a) {
             char b[64];
