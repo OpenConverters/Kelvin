@@ -947,6 +947,13 @@ inline const std::vector<ParamSpec>& params_for(const std::string& category) {
         // regression. A secondary axis like the BJT's: one side unstated -> UNVERIFIED and
         // noted (CrossRef.hpp), no demotion, no cap.
         {"power_dissipation", D::Higher, 0.9, std::nullopt, false, false, nullptr},
+        // Junction-to-case thermal resistance (ABT #3069: IXFT86N30T, 0.145 K/W, took
+        // IPDQ60R025CFD7 at 0.28 K/W with no row and no word; ABT #3190). A secondary axis
+        // (lead rule R1, 2026-12-08): lower or equal passes, ANY higher value WARNs (no FAIL
+        // band: an infinite ceiling, the IGBT Eoff form), stated by one record only ->
+        // UNVERIFIED; both with a note naming the stated values, no cap (CrossRef.hpp).
+        {"rth_jc", D::Lower, std::numeric_limits<double>::infinity(), std::nullopt, false, false,
+         nullptr},
     };
     static const std::vector<ParamSpec> kDiode = {
         {"vf", D::Lower, 1.2, std::nullopt, false, false, nullptr},

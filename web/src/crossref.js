@@ -221,7 +221,10 @@ export const XREF = [
       tj_max: r.tj_max ?? null,
       // v27 (ABT #2845): the continuous power-dissipation rating (kMosfet power_dissipation,
       // the diode / BJT rating band). Absent -> null.
-      power_dissipation: nz(r.power_dissipation) }),
+      power_dissipation: nz(r.power_dissipation),
+      // Junction-to-case thermal resistance (ABT #3069, kMosfet rth_jc): higher WARNs, one side
+      // stated -> unverified. Absent -> null.
+      rth_jc: nz(r.rth_jc) }),
     params: [
       { key: 'vds', label: 'Vds', row: 'vds_rated', unit: 'V' },
       { key: 'id', label: 'Id', row: 'id_continuous', unit: 'A' },
@@ -229,6 +232,7 @@ export const XREF = [
       { key: 'qg', label: 'Qg', row: 'qg_total', unit: 'C' },
       { key: 'tj_max', label: 'Tj max', row: 'tj_max', unit: '°C' },
       { key: 'power_dissipation', label: 'Pd', row: 'power_dissipation', unit: 'W' },
+      { key: 'rth_jc', label: 'Rth(j-c)', row: 'rth_jc', unit: 'K/W' },
     ],
   },
   {

@@ -291,6 +291,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "vgs_max") return {"electrical.gateSourceVoltageMax"};
         if (name == "tj_max") return {"thermal.junctionTemperatureMax"};
         if (name == "power_dissipation") return {"electrical.powerDissipation"};
+        if (name == "rth_jc") return {"thermal.thermalResistanceJunctionCase"};
         if (name == "channel") return {"part.subType"};
         if (name == "technology") return {"part.technology"};
         if (name == "automotive_grade") return {"part.qualification"};
@@ -3744,6 +3745,32 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                             (o_has ? "the original only" : "the substitute only") +
                             " — whether the substitute runs its junction hotter at the same "
                             "loss is unknown; confirm it from both datasheets");
+        }
+        // MOSFET Rth(j-c) (lead rule R1, 2026-12-08; ABT #3069, #3190): a higher value WARNs,
+        // one stated by one record only is UNVERIFIED; both say so in a note naming the values.
+        if (cat == "mosfet" && spec.key == "rth_jc" && (verdict == UNVERIFIED || verdict == WARN)) {
+            const auto o_r = num(original, "rth_jc"), s_r = num(cand, "rth_jc");
+            char buf[400];
+            if (verdict == WARN && o_r && s_r)
+                std::snprintf(buf, sizeof buf,
+                              "junction-to-case thermal resistance Rth(j-c) %.3g K/W against the "
+                              "original's %.3g K/W (%.2gx) — the junction runs hotter at the same "
+                              "loss and heatsink; check the thermal budget against the "
+                              "substitute's datasheet",
+                              *s_r, *o_r, *s_r / *o_r);
+            else if (o_r)
+                std::snprintf(buf, sizeof buf,
+                              "junction-to-case thermal resistance Rth(j-c) stated by the original "
+                              "only (%.3g K/W) — whether the substitute runs its junction hotter "
+                              "at the same loss is unknown; confirm it from its datasheet",
+                              *o_r);
+            else
+                std::snprintf(buf, sizeof buf,
+                              "junction-to-case thermal resistance Rth(j-c) stated by the "
+                              "substitute only (%.3g K/W) — the original's is not in its record, "
+                              "so the two cannot be compared; confirm both from the datasheets",
+                              *s_r);
+            notes.push_back(buf);
         }
         // IGBT turn-off energy (owner 2026-12-05, ABT #2958): a higher Eoff WARNs, one stated
         // by one record only is UNVERIFIED; both say so in a note that names the stated values.
