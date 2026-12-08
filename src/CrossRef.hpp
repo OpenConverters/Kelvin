@@ -3327,6 +3327,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // (owner 2026-11-21, A8 for neither side; one side only treated the same way, owner
     // 2026-11-21): UNVERIFIED, capped at minor_review.
     bool varistor_surge_waveform_unstated = false;
+    // ... and in that tier, the substitute's stated figure below the original's (owner
+    // 2026-12-08, ABT #3090): a tie-break for cross_reference's order, nothing else.
+    bool varistor_surge_below_unweighed = false;
     if (cat == "varistor") {
         auto g = [](double v) {
             char b[40];
@@ -3355,6 +3358,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                 if (ow.empty() || sw.empty()) {
                     penalty += opt.gate_weight * kVerdictWarnPenalty;
                     varistor_surge_waveform_unstated = true;
+                    varistor_surge_below_unweighed = *s < *o;
                 } else {
                     penalty += opt.gate_weight * kVerdictFailPenalty;
                     missing_required_data = true;
@@ -9281,6 +9285,10 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // same sort tier; grade and direction stay the WARN's (owner 2026-11-13, R1).
     if (inductance_off_band) out["value_differs"] = true;
     if (capacitance_off_band) out["value_differs"] = true;  // owner 2026-11-13, Z4
+    // A varistor whose surge figure is below the original's, both unweighed for want of a
+    // stated waveform: grade and verdict unchanged, ranked after the others of its tier
+    // (owner 2026-12-08, ABT #3090; see cross_reference).
+    if (varistor_surge_below_unweighed) out["surge_below_original_unweighed"] = true;
     return out;
 }
 
@@ -9378,6 +9386,14 @@ inline json cross_reference(const std::string& category, const json& original,
     // each other, each in its penalty order.
     {
         std::vector<PrimaryRatingTier> tier(scored.size());
+        // Inside a tier, the surge figure is a tie-break (owner 2026-12-08, ABT #3090): with
+        // the surge waveform unstated the row stays UNVERIFIED (A3/A8) for every candidate,
+        // but a varistor that states a LOWER figure than the original's (5 kA against 25 kA)
+        // ranks after the ones stating at least the original's. Grades and verdicts are
+        // untouched; only the order inside one (reject, value tier, grade, tier) group moves.
+        std::vector<bool> surge_below(scored.size());
+        for (size_t i = 0; i < scored.size(); ++i)
+            surge_below[i] = scored[i].value("surge_below_original_unweighed", false);
         std::map<std::tuple<bool, bool, std::string>, std::vector<size_t>> slots;
         for (size_t i = 0; i < scored.size(); ++i) {
             const json& c = scored[i];
@@ -9390,7 +9406,10 @@ inline json cross_reference(const std::string& category, const json& original,
         for (const auto& [group, at] : slots) {
             std::vector<size_t> order = at;
             std::stable_sort(order.begin(), order.end(),
-                             [&](size_t a, size_t b) { return tier[a] < tier[b]; });
+                             [&](size_t a, size_t b) {
+                                 if (tier[a] != tier[b]) return tier[a] < tier[b];
+                                 return !surge_below[a] && surge_below[b];
+                             });
             for (size_t j = 0; j < at.size(); ++j) ordered[at[j]] = std::move(scored[order[j]]);
         }
         scored = std::move(ordered);

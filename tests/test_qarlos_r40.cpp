@@ -336,3 +336,41 @@ TEST_CASE("ABT #3239: two axial resistor bodies within 5 % on length and diamete
     }
 }
 
+// ABT #3090. 561KD32 (25 kA, no surge waveform on record) took V350SM10 (5 kA, no waveform) above
+// V351HA32 (25 kA at 8/20 us) and V351HA40 (40 kA, no waveform): every one of them is UNVERIFIED
+// on the surge rating (A3/A8, minor_review). Rule (owner 2026-12-08): the row stays UNVERIFIED and
+// the grade stays, but the stated surge figure is a tie-break inside that tier, so a figure below
+// the original's never ranks above one at or above it.
+TEST_CASE("ABT #3090: an unweighed varistor surge figure below the original's ranks after the "
+          "25-40 kA parts, grade unchanged",
+          "[qarlos-3090][crossref][varistor]") {
+    const json rows = rows_by_mpn(
+        kelvin::build_varistor_shard(fixture("qarlos_3090_varistor_surge_tiebreak.ndjson")));
+    REQUIRE(rows.size() == 6);
+    REQUIRE(rows.at("561KD32").at("peak_surge_current").get<double>() == 25000);
+    REQUIRE(rows.at("561KD32").value("surge_waveform", "").empty());
+    REQUIRE(rows.at("V350SM10").at("peak_surge_current").get<double>() == 5000);
+
+    json cands = json::array();
+    for (const char* m : {"V350SM10", "V350NSM20", "MOV-14D561K", "V351HA32", "V351HA40"})
+        cands.push_back(varistor_spec(rows.at(m)));
+    const json r = kelvin::crossref::cross_reference("varistor", varistor_spec(rows.at("561KD32")),
+                                                     cands);
+    INFO(r.dump(1));
+    std::vector<std::string> order;
+    for (const auto& c : r.at("candidates")) order.push_back(c.value("mpn", ""));
+    auto pos = [&](const std::string& m) {
+        return std::find(order.begin(), order.end(), m) - order.begin();
+    };
+    for (const char* low : {"V350SM10", "V350NSM20", "MOV-14D561K"})
+        for (const char* high : {"V351HA32", "V351HA40"}) {
+            INFO(low << " vs " << high);
+            CHECK(pos(low) > pos(high));
+        }
+    // Grade and verdict unchanged: every one stays UNVERIFIED on the surge basis, minor_review.
+    for (const auto& c : r.at("candidates")) {
+        INFO(c.value("mpn", ""));
+        CHECK(verdict_of(c, "peak_surge_current_basis") == "unverified");
+        CHECK(c.value("grade", "") == "minor_review");
+    }
+}
