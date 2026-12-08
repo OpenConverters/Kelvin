@@ -893,6 +893,16 @@ inline const std::vector<ParamSpec>& params_for(const std::string& category) {
         // no demotion, no cap.
         {"esd_voltage_contact", D::Higher, 0.9, std::nullopt, false, false, nullptr},
         {"esd_voltage_air", D::Higher, 0.9, std::nullopt, false, false, nullptr},
+        // Reverse leakage current Ir (SAS electrical.reverseLeakageCurrent; ABT #3166: ROHM
+        // RBR2LB40CTBR1, 100 uA, took Panjit SR34, 200 uA, as a drop_in with no word about it;
+        // 26,143 of 57,864 live diode records state it). Lead 2026-12-08 (R1, a dropped field
+        // the catalogue states): lower or equal passes, ANY higher value WARNs (no FAIL band:
+        // an infinite ceiling, as the IGBT Eoff) — a secondary axis, not a primary limit. SAS
+        // states no reverse voltage or temperature for it, so two stated values are compared
+        // as stated and the note says to confirm the basis. One side unstated -> UNVERIFIED
+        // with a note (CrossRef.hpp), no demotion, no cap; neither side -> no row.
+        {"reverse_leakage", D::Lower, std::numeric_limits<double>::infinity(), std::nullopt, false,
+         false, nullptr},
     };
     static const std::vector<ParamSpec> kResistor = {
         {"power_rating", D::Higher, 0.9, std::nullopt, false, false, nullptr},
@@ -1258,6 +1268,7 @@ inline std::string param_label(const std::string& key) {
         {"bias_r1", "built-in base resistor R1"},
         {"bias_r2", "built-in base-emitter resistor R2"},
         {"surge_current", "non-repetitive surge current (IFSM)"},
+        {"reverse_leakage", "reverse leakage current (Ir)"},
         {"rectified_output_current", "bridge rectified output current (Io)"},
         {"snr_db", "signal-to-noise ratio (SNR)"},
         {"data_rate", "maximum data rate"},

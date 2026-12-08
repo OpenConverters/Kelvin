@@ -460,6 +460,9 @@ export const XREF = [
       // v26 (owner 2026-11-29, ABT #2609): the non-repetitive surge current I_FSM (A), graded
       // higher-is-better; null when unstated (UNVERIFIED in the ranker, never 0).
       surge_current: nz(r.surge_current),
+      // ABT #3166 (lead 2026-12-08, R1): the reverse leakage current Ir (A), graded
+      // lower-is-better (higher WARNs); null when unstated (UNVERIFIED in the ranker, never 0).
+      reverse_leakage: nz(r.reverse_leakage),
       // v27 (owner 2026-12-03, ABT #2768): a bridge rectifier's rated OUTPUT current (A, SAS
       // electrical.rectifiedOutputCurrent), graded bridge-vs-bridge only; null when unstated,
       // never 0 and never read as a per-diode if_avg.
@@ -484,6 +487,7 @@ export const XREF = [
       { key: 'peak_pulse_current', label: 'Ipp', row: 'peak_pulse_current', unit: 'A' },
       { key: 'junction_capacitance', label: 'Cj', row: 'junction_capacitance', unit: 'F' },
       { key: 'surge_current', label: 'IFSM', row: 'surge_current', unit: 'A' },
+      { key: 'reverse_leakage', label: 'Ir', row: 'reverse_leakage', unit: 'A' },
       { key: 'esd_voltage_contact', label: 'ESD contact', row: 'esd_voltage_contact', unit: 'V' },
       { key: 'esd_voltage_air', label: 'ESD air', row: 'esd_voltage_air', unit: 'V' },
     ],

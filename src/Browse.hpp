@@ -130,6 +130,7 @@ inline const FieldTable<DiodeRow>& fields<DiodeRow>() {
          {"vf_test_current", &DiodeRow::vf_test_current},
          {"vz_test_current", &DiodeRow::vz_test_current},
          {"surge_current", &DiodeRow::surge_current},
+         {"reverse_leakage", &DiodeRow::reverse_leakage},  // ABT #3166 (in the shard since v22)
          {"rectified_output_current", &DiodeRow::rectified_output_current},  // v27 (ABT #2768)
          {"esd_voltage_contact", &DiodeRow::esd_voltage_contact},  // v27 (ABT #2855)
          {"esd_voltage_air", &DiodeRow::esd_voltage_air},          // v27 (ABT #2855)

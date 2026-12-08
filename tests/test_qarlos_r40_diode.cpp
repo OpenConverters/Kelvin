@@ -82,6 +82,7 @@ json diode_spec(const json& r) {
     s["rectified_output_current"] = num_at(r, "rectified_output_current");
     s["esd_voltage_contact"] = num_at(r, "esd_voltage_contact");
     s["esd_voltage_air"] = num_at(r, "esd_voltage_air");
+    s["reverse_leakage"] = num_at(r, "reverse_leakage");  // ABT #3166
     s["tj_max"] = raw(r, "tj_max");
     s["qualification"] = r.value("qualification", "");
     return s;
@@ -155,4 +156,47 @@ TEST_CASE("ABT #3117 #3139 #3141 #3244: two 5 % TVS grades apart only by datashe
     INFO(c.dump(1));
     CHECK(verdict_of(c, "vz_tolerance_pct") == "warn");
     CHECK(has_note(c, "looser breakdown grade"));
+}
+
+// ABT #3166. ROHM RBR2LB40CTBR1 (40 V 2 A SMB Schottky) states a reverse leakage of 100 uA; Panjit
+// SR34 states 200 uA and Vishay SS34 500 uA. The value was in the shard (DiodeRow.reverse_leakage)
+// but never reached the ranker, so SR34 came back drop_in with no word about 2x the leakage. Lead
+// 2026-12-08 (R1): the catalogue states it, so it is compared lower-is-better: a higher value
+// WARNs with a note naming both (a secondary axis: never FAIL), a lower one passes, one side
+// unstated is UNVERIFIED with a note.
+TEST_CASE("ABT #3166: a diode substitute with higher stated reverse leakage warns",
+          "[qarlos-3166][crossref][diode]") {
+    const json rows =
+        rows_by_key(kelvin::build_diode_shard(fixture("qarlos_3166_reverse_leakage.ndjson")));
+    REQUIRE(rows.size() == 5);
+    const json& o = rows.at("ROHM|RBR2LB40CTBR1");
+    REQUIRE(o.at("reverse_leakage").get<double>() == 0.0001);
+    REQUIRE(rows.at("Panjit|SR34").at("reverse_leakage").get<double>() == 0.0002);
+    REQUIRE(rows.at("Vishay|SS34").at("reverse_leakage").get<double>() == 0.0005);
+    REQUIRE(rows.at("Bourns|CD214B-B240R").at("reverse_leakage").get<double>() == 2.5e-05);
+    REQUIRE(rows.at("Diodes Inc.|B240").at("reverse_leakage").is_null());
+
+    auto rank = [&](const char* key) {
+        return only_candidate(kelvin::crossref::cross_reference(
+            "diode", diode_spec(o), json::array({diode_spec(rows.at(key))})));
+    };
+    for (const char* key : {"Panjit|SR34", "Vishay|SS34"}) {
+        const json c = rank(key);
+        INFO(key << "\n" << c.dump(1));
+        CHECK(verdict_of(c, "reverse_leakage") == "warn");
+        CHECK(has_note(c, "higher reverse leakage"));
+        CHECK(c.value("grade", "") != "drop_in");
+    }
+    {
+        const json c = rank("Bourns|CD214B-B240R");
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "reverse_leakage") == "pass");
+        CHECK_FALSE(has_note(c, "reverse leakage"));
+    }
+    {
+        const json c = rank("Diodes Inc.|B240");
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "reverse_leakage") == "unverified");
+        CHECK(has_note(c, "reverse leakage stated by the original only (100 uA)"));
+    }
 }

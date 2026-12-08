@@ -251,6 +251,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "power_dissipation") return {"electrical.powerDissipation"};
         if (name == "tj_max") return {"thermal.junctionTemperatureMax"};
         if (name == "surge_current") return {"electrical.surgeCurrent"};
+        if (name == "reverse_leakage") return {"electrical.reverseLeakageCurrent"};  // ABT #3166
         if (name == "esd_voltage_contact") return {"electrical.esdVoltageContact"};  // v27
         if (name == "esd_voltage_air") return {"electrical.esdVoltageAir"};          // v27
         if (name == "junction_capacitance") return {"electrical.junctionCapacitance"};
@@ -3706,6 +3707,34 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                               "the original's is not in its record; confirm both from the "
                               "datasheets",
                               *s_e * 1e3);
+            notes.push_back(buf);
+        }
+        // Diode reverse leakage (lead 2026-12-08, R1; ABT #3166): a higher Ir WARNs, one stated
+        // by one record only is UNVERIFIED; both say so in a note that names the stated values.
+        if (cat == "diode" && spec.key == "reverse_leakage" &&
+            (verdict == UNVERIFIED || verdict == WARN)) {
+            const auto o_i = num(original, "reverse_leakage"), s_i = num(cand, "reverse_leakage");
+            char buf[400];
+            if (verdict == WARN && o_i && s_i)
+                std::snprintf(buf, sizeof buf,
+                              "higher reverse leakage: %g uA against the original's %g uA "
+                              "(%.3gx) — more off-state current and loss, and a hotter "
+                              "junction draws more; confirm the circuit's budget, and that "
+                              "both figures are at the same reverse voltage and temperature, "
+                              "from the datasheets",
+                              *s_i * 1e6, *o_i * 1e6, *s_i / *o_i);
+            else if (o_i)
+                std::snprintf(buf, sizeof buf,
+                              "reverse leakage stated by the original only (%g uA) — the "
+                              "substitute's is unknown; confirm it at the original's reverse "
+                              "voltage and temperature from its datasheet",
+                              *o_i * 1e6);
+            else
+                std::snprintf(buf, sizeof buf,
+                              "reverse leakage stated by the substitute only (%g uA) — the "
+                              "original's is not in its record; confirm both from the "
+                              "datasheets",
+                              *s_i * 1e6);
             notes.push_back(buf);
         }
         if (timebase_tech_allowed && verdict == WARN) {
