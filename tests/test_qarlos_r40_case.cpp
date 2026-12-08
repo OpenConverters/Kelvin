@@ -269,3 +269,22 @@ TEST_CASE("ABT #3186: a TSLP leadless original rejects a through-hole TO-92 subs
     CHECK(verdict_of(smd, "mounting") != "unverified");
 }
 
+// ABT #3231: AOS AOTL66215 "TOLLA" against Infineon IAUTN12S5N017 "TOLL": AOS's TOLLA and TOLL
+// outline drawings print the same body, leads and land.
+TEST_CASE("ABT #3231: AOS TOLLA is the TOLL outline",
+          "[qarlos][crossref][mosfet][footprint][abt3231]") {
+    using kelvin::crossref::canonical_mosfet_case;
+    CHECK(canonical_mosfet_case("TOLLA") == canonical_mosfet_case("TOLL"));
+    CHECK(canonical_mosfet_case("sTOLL") != canonical_mosfet_case("TOLL"));
+    CHECK(canonical_mosfet_case("TOLLB") != canonical_mosfet_case("TOLL"));
+
+    const json rows =
+        rows_by_mpn(kelvin::build_mosfet_shard(fixture("qarlos_3231_mosfet_tolla.ndjson")));
+    REQUIRE(rows.size() == 2);
+    REQUIRE(rows.at("IAUTN12S5N017").value("caseCode", "") == "TOLL");
+    REQUIRE(rows.at("AOTL66215").value("caseCode", "") == "TOLLA");
+    const json r = kelvin::crossref::cross_reference(
+        "mosfet", mosfet_spec(rows.at("IAUTN12S5N017")),
+        json::array({mosfet_spec(rows.at("AOTL66215"))}));
+    check_same_case(only_cand(r, "AOTL66215"));
+}

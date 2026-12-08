@@ -1200,7 +1200,15 @@ inline const std::vector<std::vector<std::string>>& mosfet_case_groups() {
         {"SOT223", "TO261", "TO261AA", "SOT2234", "TO2614"},
         {"SO8", "SOIC8"},
         {"SC70", "SOT323"},
-        {"TOLL", "TOLL8L", "HSOF8", "PGHSOF8"},
+        // TOLLA is Alpha & Omega's TOLL variant (ABT #3231): AOS's "TOLLA PACKAGE OUTLINE"
+        // (PO-00272 rev F, aosmd.com/res/packaging_information/TOLLA.pdf) and its "TOLL PACKAGE
+        // OUTLINE" (PO-00251 rev H) print the same body (9.70-9.90 x 11.58-11.78 x 2.20-2.40),
+        // the same eight 1.20 mm-pitch leads and the same recommended land outline (13.18 x
+        // 10.20, drain pad 7.45 x 6.64); they differ only by 0.1 mm in the drain pad's inner
+        // stencil subdivision. AOTL66215 "TOLLA" against Infineon IAUTN12S5N017 "TOLL" was "a
+        // different land pattern". AOS's TOLLB / TOLLC and Taiwan Semi's "TOLL_A" have not been
+        // compared against a drawing and stay themselves.
+        {"TOLL", "TOLL8L", "HSOF8", "PGHSOF8", "TOLLA"},
         sot227_group()};
     return kGroups;
 }
