@@ -191,3 +191,26 @@ TEST_CASE("ABT #3234: a diode's D2PAK (TO-263AB) and D2PAK-3 / TO-263-2 are one 
     check_same_case(only_cand(r, "MBRB40250TT4G"));
 }
 
+// ABT #3105: Taiwan Semiconductor SRS20150 / SRS20150H "TO-263AB (D²-PAK)" against Vishay
+// VB20150S-E3/8W "D2PAK (TO-263AB)": the superscript two was dropped, so "D²-PAK" read "DPAK".
+TEST_CASE("ABT #3105: TO-263AB (D²-PAK) is the D2PAK, not the DPAK",
+          "[qarlos][crossref][diode][footprint][abt3105]") {
+    using kelvin::crossref::canonical_diode_case;
+    using kelvin::crossref::canonical_mosfet_case;
+    CHECK(canonical_diode_case("TO-263AB (D²-PAK)") == canonical_diode_case("D2PAK (TO-263AB)"));
+    CHECK(canonical_mosfet_case("D²PAK") == canonical_mosfet_case("D2PAK"));
+    CHECK(canonical_mosfet_case("D²PAK") != canonical_mosfet_case("DPAK"));
+
+    const json rows = rows_by_mpn(
+        kelvin::build_diode_shard(fixture("qarlos_3105_diode_d2pak_superscript.ndjson")));
+    REQUIRE(rows.size() == 3);
+    REQUIRE(rows.at("VB20150S-E3/8W").value("caseCode", "") == "D2PAK (TO-263AB)");
+    for (const char* s : {"SRS20150", "SRS20150H"}) {
+        REQUIRE(rows.at(s).value("caseCode", "") == "TO-263AB (D²-PAK)");
+        const json r = kelvin::crossref::cross_reference(
+            "diode", diode_spec(rows.at("VB20150S-E3/8W")), json::array({diode_spec(rows.at(s))}));
+        INFO(s);
+        check_same_case(only_cand(r, s));
+    }
+}
+

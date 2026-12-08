@@ -1061,10 +1061,21 @@ inline bool mount_incompatible(const std::string& o_mount, const std::string& s_
 // "DO-214AB" -> "DO214AB". A conservative signal — genuinely different packages
 // (different pinout/pads) compare unequal; the rare vendor alias (e.g. SMA vs
 // DO-214AC) compares unequal too and is surfaced as "verify package", not hidden.
+// The superscript two (UTF-8 C2 B2) is the digit 2: Taiwan Semiconductor writes the D2PAK as
+// "TO-263AB (D²-PAK)" (185 diode records). Dropped as a non-alphanumeric byte pair, it read
+// "D-PAK", the DPAK, so SRS20150 "TO-263AB (D²-PAK)" against Vishay VB20150S-E3/8W "D2PAK
+// (TO-263AB)" was "a different land pattern" (ABT #3105).
 inline std::string normalize_case_code(const std::string& s) {
     std::string out;
-    for (unsigned char c : s)
+    for (size_t i = 0; i < s.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(s[i]);
+        if (c == 0xC2 && i + 1 < s.size() && static_cast<unsigned char>(s[i + 1]) == 0xB2) {
+            out += '2';
+            ++i;
+            continue;
+        }
         if (std::isalnum(c)) out += static_cast<char>(std::toupper(c));
+    }
     return out;
 }
 
