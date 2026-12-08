@@ -213,3 +213,28 @@ TEST_CASE("ABT #3243: an RMS phase jitter stated by the original only is disclos
     CHECK(c.value("direction", "") == "unknown");
 }
 
+// ABT #3152. XLH530133.330000I (pin 1 outputEnable) against ASFL1-133.330MHZ-EC-T (standby):
+// rejected, rightly (a different control function), but the note called it "a different
+// pinout". Both parts have the control pin; the records establish a different FUNCTION on it.
+// R4: the note no longer claims a pinout difference for two control functions.
+TEST_CASE("ABT #3152: an outputEnable / standby difference is a different pin function, not a "
+          "different pinout",
+          "[qarlos-3152][crossref][timing]") {
+    const json rows = rows_by_mpn(
+        kelvin::build_timing_shard(fixture("qarlos_3152_timing_pin_function.ndjson")));
+    REQUIRE(rows.size() == 2);
+    REQUIRE(rows.at("XLH530133.330000I").at("enable_function") == "outputEnable");
+    REQUIRE(rows.at("ASFL1-133.330MHZ-EC-T").at("enable_function") == "standby");
+
+    const json r = kelvin::crossref::cross_reference(
+        "timeBase", timing_spec(rows.at("XLH530133.330000I")),
+        json::array({timing_spec(rows.at("ASFL1-133.330MHZ-EC-T"))}));
+    const json& c = cand_of(r, "ASFL1-133.330MHZ-EC-T");
+    INFO(c.dump(1));
+    CHECK(verdict_of(c, "enable_function") == "fail");
+    CHECK(c.value("status", "") == "no_substitute");
+    CHECK(has_note(c, "control-pin function differs: the original's is 'outputEnable', the "
+                      "substitute's 'standby' — the same control pin with a different function"));
+    CHECK_FALSE(has_note(c, "different pinout"));
+}
+

@@ -4062,10 +4062,24 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             const std::string o_en = str(original, "enable_function"),
                               s_en = str(cand, "enable_function");
             if (verdict == FAIL) {
-                notes.push_back("control-pin function differs: the original's is '" + o_en +
-                                "', the substitute's '" + s_en +
-                                "' — pin 1 is wired for the original's function, so this is a "
-                                "different pinout, not a drop-in");
+                // ABT #3152 (R4: a note states only what the records support). Two control
+                // functions (outputEnable / triState / standby) are the SAME pin used two ways:
+                // the records establish a different function, not a different pinout
+                // (XLH530133.330000I outputEnable -> ASFL1-133.330MHZ-EC-T standby was told "a
+                // different pinout"). Only "none" — no control pin on record — against a control
+                // function is a pin present on one part and absent on the other.
+                const bool pin_absent_one_side = o_en == "none" || s_en == "none";
+                notes.push_back(
+                    "control-pin function differs: the original's is '" + o_en +
+                    "', the substitute's '" + s_en + "' — " +
+                    (pin_absent_one_side
+                         ? std::string("one part has a control pin where the other states "
+                                       "none, so this is a different pinout, not a drop-in")
+                         : std::string("the same control pin with a different function (an "
+                                       "output enable keeps the oscillator running and gates "
+                                       "the output, a standby pin powers it down and costs the "
+                                       "start-up time to restart); the board drives pin 1 for "
+                                       "the original's function, so this is not a drop-in")));
             } else if (verdict == UNVERIFIED && (!o_en.empty() || !s_en.empty())) {
                 timebase_pin_unverified = true;
                 notes.push_back(
