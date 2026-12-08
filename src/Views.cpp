@@ -3171,6 +3171,22 @@ std::optional<AnalogRow> extract_analog(const json& env) {
             set_if_pos(r.data_rate, get_num(*elec, "maximumDataRate"));
             // Its output level with the input side unpowered or open (ABT #2932), as stated.
             r.default_output_state = get_str(*elec, "defaultOutputState").value_or("");
+            // Its integrated isolated DC-DC (ABT #3169): the block's maximum output current and
+            // output-voltage window, each read with the canonical resolver.
+            if (const json* ip = obj_get(*elec, "integratedIsolatedPower");
+                ip && ip->is_object()) {
+                set_if_pos(r.isolated_power_current, resolve_field(*ip, "maximumOutputCurrent"));
+                if (const json* vo = obj_get(*ip, "outputVoltage"); vo && vo->is_object()) {
+                    // The window as stated: minimum / maximum, or a nominal on both ends.
+                    const auto lo = get_num(*vo, "minimum"), hi = get_num(*vo, "maximum"),
+                               nom = get_num(*vo, "nominal");
+                    set_if_pos(r.isolated_power_vout_min, lo ? lo : nom);
+                    set_if_pos(r.isolated_power_vout_max, hi ? hi : nom);
+                } else {
+                    set_if_pos(r.isolated_power_vout_min, get_num(*ip, "outputVoltage"));
+                    set_if_pos(r.isolated_power_vout_max, get_num(*ip, "outputVoltage"));
+                }
+            }
         }
         // The -3 dB on-path bandwidth (ABT #2977), Hz: one AAS key on every subtype stating it.
         set_if_pos(r.bandwidth, get_num(*elec, "bandwidth"));

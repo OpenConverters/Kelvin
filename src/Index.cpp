@@ -761,6 +761,9 @@ void row_io(Ar& ar, AnalogRow& r) {
     ar.dbl(r.shutdown_pins);         // v27 (ABT #2949: pinout[].function == "shutdown")
     ar.dbl(r.sfdr_db);               // v29 (ABT #3146: dynamics.spuriousFreeDynamicRange)
     ar.dbl(r.pinout_pins);           // v29 (ABT #3125: pinout[].pin, contiguous 1..N)
+    ar.dbl(r.isolated_power_current);   // v29 (ABT #3169: integratedIsolatedPower)
+    ar.dbl(r.isolated_power_vout_min);  // v29 (ABT #3169)
+    ar.dbl(r.isolated_power_vout_max);  // v29 (ABT #3169)
     ar.boolean(r.is_production);
 }
 

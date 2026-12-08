@@ -362,6 +362,9 @@ inline const FieldTable<AnalogRow>& fields<AnalogRow>() {
          {"shutdown_pins", &AnalogRow::shutdown_pins},        // v27 (ABT #2949)
          {"sfdr", &AnalogRow::sfdr_db},                       // v27 (ABT #3146)
          {"pinout_pins", &AnalogRow::pinout_pins},            // v27 (ABT #3125)
+         {"isolated_power_current", &AnalogRow::isolated_power_current},    // v27 (ABT #3169)
+         {"isolated_power_vout_min", &AnalogRow::isolated_power_vout_min},  // v27 (ABT #3169)
+         {"isolated_power_vout_max", &AnalogRow::isolated_power_vout_max},  // v27 (ABT #3169)
          {"body_length", &AnalogRow::length_m},
          {"body_width", &AnalogRow::width_m},
          {"body_height", &AnalogRow::height_m}},

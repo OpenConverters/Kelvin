@@ -443,6 +443,8 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "default_output_state") return {"electrical.defaultOutputState"};  // #2932
         if (name == "shutdown_pins") return {"pinout"};                                // #2949
         if (name == "sfdr_db") return {"electrical.dynamics"};                         // #3146
+        if (name == "integrated_isolated_power")
+            return {"electrical.integratedIsolatedPower"};                             // #3169
         if (name == "on_resistance") return {"electrical.onResistance"};
         if (name == "architecture") return {"electrical.architecture"};
         if (name == "gain_min") return {"electrical.minimumGain"};
@@ -6066,6 +6068,69 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                 "original's record states none",
                           o_v ? *o_v : *s_v);
             notes.push_back(std::string(b) + " — confirm it from the datasheet");
+        }
+    }
+    // A digital isolator's integrated isolated DC-DC (ABT #3169: ISOW7742QDFMRQ1, with isolated
+    // power, offered for SI86SM42EC-AS1 with no word). AAS digitalIsolator states the block when
+    // the part has one and has no way to state "none", so a record without it says nothing
+    // either way: the block on one side only is UNVERIFIED with a note naming what the stated
+    // side delivers (rule R1, one side unstated; no cap — R4: the note claims nothing the
+    // records do not state). Both stating it: the output current is compared, higher is better,
+    // a lower one a WARN (R1) with a note naming both.
+    if (cat == "analog" && str(original, "subtype") == "digitalIsolator") {
+        const auto o_i = num(original, "isolated_power_current"),
+                   s_i = num(cand, "isolated_power_current");
+        auto has_block = [&](const json& p) {
+            return num(p, "isolated_power_current") || num(p, "isolated_power_vout_min") ||
+                   num(p, "isolated_power_vout_max");
+        };
+        auto block = [&](const json& p) {
+            const auto lo = num(p, "isolated_power_vout_min"), hi = num(p, "isolated_power_vout_max"),
+                       i = num(p, "isolated_power_current");
+            char b[160];
+            std::string out;
+            if (lo && hi && std::fabs(*lo - *hi) > 1e-9) std::snprintf(b, sizeof b, "%g-%g V", *lo, *hi);
+            else if (lo || hi) std::snprintf(b, sizeof b, "%g V", lo ? *lo : *hi);
+            else std::snprintf(b, sizeof b, "output voltage not stated");
+            out = b;
+            if (i) {
+                std::snprintf(b, sizeof b, ", up to %g mA", *i * 1000.0);
+                out += b;
+            }
+            return out;
+        };
+        const bool o_b = has_block(original), s_b = has_block(cand);
+        if (o_b && s_b && o_i && s_i && *s_i < *o_i && !same_stated_value(*s_i, *o_i)) {
+            params.push_back({{"name", "integrated_isolated_power"}, {"verdict", WARN}});
+            demote();
+            penalty += opt.gate_weight * kVerdictWarnPenalty;
+            ++worse;
+            char b[200];
+            std::snprintf(b, sizeof b,
+                          "less integrated isolated power: the substitute's DC-DC delivers up to "
+                          "%g mA against the original's %g mA",
+                          *s_i * 1000.0, *o_i * 1000.0);
+            notes.push_back(std::string(b) + " — check the isolated side's load against it");
+        } else if (o_b && s_b) {
+            params.push_back({{"name", "integrated_isolated_power"}, {"verdict",
+                                                                       o_i && s_i ? PASS
+                                                                                  : UNVERIFIED}});
+            if (!(o_i && s_i))
+                notes.push_back("both integrate an isolated DC-DC (original: " + block(original) +
+                                "; substitute: " + block(cand) +
+                                ") but the output currents cannot be compared — confirm the "
+                                "isolated side's load from the datasheets");
+        } else if (o_b != s_b) {
+            params.push_back({{"name", "integrated_isolated_power"}, {"verdict", UNVERIFIED}});
+            notes.push_back(
+                s_b ? "the substitute integrates an isolated DC-DC supply (" + block(cand) +
+                          "); the original's record states none — if the original is a "
+                          "signal-only isolator this is a different device with its own power "
+                          "pins and layout; confirm from both datasheets"
+                    : "the original integrates an isolated DC-DC supply (" + block(original) +
+                          "); the substitute's record states none — confirm from its datasheet "
+                          "that it powers the isolated side, or the design needs its own "
+                          "isolated supply");
         }
     }
     // ── analog supply window (owner 2026-12-05, ABT #2963) ────────────────────

@@ -197,3 +197,22 @@ TEST_CASE("ABT #3146: a lower ADC SFDR is extracted, warned and named",
     CHECK(has_note(*c, "spurious-free dynamic range (SFDR) 94 dB against the original's 100 dB"));
 }
 
+// ABT #3169 / #3170 / #3171. SI86SM42EC-AS1 (Skyworks): output enable, no integrated isolated
+// power on record, CMTI 100 kV/us. ISOW7742QDFMRQ1 (TI): integrated isolated DC-DC 3.135-5.25 V /
+// 0.14 A, CMTI 85 kV/us. ISOW7842DWE (TI): outputEnable false, CMTI 100 kV/us. None of the three
+// fields was extracted, so neither substitute carried a word on any of them.
+TEST_CASE("ABT #3169: an isolator's integrated isolated power on one record only is unverified "
+          "and named",
+          "[qarlos-3169][crossref][analog]") {
+    const json r = rows("qarlos_3169_isolators.ndjson");
+    REQUIRE(r.at("ISOW7742QDFMRQ1").value("isolated_power_current", 0.0) == 0.14);
+    REQUIRE(r.at("SI86SM42EC-AS1").at("isolated_power_current").is_null());
+    const json x = xref(r, "SI86SM42EC-AS1", {"ISOW7742QDFMRQ1"});
+    const json* c = cand(x, "ISOW7742QDFMRQ1");
+    REQUIRE(c != nullptr);
+    INFO(c->dump(1));
+    CHECK(verdict_of(*c, "integrated_isolated_power") == "unverified");
+    CHECK(has_note(*c, "the substitute integrates an isolated DC-DC supply (3.135-5.25 V, up to "
+                       "140 mA); the original's record states none"));
+}
+

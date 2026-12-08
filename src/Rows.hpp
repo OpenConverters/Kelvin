@@ -1116,6 +1116,14 @@ struct AnalogRow : RowBase {
     // the record states no pinout or its numbering is not a contiguous 1..N (489 of the 2,500
     // analog pinouts have gaps or merged package columns, 2026-12-08).
     double pinout_pins = kNaN();
+    // v27 (ABT #3169): a digital isolator's integrated isolated DC-DC (AAS digitalIsolator
+    // electrical.integratedIsolatedPower, ADI isoPower / TI ISOW): its maximum output current
+    // (A) and its output voltage window (V), each NaN when not stated. 30 isolator records state
+    // the block (2026-12-08). The schema has no way to state "none", so a record without the
+    // block says nothing either way.
+    double isolated_power_current = kNaN();
+    double isolated_power_vout_min = kNaN();
+    double isolated_power_vout_max = kNaN();
     bool is_production = false;
 };
 
