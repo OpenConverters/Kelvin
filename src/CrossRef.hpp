@@ -3857,10 +3857,28 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             // AK2F3PBQ1 came back major_review (Qarlos r16 26859036). The note names both
             // ranges so the rejection says why. One side unstated stays UNVERIFIED (below).
             if (verdict == FAIL) {
-                notes.push_back("supply range does not cover the original's: the original runs "
-                                "from " + supply_range(original) + ", the substitute from " +
-                                supply_range(cand) +
-                                " — it will not run correctly from the original's rail");
+                // ABT #3233 (R4: a note states only what the records support). The records give
+                // the original's specified WINDOW, not the rail the design uses. A substitute
+                // window that overlaps it runs on the rails inside the overlap and not on the
+                // rest, so "will not run from the original's rail" claimed a rail nobody stated
+                // (ECS-TXO-2520MV-500-AN-TR, 1.7-3.6 V, against the 3.3 V-only
+                // AST3TQ-V-50.000MHZ-50-C). Only a window entirely outside the original's cannot
+                // run on any rail the original ran on. The verdict (a rejection, owner
+                // 2026-11-13) is unchanged. A side stating one end only decides nothing about
+                // the other end.
+                const auto o_lo = num(original, "supply_min_V"),
+                           o_hi = num(original, "supply_max_V"), s_lo = num(cand, "supply_min_V"),
+                           s_hi = num(cand, "supply_max_V");
+                const bool apart =
+                    (s_hi && o_lo && *s_hi < *o_lo) || (s_lo && o_hi && *s_lo > *o_hi);
+                notes.push_back(
+                    "supply range does not cover the original's: the original runs from " +
+                    supply_range(original) + ", the substitute from " + supply_range(cand) +
+                    (apart ? " — it will not run correctly from any rail the original runs on"
+                           : " — it runs only if the design's rail lies inside the substitute's "
+                             "range, and the records do not state which rail inside the "
+                             "original's range the design uses; it cannot cover every rail the "
+                             "original is specified for"));
                 return reject("supply range does not cover the original's rail");
             }
             // A higher supply current is a verdict, so it says so (Qarlos r34, seed 36389375:

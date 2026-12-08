@@ -238,3 +238,28 @@ TEST_CASE("ABT #3152: an outputEnable / standby difference is a different pin fu
     CHECK_FALSE(has_note(c, "different pinout"));
 }
 
+// ABT #3233. ECS-TXO-2520MV-500-AN-TR is specified for 1.7-3.6 V; AST3TQ-V-50.000MHZ-50-C for
+// 3.3 V only. Rejected, rightly (the owner's coverage rule), but the note said "it will not run
+// correctly from the original's rail" — the rail is not on record, and 3.3 V lies inside the
+// original's window. R4: an overlapping window says it runs only on a rail inside it.
+TEST_CASE("ABT #3233: a supply window inside the original's does not claim the original's rail",
+          "[qarlos-3233][crossref][timing]") {
+    const json rows = rows_by_mpn(
+        kelvin::build_timing_shard(fixture("qarlos_3233_timing_supply_window.ndjson")));
+    REQUIRE(rows.size() == 2);
+    REQUIRE(rows.at("ECS-TXO-2520MV-500-AN-TR").at("vsupply_min").get<double>() == 1.7);
+    REQUIRE(rows.at("ECS-TXO-2520MV-500-AN-TR").at("vsupply_max").get<double>() == 3.6);
+    REQUIRE(rows.at("AST3TQ-V-50.000MHZ-50-C").at("vsupply_min").get<double>() == 3.3);
+
+    const json r = kelvin::crossref::cross_reference(
+        "timeBase", timing_spec(rows.at("ECS-TXO-2520MV-500-AN-TR")),
+        json::array({timing_spec(rows.at("AST3TQ-V-50.000MHZ-50-C"))}));
+    const json& c = cand_of(r, "AST3TQ-V-50.000MHZ-50-C");
+    INFO(c.dump(1));
+    CHECK(c.value("status", "") == "no_substitute");
+    CHECK(has_note(c, "supply range does not cover the original's"));
+    CHECK(has_note(c, "it runs only if the design's rail lies inside the substitute's range"));
+    CHECK_FALSE(has_note(c, "will not run correctly from the original's rail"));
+    CHECK_FALSE(has_note(c, "will not run correctly from any rail"));
+}
+
