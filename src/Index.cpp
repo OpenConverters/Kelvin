@@ -249,6 +249,9 @@ constexpr char kCurveMagic[8] = {'K', 'E', 'L', 'V', 'C', 'R', 'V', '\1'};
 // v29 also carries a MOSFET's body-diode reverse recovery charge and time (MosfetRow.qrr / trr;
 // SAS mosfet.json electrical.reverseRecoveryCharge / reverseRecoveryTime; ABT #3133), in the same
 // unreleased v29 revision.
+// v29 also carries an IGBT's continuous collector current points (IgbtRow.ic_points_tc /
+// ic_points_a; SAS igbt.json continuousCollectorCurrent [{value, temperature}]; ABT #3183), in
+// the same unreleased v29 revision.
 constexpr uint32_t kFormatVersion = 29;
 
 // Identity of the code that produces rows, so a cached shard can be recognised as
@@ -630,6 +633,8 @@ void row_io(Ar& ar, IgbtRow& r) {
     ar.dbl(r.vce_sat_ic);  // v24
     ar.boolean(r.is_production);
     ar.dbl(r.eoff);  // v27 (ABT #2958)
+    ar.dblvec(r.ic_points_tc);  // v29 (ABT #3183: continuousCollectorCurrent points)
+    ar.dblvec(r.ic_points_a);   // v29
 }
 
 template <class Ar>

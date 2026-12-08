@@ -532,6 +532,8 @@ export const XREF = [
     spec: (r) => ({ ...base(r), vces: nz(r.vces_rated), ic: nz(r.ic_continuous),
       vce_sat: nz(r.vce_sat), vce_sat_ic: nz(r.vce_sat_ic), technology: r.technology ?? '',
       rth_jc: nz(r.rth_jc), eoff: nz(r.eoff),
+      // Every stated Ic with its case temperature (ABT #3183), raw arrays or null.
+      ic_points_tc: r.ic_points_tc ?? null, ic_points_a: r.ic_points_a ?? null,
       // Raw, NOT through nz(): 0 degC would be a stated value. Absent -> null.
       tj_max: r.tj_max ?? null }),
     params: [

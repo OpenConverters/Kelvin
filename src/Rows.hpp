@@ -809,6 +809,12 @@ struct IgbtRow : RowBase {
     double eoff = kNaN();
     std::string technology;  // Si / SiC (part.technology)
     bool is_production = false;
+    // v29 (Alf 2026-12-08, ABT #3183): every continuous collector current the record states
+    // with its case temperature, when it states the SAS points form ({value, temperature}),
+    // as two parallel arrays sorted by temperature [degC] / [A]. Empty for a bare number (that
+    // is the 25 degC rating alone, ic_continuous). The cross-reference compares Ic at the
+    // highest case temperature both records state.
+    std::vector<double> ic_points_tc, ic_points_a;
     bool no_thermal() const { return !present(tj_max); }
 };
 

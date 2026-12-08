@@ -550,6 +550,17 @@ inline void curve_row_json(const CapacitorRow& r, json& o) {
     o["ripple_f_curve"] = curve_json(r.curves->ripple_f_curve);  // ripple tables (owner 2026-11-14)
     o["ripple_t_curve"] = curve_json(r.curves->ripple_t_curve);
 }
+// An IGBT's stated Ic points (v29, ABT #3183) as the ranker's spec shape: two parallel arrays
+// (case temperature degC, current A), or null when the record states a bare 25 degC number.
+inline void scalar_extra_json(const IgbtRow& r, json& o) {
+    if (r.ic_points_tc.empty()) {
+        o["ic_points_tc"] = nullptr;
+        o["ic_points_a"] = nullptr;
+    } else {
+        o["ic_points_tc"] = r.ic_points_tc;
+        o["ic_points_a"] = r.ic_points_a;
+    }
+}
 inline void scalar_extra_json(const CapacitorRow& r, json& o) {
     o["esr_from_curve"] = r.esr_from_curve;  // the ESR / its 100 kHz were read off the curve
 }

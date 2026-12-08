@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cmath>
 #include <regex>
+#include <map>
 #include <set>
 #include <stdexcept>
 #include <tuple>
@@ -2254,6 +2255,26 @@ std::optional<IgbtRow> extract_igbt(const json& env) {
     if (dinfo_dims) fill_dimensions(r, *dinfo_dims, *refs->part);
     r.vces_rated = *vces;
     if (ic) r.ic_continuous = *ic;  // unstated stays NaN: unknown, never 0
+    // v29 (ABT #3183): the points list as stated, sorted by case temperature, so the
+    // cross-reference can compare at the highest temperature both records state. Two points
+    // at one temperature with different values throw, like the 25 degC case above.
+    if (ic_listed) {
+        std::map<double, double> by_tc;
+        for (const auto& p : *ic_field) {
+            const double t = p.at("temperature").get<double>(), v = p.at("value").get<double>();
+            if (!(v > 0))
+                throw std::runtime_error(*mpn + ": continuousCollectorCurrent point is not a "
+                                         "positive current");
+            const auto [it, fresh] = by_tc.emplace(t, v);
+            if (!fresh && it->second != v)
+                throw std::runtime_error(*mpn + ": continuousCollectorCurrent states two "
+                                         "different ratings at one case temperature");
+        }
+        for (const auto& [t, v] : by_tc) {
+            r.ic_points_tc.push_back(t);
+            r.ic_points_a.push_back(v);
+        }
+    }
     // Unstated Vce(sat) stays NaN, never 0 (owner 2026-11-15): a 0 ranked first under
     // lowest_vce_sat and matched a browse filter starting at 0.
     if (auto vs = get_num(*refs->elec, "collectorEmitterSaturation")) r.vce_sat = *vs;

@@ -1618,6 +1618,32 @@ inline std::optional<std::pair<double, double>> impulse_times(const std::string&
     return std::make_pair(*a, *b);
 }
 
+// An IGBT record's stated continuous collector currents by case temperature (ABT #3183): the
+// points form (ic_points_tc / ic_points_a, parallel arrays) when the record states one, else
+// its bare 25 degC rating `ic`, else nothing. A malformed points pair is a caller error and
+// throws, as the derating curve does.
+inline std::map<double, double> igbt_ic_points(const json& p) {
+    std::map<double, double> out;
+    const auto ti = p.find("ic_points_tc"), ai = p.find("ic_points_a");
+    const bool t_has = ti != p.end() && !ti->is_null(), a_has = ai != p.end() && !ai->is_null();
+    if (t_has || a_has) {
+        if (!t_has || !a_has || !ti->is_array() || !ai->is_array() || ti->size() != ai->size() ||
+            ti->empty())
+            throw std::invalid_argument("cross_reference: '" + str(p, "mpn") +
+                                        "' ic_points_tc/ic_points_a must be equal-length, "
+                                        "non-empty arrays");
+        for (size_t i = 0; i < ti->size(); ++i) {
+            if (!(*ti)[i].is_number() || !(*ai)[i].is_number())
+                throw std::invalid_argument("cross_reference: '" + str(p, "mpn") +
+                                            "' Ic points hold a non-numeric value");
+            out[(*ti)[i].get<double>()] = (*ai)[i].get<double>();
+        }
+        return out;
+    }
+    if (const auto ic = num(p, "ic")) out[25.0] = *ic;
+    return out;
+}
+
 // Score one candidate against the original. Returns a per-candidate JSON verdict.
 inline json score_candidate(const std::string& cat, const json& original, const json& cand,
                             const Options& opt) {
@@ -7154,6 +7180,46 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         auto o = num(original, r.key), s = num(cand, r.key);
         if (cat == "diode" && std::string(r.key) == "vrrm" && str(cand, "technology") == "zener")
             s.reset();
+        // An IGBT's continuous collector current (Alf 2026-12-08, ABT #3183): compared at the
+        // highest case temperature BOTH records state. A 40 A-class part rated 80 A at 25 degC
+        // passed for AIKW75N60CT (75 A at 100 degC) on the 25 degC figures alone. When no hot
+        // (> 25 degC) temperature is common, the 25 degC comparison stands and a note names
+        // the hot rating the other record cannot be held to.
+        if (cat == "igbt" && std::string(r.key) == "ic") {
+            const auto op = igbt_ic_points(original), sp = igbt_ic_points(cand);
+            std::optional<double> common_tc;
+            for (const auto& [tc, a] : op)
+                if (sp.count(tc) && (!common_tc || tc > *common_tc)) common_tc = tc;
+            if (common_tc && *common_tc > 25.0) {
+                o = op.at(*common_tc);
+                s = sp.at(*common_tc);
+                char b[240];
+                std::snprintf(b, sizeof b,
+                              "continuous collector current (Ic) compared at Tc = %g degC, the "
+                              "highest case temperature both records state: %g A against the "
+                              "original's %g A",
+                              *common_tc, *s, *o);
+                notes.push_back(b);
+            } else {
+                auto hot = [&](const std::map<double, double>& pts, const char* whose,
+                               const char* other) {
+                    for (auto it = pts.rbegin(); it != pts.rend(); ++it) {
+                        if (!(it->first > 25.0)) break;
+                        char b[320];
+                        std::snprintf(b, sizeof b,
+                                      "%s states a continuous collector current (Ic) of %g A at "
+                                      "Tc = %g degC; %s record states no rating at that case "
+                                      "temperature, so Ic is compared at 25 degC only — confirm "
+                                      "the hot rating from the datasheets",
+                                      whose, it->second, it->first, other);
+                        notes.push_back(b);
+                        break;  // the hottest one names the gap
+                    }
+                };
+                hot(op, "the original", "the substitute's");
+                hot(sp, "the substitute", "the original's");
+            }
+        }
         if (!o && !s) {
             both_unstated(r.key);  // owner 2026-11-14
             continue;
