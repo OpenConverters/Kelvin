@@ -315,3 +315,43 @@ TEST_CASE("ABT #3263: a stated mount against an original stating none grades no 
     };
     CHECK(rank(known->value("grade", "")) <= rank(unknown->value("grade", "")));
 }
+
+// ── ABT #3353: the over-rated current note claims a bigger body only on the records ──────
+// LQW2UASR22F0C (0.5 A, 2.5 x 2.0 mm) took NLCV25T-R22M-EFR (1.69 A, 2.5 x 2.0 x 1.8 mm) with
+// "a bigger body, higher cost and more capacitance are likely" although the recorded length and
+// width are the same. Alf 2026-12-08: the capacitor rule of #3080 extends to magnetics. Control:
+// the same substitute with its recorded length and width doubled (an in-test probe) keeps it.
+TEST_CASE("ABT #3353: a magnetic current over-rating note claims no bigger body the records "
+          "contradict",
+          "[qarlos-3353][crossref][magnetic]") {
+    const json rows = rows_by_mpn(
+        kelvin::build_magnetic_shard(fixture("qarlos_3353_magnetic_same_body.ndjson")));
+    REQUIRE(rows.size() == 2);
+    const json& o = rows.at("LQW2UASR22F0C");
+    const json& s = rows.at("NLCV25T-R22M-EFR");
+    REQUIRE(o.at("lengthM").get<double>() == s.at("lengthM").get<double>());
+    REQUIRE(o.at("widthM").get<double>() == s.at("widthM").get<double>());
+    {
+        const json r = kelvin::crossref::cross_reference("magnetic", magnetic_spec(o),
+                                                         json::array({magnetic_spec(s)}));
+        const json* c = cand(r, "NLCV25T-R22M-EFR");
+        REQUIRE(c != nullptr);
+        INFO(c->dump(1));
+        CHECK(has_note(*c, "far above what the original is rated for"));
+        CHECK(has_note(*c, "higher cost and more capacitance are likely"));
+        CHECK_FALSE(has_note(*c, "bigger body"));
+    }
+    {
+        json big = magnetic_spec(s);
+        big["mpn"] = "NLCV_PROBE_BIG";
+        big["length_m"] = 2 * s.at("lengthM").get<double>();
+        big["width_m"] = 2 * s.at("widthM").get<double>();
+        const json r = kelvin::crossref::cross_reference("magnetic", magnetic_spec(o),
+                                                         json::array({big}));
+        const json* c = cand(r, "NLCV_PROBE_BIG");
+        REQUIRE(c != nullptr);
+        INFO(c->dump(1));
+        CHECK(has_note(*c, "a bigger body, higher cost and more capacitance are likely (the "
+                           "recorded body is bigger"));
+    }
+}

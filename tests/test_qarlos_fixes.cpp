@@ -9038,7 +9038,9 @@ TEST_CASE("owner 2026-11-14: a resistor power rating more than 3x the original's
     REQUIRE(!same.is_null());
     CHECK(verdict_of(x5, "power_rating") == "pass");
     CHECK(has_note(x5, "power rating 0.5 W is 5x the original's 0.1 W"));
-    CHECK(has_note(x5, "a bigger body and higher cost are likely"));
+    // Alf 2026-12-08 (ABT #3407): P_X5 is the original's own 0603 record with only the power
+    // raised, so the records show the same body and the note claims no bigger one.
+    CHECK_FALSE(has_note(x5, "bigger body"));
     CHECK_FALSE(has_note(x25, "far above what the original is rated for"));
     CHECK(x5["penalty"].get<double>() >
           x25["penalty"].get<double>() + 0.9 * kelvin::crossref::kGrossOverRatingPenalty);

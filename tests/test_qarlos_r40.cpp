@@ -374,3 +374,41 @@ TEST_CASE("ABT #3090: an unweighed varistor surge figure below the original's ra
         CHECK(c.value("grade", "") == "minor_review");
     }
 }
+
+// ABT #3407. RNC55H1583BSRSL (0.125 W, 6.35 x 2.39 mm axial) took MFS1/2CC1583D (0.5 W, 6.3 x
+// 2.3 mm) with the gross over-rating note "a bigger body and higher cost are likely", although the
+// records show the substitute's body is no bigger. Alf 2026-12-08: the capacitor rule of #3080
+// extends to resistors and magnetics: the body claim only when the records show a bigger body.
+// Control: the same substitute with its recorded length doubled (an in-test probe) keeps it.
+TEST_CASE("ABT #3407: a resistor power over-rating note claims no bigger body the records "
+          "contradict",
+          "[qarlos-3407][crossref][resistor]") {
+    const json rows = rows_by_mpn(
+        kelvin::build_resistor_shard(fixture("qarlos_3407_resistor_same_body.ndjson")));
+    REQUIRE(rows.size() == 2);
+    const json& o = rows.at("RNC55H1583BSRSL");
+    const json& s = rows.at("MFS1/2CC1583D");
+    // The premise: more than 3x the power, a body no larger on the records.
+    REQUIRE(o.at("power_rating").get<double>() == 0.125);
+    REQUIRE(s.at("power_rating").get<double>() == 0.5);
+    REQUIRE(s.at("lengthM").get<double>() <= o.at("lengthM").get<double>());
+    {
+        const json r = kelvin::crossref::cross_reference("resistor", resistor_spec(o),
+                                                         json::array({resistor_spec(s)}));
+        const json& c = cand_of(r, "MFS1/2CC1583D");
+        INFO(c.dump(1));
+        CHECK(has_note(c, "power rating 0.5 W is 4x the original's 0.125 W"));
+        CHECK(has_note(c, "higher cost is likely"));
+        CHECK_FALSE(has_note(c, "bigger body"));
+    }
+    {
+        json big = resistor_spec(s);
+        big["mpn"] = "MFS_PROBE_LONG";
+        big["length_m"] = 2 * s.at("lengthM").get<double>();
+        const json r = kelvin::crossref::cross_reference("resistor", resistor_spec(o),
+                                                         json::array({big}));
+        const json& c = cand_of(r, "MFS_PROBE_LONG");
+        INFO(c.dump(1));
+        CHECK(has_note(c, "a bigger body and higher cost are likely (the recorded body is bigger"));
+    }
+}
