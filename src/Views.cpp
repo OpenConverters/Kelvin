@@ -3236,6 +3236,8 @@ std::optional<AnalogRow> extract_analog(const json& env) {
             set_if_pos(r.snr_db, get_num(*dyn, "signalToNoiseRatio"));
             if (auto f = get_num(*dyn, "measurementFrequency"); f && *f >= 0.0)
                 r.snr_frequency = *f;
+            // The SFDR (ABT #3146), dB, on the same measurementFrequency basis.
+            set_if_pos(r.sfdr_db, get_num(*dyn, "spuriousFreeDynamicRange"));
         }
     }
     // Operating range (owner 2026-11-21, B7): read straight from the object, not through

@@ -722,6 +722,7 @@ export const XREF = [
       { key: 'charge_injection', label: 'Qinj', row: 'charge_injection', unit: 'C' },
       { key: 'default_output_state', label: 'default out', row: 'default_output_state', str: true },
       { key: 'shutdown_pins', label: 'SHDN pins', row: 'shutdown_pins', unit: '' },
+      { key: 'sfdr_db', label: 'SFDR', row: 'sfdr', unit: 'dB' },
     ],
   },
   {

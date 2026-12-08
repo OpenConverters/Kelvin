@@ -28,6 +28,7 @@
 // parameters differ, or whose mount type is incompatible, is rejected outright.
 #pragma once
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <map>
@@ -441,6 +442,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "charge_injection") return {"electrical.chargeInjection"};  // ABT #2931
         if (name == "default_output_state") return {"electrical.defaultOutputState"};  // #2932
         if (name == "shutdown_pins") return {"pinout"};                                // #2949
+        if (name == "sfdr_db") return {"electrical.dynamics"};                         // #3146
         if (name == "on_resistance") return {"electrical.onResistance"};
         if (name == "architecture") return {"electrical.architecture"};
         if (name == "gain_min") return {"electrical.minimumGain"};
@@ -6021,6 +6023,49 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             } else {
                 params.push_back({{"name", "shutdown_pins"}, {"verdict", PASS}});
             }
+        }
+    }
+    // A converter's spurious-free dynamic range (ABT #3146: ADS42JB46, 100 dB, took AD9652, 94 dB,
+    // with no word; the field was not extracted). Decided rule R1 (2026-12-08): a stated field is
+    // compared in its natural direction, higher is better. Any lower figure is a WARN (demoted,
+    // the warn penalty, a regression) with a note naming both — SFDR is not a limit the family
+    // treats as FAIL. Two figures on different input-frequency bases (the measurementFrequency
+    // the SNR shares) are UNVERIFIED and named; one side unstated is UNVERIFIED and noted. No cap.
+    if (cat == "analog") {
+        const auto o_v = num(original, "sfdr_db"), s_v = num(cand, "sfdr_db");
+        char b[256];
+        if (o_v && s_v && basis_differs("sfdr_db", "snr_frequency")) {
+            params.push_back({{"name", "sfdr_db"}, {"verdict", UNVERIFIED}});
+            std::snprintf(b, sizeof b,
+                          "spurious-free dynamic range (SFDR) stated on different input-frequency "
+                          "bases: the original %g dB, the substitute %g dB",
+                          *o_v, *s_v);
+            notes.push_back(std::string(b) + " — not directly comparable; confirm the "
+                                             "substitute's SFDR at the original's input "
+                                             "frequency from its datasheet");
+        } else if (o_v && s_v && *s_v < *o_v && !same_stated_value(*s_v, *o_v)) {
+            params.push_back({{"name", "sfdr_db"}, {"verdict", WARN}});
+            demote();
+            penalty += opt.gate_weight * kVerdictWarnPenalty;
+            ++worse;
+            std::snprintf(b, sizeof b,
+                          "spurious-free dynamic range (SFDR) %g dB against the original's %g dB "
+                          "(%.3g dB lower)",
+                          *s_v, *o_v, *o_v - *s_v);
+            notes.push_back(std::string(b) + " — larger spurs in the converted spectrum; check "
+                                             "the design's spur budget against it");
+        } else if (o_v && s_v) {
+            params.push_back({{"name", "sfdr_db"}, {"verdict", PASS}});
+            note_direction(Dir::Higher, o_v, s_v);
+        } else if (o_v || s_v) {
+            params.push_back({{"name", "sfdr_db"}, {"verdict", UNVERIFIED}});
+            std::snprintf(b, sizeof b,
+                          o_v ? "the original's spurious-free dynamic range (SFDR) is %g dB; the "
+                                "substitute's record states none"
+                              : "the substitute's spurious-free dynamic range (SFDR) is %g dB; the "
+                                "original's record states none",
+                          o_v ? *o_v : *s_v);
+            notes.push_back(std::string(b) + " — confirm it from the datasheet");
         }
     }
     // ── analog supply window (owner 2026-12-05, ABT #2963) ────────────────────

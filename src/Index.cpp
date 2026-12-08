@@ -242,6 +242,13 @@ constexpr char kCurveMagic[8] = {'K', 'E', 'L', 'V', 'C', 'R', 'V', '\1'};
 // electrical.collectorBaseVoltage; ABT #3093), in the same unreleased v29 revision.
 // v29 also carries a BJT's stated maximum DC current gain (BjtRow.hfe_max; SAS bjt.json
 // electrical.dcCurrentGain.maximum; ABT #3187), in the same unreleased v29 revision.
+// v29 also carries a converter's SFDR (AnalogRow.sfdr_db; ABT #3146), a stated pinout's pin count
+// (AnalogRow.pinout_pins; ABT #3125), and a digital isolator's output enable, integrated isolated
+// power and CMTI (AnalogRow.output_enable / isolated_power_* / cmti; ABT #3169-#3171), in the
+// same unreleased v29 revision.
+// v29 also carries a MOSFET's body-diode reverse recovery charge and time (MosfetRow.qrr / trr;
+// SAS mosfet.json electrical.reverseRecoveryCharge / reverseRecoveryTime; ABT #3133), in the same
+// unreleased v29 revision.
 constexpr uint32_t kFormatVersion = 29;
 
 // Identity of the code that produces rows, so a cached shard can be recognised as
@@ -752,6 +759,7 @@ void row_io(Ar& ar, AnalogRow& r) {
     ar.dbl(r.charge_injection);      // v27 (ABT #2931: electrical.chargeInjection)
     ar.str(r.default_output_state);  // v27 (ABT #2932: electrical.defaultOutputState)
     ar.dbl(r.shutdown_pins);         // v27 (ABT #2949: pinout[].function == "shutdown")
+    ar.dbl(r.sfdr_db);               // v29 (ABT #3146: dynamics.spuriousFreeDynamicRange)
     ar.dbl(r.pinout_pins);           // v29 (ABT #3125: pinout[].pin, contiguous 1..N)
     ar.boolean(r.is_production);
 }

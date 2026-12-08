@@ -178,3 +178,22 @@ TEST_CASE("ABT #3125: a package with fewer leads than the original's pinout is a
     CHECK(!has_note(*wide, "runs to pin"));
 }
 
+// ABT #3146. ADS42JB46 states an SFDR of 100 dB, AD9652 94 dB (AAS electrical.dynamics
+// .spuriousFreeDynamicRange); the field was not extracted, so the 6 dB loss was never shown and
+// AD9652 came back 'recommended / upgrade'. Rule R1: a lower SFDR is a WARN with a note naming
+// both, a regression in the direction.
+TEST_CASE("ABT #3146: a lower ADC SFDR is extracted, warned and named",
+          "[qarlos-3146][crossref][analog]") {
+    const json r = rows("qarlos_3146_adcs.ndjson");
+    REQUIRE(r.at("ADS42JB46").value("sfdr", 0.0) == 100.0);
+    REQUIRE(r.at("AD9652").value("sfdr", 0.0) == 94.0);
+    const json x = xref(r, "ADS42JB46", {"AD9652"});
+    const json* c = cand(x, "AD9652");
+    REQUIRE(c != nullptr);
+    INFO(c->dump(1));
+    CHECK(verdict_of(*c, "sfdr_db") == "warn");
+    CHECK(c->value("status", "") == "partial");
+    CHECK(c->value("direction", "") != "upgrade");
+    CHECK(has_note(*c, "spurious-free dynamic range (SFDR) 94 dB against the original's 100 dB"));
+}
+

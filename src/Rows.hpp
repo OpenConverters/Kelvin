@@ -1106,6 +1106,10 @@ struct AnalogRow : RowBase {
     // 2,500 analog records state a pinout, 84 of them with shutdown pins (2026-12-05). A
     // substitute with fewer FAILs a feature row (owner 2026-12-05).
     double shutdown_pins = kNaN();
+    // v27 (ABT #3146): a converter's spurious-free dynamic range, AAS converterDynamics
+    // electrical.dynamics.spuriousFreeDynamicRange (dB), on the same measurementFrequency basis
+    // as the SNR (snr_frequency). 1,028 ADC records state it (2026-12-08); NaN when unstated.
+    double sfdr_db = kNaN();
     // v27 (ABT #3125): the number of pins of a record's stated pinout (PEAS
     // datasheetInfo.pinout[].pin), set only when its numbered pins run 1..N without a gap (a
     // thermal pad, function 'thermalPad', and a pin '0' are not leads and are left out); NaN when

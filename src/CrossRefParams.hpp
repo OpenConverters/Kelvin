@@ -1410,6 +1410,7 @@ inline std::string param_label(const std::string& key) {
         {"charge_injection", "charge injection"},
         {"default_output_state", "default output state"},
         {"shutdown_pins", "shutdown pins"},
+        {"sfdr_db", "spurious-free dynamic range (SFDR)"},
         {"endurance_h", "rated endurance"},
     };
     for (const auto& [k, label] : kLabels)
