@@ -3618,6 +3618,15 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             if (cat != "diode" || spec.key != "vz_tolerance_pct") return false;
             const auto o = detail::jnum(original, spec.key), s = detail::jnum(cand, spec.key);
             if (o && s && std::fabs(*s - *o) < kVzGradePrintResolutionPct / 2.0) return true;
+            // TVS / zener grades derived from two printed band edges (ABT #3117, #3139,
+            // #3141, #3244): the #3023 rounding rule extended to the derived grade (lead
+            // 2026-12-08, R3). An edge moved by datasheet rounding of up to 0.5 % of the
+            // nominal moves the half-width-over-midpoint grade by up to 0.5 percentage
+            // points, so a substitute grade at most that much above the original's is the
+            // same grade: 1.5KE51CA 48.5-53.6 V (5.00 %) against LCE45A 50.0-55.3 V
+            // (5.03 %), SMF22A 24.4-26.9 V (4.87 %) against PTVS24VS1UTR-QX 26.7-29.5 V
+            // (4.98 %). A 5 % against a 10 % grade still differs by 5 points.
+            if (o && s && *s - *o <= 100.0 * kZenerRoundingFracOfNominal) return true;
             // A zener whose band edges differ from the original's by datasheet rounding
             // only (ABT #3023) carries the same grade.
             return zener_band_same_by_rounding(original, cand);
