@@ -284,6 +284,8 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "id_vs_ambient") return {"electrical.ambientRatings"};
         if (name == "rds_on_basis") return {"electrical.onResistance", "electrical.onResistanceVgs"};
         if (name == "qg") return {"electrical.totalGateCharge"};
+        if (name == "qg_basis")
+            return {"electrical.totalGateCharge", "electrical.totalGateChargeVgs"};
         if (name == "coss") return {"electrical.outputCapacitance"};
         if (name == "coss_basis")
             return {"electrical.outputCapacitance", "electrical.capacitanceMeasurementVds"};
@@ -3141,6 +3143,39 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         return true;
     }();
 
+    // ── MOSFET Qg basis (the Vgs the total gate charge is stated at) ─────────
+    // Qg grows with the gate voltage the gate is charged to, so two Qg figures compare only at a
+    // common Vgs (electrical.totalGateChargeVgs). ABT #3100: TK100E06N1 (Qg at no stated Vgs)
+    // passed IRLB3036's 91 nC, a 4.5 V figure; ABT #3221: IRF7749L1 (183 nC at 10 V) passed
+    // SiDR626LDP's 41 nC, stated at no Vgs. Rule (lead, 2026-12-08: unverified when the bases
+    // differ or are unstated):
+    //  * both state Qg and the same Vgs -> compared as stated;
+    //  * both state Qg and either states a Vgs the other does not match (a different Vgs, or
+    //    none) -> UNVERIFIED (qg and a qg_basis row), a note giving both values and voltages,
+    //    no direction, no penalty (Qg is a secondary electrical: no demotion, no cap);
+    //  * neither states a Vgs -> compared as stated, exactly as before (no basis is on record
+    //    for either side, so none is skewed against another).
+    bool qg_basis_unverified = false;
+    if (cat == "mosfet") {
+        const auto oq = num(original, "qg"), sq = num(cand, "qg");
+        const auto ov = num(original, "qg_vgs"), sv = num(cand, "qg_vgs");
+        const bool same_basis = ov && sv && same_stated_value(*ov, *sv);
+        if (oq && sq && (ov || sv) && !same_basis) {
+            qg_basis_unverified = true;
+            params.push_back({{"name", "qg_basis"}, {"verdict", UNVERIFIED}});
+            char ob[48] = "no stated Vgs", sb[48] = "no stated Vgs", buf[480];
+            if (ov) std::snprintf(ob, sizeof ob, "Vgs %g V", *ov);
+            if (sv) std::snprintf(sb, sizeof sb, "Vgs %g V", *sv);
+            std::snprintf(buf, sizeof buf,
+                          "total gate charge quoted on different gate-voltage bases (original "
+                          "%.3g nC at %s, substitute %.3g nC at %s) — not directly comparable, "
+                          "Qg grows with the gate voltage it is charged to; confirm the "
+                          "substitute's Qg at the original's drive from the datasheets",
+                          *oq * 1e9, ob, *sq * 1e9, sb);
+            notes.push_back(buf);
+        }
+    }
+
     // ── MOSFET Coss basis (the Vds the capacitances are stated at) ───────────
     // Coss falls by orders of magnitude with Vds, so two Coss figures compare only at a common
     // drain-source voltage — the diode Cj bias rule, applied to Vds (Qarlos r11 seed 24240811:
@@ -3662,6 +3697,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                 (cat == "varistor" && spec.key == "clamping_voltage" &&
                                  varistor_clamp_basis_unverified) ||
                                 (cat == "mosfet" && spec.key == "coss" && coss_basis_unverified) ||
+                                (cat == "mosfet" && spec.key == "qg" && qg_basis_unverified) ||
                                 (cat == "diode" && spec.key == "vf" && vf_basis_unverified) ||
                                 (spec.key == "vce_sat" && vce_sat_basis_unverified) ||
                                 (spec.key == "hfe_min" && hfe_basis_unverified) ||

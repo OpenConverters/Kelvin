@@ -87,6 +87,7 @@ inline const FieldTable<MosfetRow>& fields<MosfetRow>() {
          {"vgs_threshold_max", &MosfetRow::vgs_threshold_max},
          {"vgs_threshold_typ", &MosfetRow::vgs_threshold_typ},
          {"rds_on_vgs", &MosfetRow::rds_on_vgs},
+         {"qg_vgs", &MosfetRow::qg_vgs},  // the Vgs the stated Qg is at (ABT #3100)
          {"vgs_max", &MosfetRow::vgs_max},
          {"rth_ja", &MosfetRow::rth_ja},
          {"rth_jc", &MosfetRow::rth_jc},

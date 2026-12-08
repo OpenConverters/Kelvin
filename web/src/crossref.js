@@ -209,11 +209,13 @@ export const XREF = [
     sameStr: ['channel'],
     // vgs_threshold_typ (v20): the |typical| threshold, never read as a maximum — the ranker
     // uses it only to prove a substitute's maximum exceeds the original's (max >= typ).
+    // qg_vgs: the Vgs the Qg is stated at; two Qg values are compared only on a common basis
+    // (UNVERIFIED with a note when either states one the other does not match, ABT #3100).
     // coss_vds (v21): the Vds the Coss is stated at; the ranker compares two Coss values only
     // on a common basis (UNVERIFIED with a note otherwise).
     // die_configuration (v22): dual / complementary as stated; graded as an identity like the diode one.
     // internal_connection (v22): halfBridge / independent / commonDrain, graded the same way (owner 2026-11-13).
-    spec: (r) => ({ ...base(r), vds: nz(r.vds_rated), id: nz(r.id_continuous), rds_on: nz(r.rds_on), qg: nz(r.qg_total), coss: nz(r.coss), coss_vds: nz(r.coss_vds), vgs_threshold_max: nz(r.vgs_threshold_max), vgs_threshold_typ: nz(r.vgs_threshold_typ), rds_on_vgs: nz(r.rds_on_vgs), vgs_max: nz(r.vgs_max), technology: r.technology ?? '', qualification: r.qualification ?? '', channel: r.channel || null, die_configuration: r.die_configuration || null, internal_connection: r.internal_connection || null,
+    spec: (r) => ({ ...base(r), vds: nz(r.vds_rated), id: nz(r.id_continuous), rds_on: nz(r.rds_on), qg: nz(r.qg_total), qg_vgs: nz(r.qg_vgs), coss: nz(r.coss), coss_vds: nz(r.coss_vds), vgs_threshold_max: nz(r.vgs_threshold_max), vgs_threshold_typ: nz(r.vgs_threshold_typ), rds_on_vgs: nz(r.rds_on_vgs), vgs_max: nz(r.vgs_max), technology: r.technology ?? '', qualification: r.qualification ?? '', channel: r.channel || null, die_configuration: r.die_configuration || null, internal_connection: r.internal_connection || null,
       // v22 (owner curve rule 2026-11-14): the measured curves and ambient ratings, as the row states them.
       ciss_curve: r.ciss_curve ?? null, coss_curve: r.coss_curve ?? null, crss_curve: r.crss_curve ?? null, rds_on_id_curve: r.rds_on_id_curve ?? null, rds_on_tj_curve: r.rds_on_tj_curve ?? null, qg_curve: r.qg_curve ?? null, id_ambient_curves: r.id_ambient_curves ?? null,
       // Maximum junction temperature (ABT #2679), graded like the diode's (kMosfet tj_max).

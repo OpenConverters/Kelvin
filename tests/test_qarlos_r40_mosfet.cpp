@@ -56,6 +56,7 @@ json mosfet_spec(const json& r) {
     s["id"] = num_at(r, "id_continuous");
     s["rds_on"] = num_at(r, "rds_on");
     s["qg"] = num_at(r, "qg_total");
+    s["qg_vgs"] = num_at(r, "qg_vgs");
     s["coss"] = num_at(r, "coss");
     s["coss_vds"] = num_at(r, "coss_vds");
     s["vgs_threshold_max"] = num_at(r, "vgs_threshold_max");
@@ -143,5 +144,54 @@ TEST_CASE("ABT #3069 / #3190: MOSFET Rth(j-c) is compared, higher WARNs, one sid
         INFO(c.dump(1));
         CHECK(verdict_of(c, "rth_jc") == "unverified");
         CHECK(has_note(c, "stated by the substitute only (3.3 K/W)"));
+    }
+}
+
+// ABT #3100 / #3221. Qg grows with the gate voltage it is charged to, and the row carries the Vgs
+// a record states its Qg at (qg_vgs, electrical.totalGateChargeVgs). TK100E06N1 (140 nC, no Vgs
+// on record) passed IRLB3036's 91 nC, a 4.5 V figure (#3100); IRF7749L1 (183 nC at 10 V) passed
+// SiDR626LDP's 41 nC, stated at no Vgs (#3221). Lead rule 2026-12-08: unverified when the bases
+// differ or one is unstated; both unstated keeps the as-stated compare.
+TEST_CASE("ABT #3100 / #3221: Qg is compared only on a common gate-voltage basis",
+          "[qarlos-3100][crossref][mosfet]") {
+    const json rows =
+        rows_by_mpn(kelvin::build_mosfet_shard(fixture("qarlos_3100_qg_basis.ndjson")));
+    REQUIRE(rows.size() == 5);
+    REQUIRE(rows.at("TK100E06N1").at("qg_vgs").is_null());
+    REQUIRE(rows.at("IRLB3036").at("qg_vgs").get<double>() == 4.5);
+    REQUIRE(rows.at("IRF7749L1").at("qg_vgs").get<double>() == 10.0);
+    REQUIRE(rows.at("SiDR626LDP").at("qg_vgs").is_null());
+    REQUIRE(rows.at("IAUC120N06S5N015").at("qg_vgs").get<double>() == 10.0);
+    auto rank = [&](const char* o, const char* s) {
+        const json r = kelvin::crossref::cross_reference(
+            "mosfet", mosfet_spec(rows.at(o)), json::array({mosfet_spec(rows.at(s))}));
+        return candidate(r, s);
+    };
+
+    SECTION("#3100: original at no stated Vgs, substitute at 4.5 V -> unverified") {
+        const json c = rank("TK100E06N1", "IRLB3036");
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "qg") == "unverified");
+        CHECK(verdict_of(c, "qg_basis") == "unverified");
+        CHECK(has_note(c, "original 140 nC at no stated Vgs, substitute 91 nC at Vgs 4.5 V"));
+    }
+    SECTION("#3221: original at 10 V, substitute at no stated Vgs -> unverified") {
+        const json c = rank("IRF7749L1", "SiDR626LDP");
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "qg") == "unverified");
+        CHECK(verdict_of(c, "qg_basis") == "unverified");
+        CHECK(has_note(c, "original 183 nC at Vgs 10 V, substitute 41 nC at no stated Vgs"));
+    }
+    SECTION("both at 10 V: compared as stated, no basis row") {
+        const json c = rank("IRF7749L1", "IAUC120N06S5N015");
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "qg") == "pass");
+        CHECK(verdict_of(c, "qg_basis") == "");
+    }
+    SECTION("neither states a Vgs: compared as stated, as before") {
+        const json c = rank("TK100E06N1", "SiDR626LDP");
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "qg") == "pass");
+        CHECK(verdict_of(c, "qg_basis") == "");
     }
 }
