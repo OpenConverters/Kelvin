@@ -1599,6 +1599,25 @@ inline ConnectorPitchFit connector_pitch_fit(const json& original, const json& c
     return f;
 }
 
+// A surge impulse written "t1/t2" in microseconds (the SAS diode waveform strings, "8/20",
+// "10/1000"): {rise, decay to half}. nullopt for any other spelling, so nothing is read from a
+// string that does not state both times (ABT #3259).
+inline std::optional<std::pair<double, double>> impulse_times(const std::string& wf) {
+    const auto slash = wf.find('/');
+    if (slash == std::string::npos || slash == 0 || slash + 1 >= wf.size()) return std::nullopt;
+    auto number = [](const std::string& t) -> std::optional<double> {
+        if (t.empty() || t.find_first_not_of("0123456789.") != std::string::npos)
+            return std::nullopt;
+        char* end = nullptr;
+        const double v = std::strtod(t.c_str(), &end);
+        if (end != t.c_str() + t.size() || !(v > 0)) return std::nullopt;
+        return v;
+    };
+    const auto a = number(wf.substr(0, slash)), b = number(wf.substr(slash + 1));
+    if (!a || !b) return std::nullopt;
+    return std::make_pair(*a, *b);
+}
+
 // Score one candidate against the original. Returns a per-candidate JSON verdict.
 inline json score_candidate(const std::string& cat, const json& original, const json& cand,
                             const Options& opt) {
@@ -6389,6 +6408,29 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                            " — the original states " + fmt(*o, unit) + " " + at_wf(ow) +
                            "; confirm it from the datasheet before this swap");
                 return;
+            }
+            // Waveform dominance (Alf 2026-12-08, ABT #3259): a TVS's peak pulse rating only
+            // falls as the impulse lengthens, so a substitute whose rating at a SHORTER impulse
+            // (rise and decay times both no longer, one shorter: 8/20 against 10/1000) is
+            // already below the original's at the LONGER one is below it at the original's
+            // impulse too: an established FAIL. 15KP24A (369 A, 15 kW at 10/1000) was offered
+            // MMBZ27VUA-QX (4.5 A at 8/20) with the rating unverified. Every other mismatched
+            // or unstated waveform stays UNVERIFIED (2026-10-25 rule, below).
+            if (cap && ow != sw) {
+                const auto o_t = impulse_times(ow), s_t = impulse_times(sw);
+                if (o_t && s_t && s_t->first <= o_t->first && s_t->second <= o_t->second &&
+                    (s_t->first < o_t->first || s_t->second < o_t->second) && *s < *o) {
+                    params.push_back({{"name", key}, {"verdict", FAIL}});
+                    demote();
+                    penalty += opt.gate_weight * kVerdictFailPenalty;
+                    ++worse;
+                    notes.push_back(std::string(label) + " " + fmt(*s, unit) + " " + at_wf(sw) +
+                                    " against the original's " + fmt(*o, unit) + " " +
+                                    at_wf(ow) + " — already below it at a shorter impulse, and "
+                                    "a TVS rating only falls as the impulse lengthens: " +
+                                    consequence);
+                    return;
+                }
             }
             if (ow.empty() || sw.empty() || ow != sw) {
                 unverified(std::string(label) + " stated at different or unstated impulses (" +

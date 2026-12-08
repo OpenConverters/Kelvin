@@ -200,3 +200,46 @@ TEST_CASE("ABT #3166: a diode substitute with higher stated reverse leakage warn
         CHECK(has_note(c, "reverse leakage stated by the original only (100 uA)"));
     }
 }
+
+// ABT #3259. 15KP24A (Littelfuse-style 15 kW TVS) states 369 A / 15 kW at 10/1000 us; the Nexperia
+// MMBZ27VUA-QX states 4.5 A at 8/20 us. The 2026-10-25 rule left every mismatched waveform
+// UNVERIFIED, so the 4.5 A part came back with its peak pulse current 'unverified'. Alf
+// 2026-12-08: a TVS rating only falls as the impulse lengthens, so a rating at a SHORTER impulse
+// already below the original's at a LONGER one FAILS. Every other mismatch stays UNVERIFIED: the
+// reverse direction (the 369 A at 10/1000 offered for the 4.5 A at 8/20) proves nothing.
+TEST_CASE("ABT #3259: a peak pulse current below the original's at a shorter impulse fails",
+          "[qarlos-3259][crossref][diode]") {
+    const json rows = rows_by_key(
+        kelvin::build_diode_shard(fixture("qarlos_3259_tvs_waveform_dominance.ndjson")));
+    REQUIRE(rows.size() == 2);
+    json big, small;
+    for (const auto& [k, r] : rows.items()) {
+        if (r.at("mpn") == "15KP24A") big = r;
+        if (r.at("mpn") == "MMBZ27VUA-QX") small = r;
+    }
+    REQUIRE(big.is_object());
+    REQUIRE(small.is_object());
+    // The premise: 369 A at 10/1000 against 4.5 A at 8/20, as the records state.
+    REQUIRE(big.at("peak_pulse_current").get<double>() == 369.0);
+    REQUIRE(big.at("peak_pulse_current_waveform") == "10/1000");
+    REQUIRE(small.at("peak_pulse_current").get<double>() == 4.5);
+    REQUIRE(small.at("peak_pulse_current_waveform") == "8/20");
+    {
+        const json c = only_candidate(kelvin::crossref::cross_reference(
+            "diode", diode_spec(big), json::array({diode_spec(small)})));
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "peak_pulse_current") == "fail");
+        CHECK(has_note(c, "already below it at a shorter impulse"));
+        CHECK_FALSE(has_note(c, "peak pulse current stated at different or unstated impulses"));
+        CHECK(c.value("grade", "") != "drop_in");
+        CHECK(c.value("status", "") != "recommended");
+    }
+    {  // The reverse: a longer-impulse rating says nothing about the shorter one.
+        const json c = only_candidate(kelvin::crossref::cross_reference(
+            "diode", diode_spec(small), json::array({diode_spec(big)})));
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "peak_pulse_current") == "unverified");
+        CHECK(has_note(c, "peak pulse current stated at different or unstated impulses"));
+        CHECK_FALSE(has_note(c, "already below it at a shorter impulse"));
+    }
+}
