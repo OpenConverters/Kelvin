@@ -1720,6 +1720,10 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // accuracy it exists for (AVTX-13-E-40.000MHZ-E05, +/-0.5 ppm -> ECS-TXO-25CSMV-400-AN-TR,
     // no stability on record; Qarlos r20 28744158). 'upgrade' / 'equivalent' -> 'unknown'.
     bool timing_accuracy_unweighed = false;
+    // The RMS phase jitter the ORIGINAL states and the substitute's record does not (ABT #3243):
+    // the same rule as the accuracy above — note only, grade untouched, 'upgrade' / 'equivalent'
+    // -> 'unknown' (XLL736408.000000I came back 'equivalent' for the 125 fs AX7DAF1-408.0000T).
+    bool timing_jitter_unweighed = false;
     // A crystal's load capacitance stated by one record only (ABT #2656). CL is one of the
     // timing family's hard-gate specs (web/src/crossref.js hardKeys) — a crystal oscillates on
     // its marked frequency only AT its CL — so an unchecked CL takes the rule the other
@@ -4139,6 +4143,29 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                               "design's jitter budget, and that both figures are integrated over "
                               "the same band, from the datasheets",
                               *s_j * 1e15, *o_j * 1e15);
+                notes.push_back(buf);
+            }
+        }
+        // Stated by one record only (ABT #3243: AX7DAF1-408.0000T states 125 fs, XLL736408.000000I
+        // none, and the swap came back 'equivalent' with no word about jitter): UNVERIFIED, and
+        // the note names the figure that is on record. No cap, no demotion (R1).
+        if (cat == "timeBase" && spec.key == "rms_phase_jitter" && verdict == UNVERIFIED) {
+            const auto o_j = num(original, "rms_phase_jitter"), s_j = num(cand, "rms_phase_jitter");
+            char buf[320];
+            if (o_j && !s_j) {
+                std::snprintf(buf, sizeof buf,
+                              "the original's RMS phase jitter is %g fs; the substitute's record "
+                              "states none — whether it meets the design's jitter budget is "
+                              "unknown; confirm it from the datasheet",
+                              *o_j * 1e15);
+                notes.push_back(buf);
+                timing_jitter_unweighed = true;
+            } else if (s_j && !o_j) {
+                std::snprintf(buf, sizeof buf,
+                              "the substitute's RMS phase jitter is %g fs; the original's record "
+                              "states none — confirm the design's jitter budget from the "
+                              "datasheets",
+                              *s_j * 1e15);
                 notes.push_back(buf);
             }
         }
@@ -9154,7 +9181,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // "mixed", which already carries one.
     out["direction"] = (cand_retracted || ((direction_blind || field_retraction_blind || orig_retracted_blind || isat_basis_blind || surge_blind ||
                                             current_basis_blind || !magnetic_unweighed.empty() ||
-                                            magnetic_rated_absent || timing_accuracy_unweighed ||
+                                            magnetic_rated_absent || timing_accuracy_unweighed || timing_jitter_unweighed ||
                                             crystal_cl_unverified || capacitor_life_unweighed ||
                                             analog_electricals_unweighed) &&
                                            (dir == "upgrade" || dir == "equivalent")) ||

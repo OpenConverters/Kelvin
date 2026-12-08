@@ -190,3 +190,26 @@ TEST_CASE("ABT #3115: RMS phase jitter is compared, a higher figure WARNs with b
     CHECK(verdict_of(cand_of(t, "634L15623I2T"), "rms_phase_jitter") == "unverified");
 }
 
+// ABT #3243. AX7DAF1-408.0000T states 125 fs RMS phase jitter; XLL736408.000000I states none.
+// The swap came back 'equivalent' with no word about jitter. Now the jitter row is UNVERIFIED,
+// a note names the original's figure, and the direction is 'unknown' (the timing rule for an
+// accuracy figure the original states and the substitute does not). No cap (R1).
+TEST_CASE("ABT #3243: an RMS phase jitter stated by the original only is disclosed",
+          "[qarlos-3243][crossref][timing]") {
+    const json rows = rows_by_mpn(
+        kelvin::build_timing_shard(fixture("qarlos_3243_timing_jitter_one_side.ndjson")));
+    REQUIRE(rows.size() == 2);
+    REQUIRE(rows.at("AX7DAF1-408.0000T").at("rms_phase_jitter").get<double>() == 1.25e-13);
+    REQUIRE(rows.at("XLL736408.000000I").at("rms_phase_jitter").is_null());
+
+    const json r = kelvin::crossref::cross_reference(
+        "timeBase", timing_spec(rows.at("AX7DAF1-408.0000T")),
+        json::array({timing_spec(rows.at("XLL736408.000000I"))}));
+    const json& c = cand_of(r, "XLL736408.000000I");
+    INFO(c.dump(1));
+    CHECK(verdict_of(c, "rms_phase_jitter") == "unverified");
+    CHECK(has_note(c, "the original's RMS phase jitter is 125 fs; the substitute's record states "
+                      "none"));
+    CHECK(c.value("direction", "") == "unknown");
+}
+
