@@ -161,6 +161,7 @@ if (KELVIN_BUILD_TESTS AND NOT EMSCRIPTEN AND KELVIN_TOP)
         tests/test_qarlos_r40_magnetic.cpp
         tests/test_qarlos_r40.cpp
         tests/test_qarlos_r40_case.cpp
+        tests/test_qarlos_r40_capacitor.cpp
         tests/test_orderable_codes.cpp
         tests/test_curve_families_price_breaks.cpp
         tests/test_qarlos_r40_connector.cpp

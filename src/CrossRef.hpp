@@ -1648,6 +1648,19 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // FIRST, because every closer-rated part was a smaller body (footprint WARN, a larger
     // penalty). A penalty orders otherwise equal parts; it is not a sort tier. The same
     // holds for the no-physical-data note below (RN73H2ETTD8763F50: 2nd of 5).
+    //
+    // A capacitor's note claims a bigger body only when the records establish one (ABT #3080,
+    // #3097, #3131; the batch's R4 rule, "a note only states what the records support"):
+    // GRM2195C1H123JA01D (0805, 2.0 x 1.25 mm) for 0805Y0160123JCR, B32642B1153J000 (18 x 6 x
+    // 11 mm) for FKP1G021504C00JJ00 (18 x 6 x 12.5 mm) and PFR5151J400J11L4BULK for
+    // FKP2D001501D00KSC9 (both 7.2 x 4.5 x 6 mm) were all told "a bigger body ... likely". The
+    // note is written here with the cost claim only, and the body claim is added once the
+    // physical-fit block has compared the bodies (capacitor_body_bigger, below): a land that
+    // overflows the original's (footprint tier one_size_larger / overflows) or a taller body
+    // (height_fit taller / much_taller). A body the records show to be no larger, or one they
+    // cannot compare, gets no body claim.
+    std::vector<std::pair<std::string, std::string>> capacitor_over_rating_notes;
+    bool capacitor_body_bigger = false;
     auto gross_over_rating = [&](const std::string& key, std::optional<double> o,
                                  std::optional<double> s) {
         if (!o || !s || !(*o > 0) || !(*s > kGrossOverRatingFactor * *o)) return;
@@ -1677,9 +1690,10 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         // A capacitor's capacitance is its stated, compared primary value (the value row), so
         // a higher voltage rating promises no "more capacitance" there (ABT #2782 / #2785:
         // C0805X220M3HAC7800, 22 pF against a 22 pF 1500 V DK11XEA220K86HAH01).
-        const char* likely = key == "power_rating" || cat == "capacitor"
-                                 ? "a bigger body and higher cost are likely"
-                                 : "a bigger body, higher cost and more capacitance are likely";
+        const char* likely = cat == "capacitor"        ? "higher cost is likely"
+                             : key == "power_rating" ? "a bigger body and higher cost are likely"
+                                                     : "a bigger body, higher cost and more "
+                                                       "capacitance are likely";
         char b[320];
         std::snprintf(b, sizeof b,
                       "%s %g %s is %.3gx the original's %g %s — far above what the original is "
@@ -1688,6 +1702,18 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                       it->second.first, *s, it->second.second, *s / *o, *o, it->second.second,
                       kGrossOverRatingFactor, likely);
         notes.push_back(b);
+        if (cat == "capacitor") {
+            char w[320];
+            std::snprintf(w, sizeof w,
+                          "%s %g %s is %.3gx the original's %g %s — far above what the original "
+                          "is rated for (more than %gx): a bigger body and higher cost are "
+                          "likely (the recorded body is bigger than the original's: see the "
+                          "footprint / height rows); a ranking penalty, so it ranks after an "
+                          "otherwise equal closer-rated part",
+                          it->second.first, *s, it->second.second, *s / *o, *o,
+                          it->second.second, kGrossOverRatingFactor);
+            capacitor_over_rating_notes.emplace_back(b, w);
+        }
     };
     // Direction bookkeeping: on each directional parameter we could compare,
     // did the substitute come out strictly ahead of the original, or behind?
@@ -8062,6 +8088,15 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             }
         }
         HeightFit hfit = height_fit(o_dims, s_dims);
+        // ABT #3080 / #3097 / #3131: the over-voltage note's body claim (gross_over_rating)
+        // holds only for a body the records show to be bigger: a land past the original's
+        // (the footprint tier's own tolerance) or a taller body (height_fit's bands).
+        if (cat == "capacitor") {
+            const FootprintTier body_tier = footprint_tier(o_dims, s_dims);
+            capacitor_body_bigger = hfit == HeightFit::Taller || hfit == HeightFit::MuchTaller ||
+                                    body_tier == FootprintTier::OneSizeLarger ||
+                                    body_tier == FootprintTier::Overflows;
+        }
         // A magnetic is verified ONLY from its drawing (see dims_of), and its height is the
         // axis that varies most across one footprint: a 2.5 x 2.0 mm body ships 1.0 to 1.2 mm
         // tall. The original stating a height and the substitute's record stating none left
@@ -9043,6 +9078,12 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                         "is capped below drop_in; confirm it from both datasheets before this "
                         "swap");
     }
+    // ABT #3080 / #3097 / #3131: a capacitor's over-voltage note gains its body claim only now
+    // that the bodies were compared (capacitor_body_bigger, set in the physical-fit block).
+    if (capacitor_body_bigger)
+        for (const auto& [plain, with_body] : capacitor_over_rating_notes)
+            for (auto& n : notes)
+                if (n == plain) n = with_body;
     out["status"] = status;
     out["penalty"] = penalty;
     out["params"] = params;

@@ -1,0 +1,179 @@
+// Capacitor cross-reference fixes from the Qarlos audit, rounds 40-42 (Kelvin v27 49e5758, TAS
+// 5bcf4c5 shards 2026-12-06). Every case runs on REAL catalogue records, copied verbatim from
+// the 2026-12-03 refresh public data into tests/fixtures/qarlos_r40_*.ndjson: extracted into a
+// shard, written and read back (the shard format), browsed with curves (the row the web
+// receives), turned into the ranker spec the way web/src/crossref.js builds it, and ranked.
+#include <filesystem>
+#include <map>
+#include <string>
+
+#include <unistd.h>
+
+#include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+
+#include "Browse.hpp"
+#include "CrossRef.hpp"
+#include "Index.hpp"
+
+using nlohmann::json;
+
+namespace {
+std::string fixture_path(const std::string& f) {
+    return std::string(KELVIN_TEST_DIR) + "/fixtures/" + f;
+}
+std::string tmp_path(const std::string& f) {
+    return (std::filesystem::temp_directory_path() /
+            (std::to_string(static_cast<long>(::getpid())) + "_" + f))
+        .string();
+}
+
+json nz(const json& v) { return v.is_number() && v.get<double>() > 0 ? v : json(nullptr); }
+json raw(const json& r, const char* k) {
+    return r.contains(k) && !r[k].is_null() ? r[k] : json(nullptr);
+}
+json num_at(const json& r, const char* k) { return r.contains(k) ? nz(r[k]) : json(nullptr); }
+json str_or_null(const json& r, const char* k) {
+    const std::string v = r.contains(k) && r[k].is_string() ? r[k].get<std::string>() : "";
+    return v.empty() ? json(nullptr) : json(v);
+}
+
+// web/src/crossref.js base().
+json base(const json& r) {
+    json s;
+    s["mpn"] = r.at("mpn");
+    s["length_m"] = num_at(r, "lengthM");
+    s["width_m"] = num_at(r, "widthM");
+    s["height_m"] = num_at(r, "heightM");
+    s["case_code"] = r.value("caseCode", "");
+    s["mount"] = r.value("mount", "");
+    s["lead_pitch_m"] = num_at(r, "leadPitchM");
+    s["is_production"] = raw(r, "is_production");
+    s["lifecycle_status"] = raw(r, "lifecycleStatus");
+    s["provenance_retracted"] = r.value("provenanceRetracted", false);
+    s["provenance_inferred_only"] = r.value("provenanceInferredOnly", false);
+    s["retracted_fields"] = r.contains("provenanceRetractedFields") &&
+                                    r["provenanceRetractedFields"].is_array()
+                                ? r["provenanceRetractedFields"]
+                                : json::array();
+    s["retraction_reason"] = r.value("provenanceRetractionReason", "");
+    s["box_axes_ambiguous"] = r.value("boxAxesAmbiguous", false);
+    return s;
+}
+
+// web/src/crossref.js XREF capacitor spec().
+json capacitor_spec(const json& r) {
+    json s = base(r);
+    s["value_si"] = num_at(r, "capacitance");
+    s["voltage"] = num_at(r, "v_rated");
+    s["esr"] = num_at(r, "esr");
+    s["ripple_current"] = num_at(r, "ripple_current_rms");
+    s["technology"] = r.value("technology", "");
+    s["dielectric_code"] = r.value("dielectric_code", "");
+    s["family"] = r.value("family", "");
+    s["voltage_ac"] = num_at(r, "v_rated_ac");
+    s["esr_frequency"] = num_at(r, "esr_frequency");
+    s["temp_min_C"] = raw(r, "temp_min_c");
+    s["temp_max_C"] = raw(r, "temp_max_c");
+    s["ripple_current_frequency"] = num_at(r, "ripple_current_frequency");
+    s["ripple_current_temperature"] = raw(r, "ripple_current_temperature");
+    s["safety_class"] = str_or_null(r, "safety_class");
+    for (const char* k : {"esr_curve", "impedance_curve", "capacitance_frequency_curve",
+                          "esl_curve", "capacitance_bias_curve", "ripple_f_curve",
+                          "ripple_t_curve"})
+        s[k] = raw(r, k);
+    s["esr_from_curve"] = r.value("esr_from_curve", false);
+    s["capacitance_min"] = num_at(r, "capacitance_min");
+    s["capacitance_max"] = num_at(r, "capacitance_max");
+    s["lead_form"] = str_or_null(r, "lead_form");
+    s["qualified_spec"] = str_or_null(r, "qualified_spec");
+    s["qualified_grade"] = str_or_null(r, "qualified_grade");
+    s["qualified_failure_rate"] = raw(r, "qualified_failure_rate");
+    s["height_max"] = num_at(r, "height_max");
+    s["endurance_h"] = num_at(r, "lifetime_endurance");
+    s["dissipation_factor"] = num_at(r, "dissipation_factor");
+    s["dissipation_factor_frequency"] = num_at(r, "dissipation_factor_frequency");
+    return s;
+}
+
+// mpn -> browse row (with curves), from a shard written to disk and read back.
+std::map<std::string, json> capacitor_rows(const std::string& fixture) {
+    const std::string out = tmp_path("kelvin_test_r40_" + fixture + ".kidx");
+    kelvin::write_shard(out, kelvin::build_capacitor_shard(fixture_path(fixture)));
+    const auto sh = kelvin::read_capacitor_shard(out);
+    std::map<std::string, json> m;
+    const json b = kelvin::browse::browse_rows(sh, json{{"limit", 200}, {"curves", true}});
+    for (const auto& r : b.at("rows")) m[r.at("mpn").get<std::string>()] = r;
+    std::filesystem::remove(out);
+    return m;
+}
+const json& row(const std::map<std::string, json>& rows, const std::string& mpn) {
+    auto it = rows.find(mpn);
+    if (it == rows.end()) throw std::runtime_error("fixture row missing: " + mpn);
+    return it->second;
+}
+const json& only_cand(const json& result, const std::string& mpn) {
+    for (const auto& c : result.at("candidates"))
+        if (c.value("mpn", "") == mpn) return c;
+    throw std::runtime_error("candidate missing: " + mpn);
+}
+std::string verdict_of(const json& c, const std::string& name) {
+    for (const auto& p : c.at("params"))
+        if (p.value("name", "") == name) return p.value("verdict", "");
+    return "";
+}
+bool has_note(const json& c, const std::string& needle) {
+    if (!c.contains("notes") || !c["notes"].is_array()) return false;
+    for (const auto& n : c["notes"])
+        if (n.get<std::string>().find(needle) != std::string::npos) return true;
+    return false;
+}
+std::string notes_of(const json& c) { return c.contains("notes") ? c["notes"].dump(1) : ""; }
+json rank_pair(const std::map<std::string, json>& rows, const std::string& o,
+               const std::string& s) {
+    return kelvin::crossref::cross_reference("capacitor", capacitor_spec(row(rows, o)),
+                                             json::array({capacitor_spec(row(rows, s))}));
+}
+}  // namespace
+
+// ABT #3080 / #3097 / #3131: the gross over-voltage note told "a bigger body and higher cost are
+// likely" for substitutes whose recorded body is the same size as the original's or smaller.
+// The note claims a bigger body only when the records establish one.
+TEST_CASE("ABT #3080: the over-voltage note claims no bigger body the records contradict",
+          "[qarlos][crossref][capacitor][r40][abt3080]") {
+    const auto rows = capacitor_rows("qarlos_r40_capacitor_over_voltage_body.ndjson");
+    // 0805Y0160123JCR (0805, 2.0 x 1.25 mm, 16 V) -> GRM2195C1H123JA01D (0805, 2.0 x 1.25 mm,
+    // 50 V): ABT #3080. FKP1G021504C00JJ00 (18 x 6 x 12.5 mm, 400 V) -> B32642B1153J000
+    // (18 x 6 x 11 mm, 1600 V): ABT #3097. FKP2D001501D00KSC9 -> PFR5151J400J11L4BULK (both
+    // 7.2 x 4.5 x 6 mm; 100 V -> 400 V): ABT #3131.
+    for (const auto& [o, s] :
+         {std::pair<const char*, const char*>{"0805Y0160123JCR", "GRM2195C1H123JA01D"},
+          {"FKP1G021504C00JJ00", "B32642B1153J000"},
+          {"FKP2D001501D00KSC9", "PFR5151J400J11L4BULK"}}) {
+        const json r = rank_pair(rows, o, s);
+        const json& c = only_cand(r, s);
+        INFO(o << " -> " << s << " " << notes_of(c));
+        // Premise: the gross over-rating note fires, and the land is no larger.
+        REQUIRE(has_note(c, "far above what the original is rated for"));
+        REQUIRE(c.value("footprint", "") == "fits");
+        CHECK(verdict_of(c, "height") != "warn");
+        CHECK(verdict_of(c, "height") != "fail");
+        CHECK_FALSE(has_note(c, "bigger body"));
+        CHECK(has_note(c, "higher cost is likely"));
+    }
+}
+
+// The other side of the same rule: a body the records show to be TALLER keeps the claim. Real
+// records from the ABT #2782 fixture: C1210X123F5JAC7800 (1210, 0.78 mm thick, 50 V) ->
+// C3225C0G3A123J250AC (1210, 2.5 mm tall, 1000 V).
+TEST_CASE("ABT #3080: the over-voltage note keeps the body claim for a body on record as bigger",
+          "[qarlos][crossref][capacitor][r40][abt3080]") {
+    const auto rows = capacitor_rows("qarlos_2782_capacitor_over_voltage.ndjson");
+    const json r = rank_pair(rows, "C1210X123F5JAC7800", "C3225C0G3A123J250AC");
+    const json& c = only_cand(r, "C3225C0G3A123J250AC");
+    INFO(notes_of(c));
+    REQUIRE(has_note(c, "far above what the original is rated for"));
+    REQUIRE(c.value("height_fit", "") != "fits");
+    CHECK(has_note(c, "the recorded body is bigger than the original's"));
+}
+
