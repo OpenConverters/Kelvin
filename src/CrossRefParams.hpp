@@ -1323,6 +1323,7 @@ inline std::string param_label(const std::string& key) {
         {"impedance_100mhz", "impedance at 100 MHz"},
         {"impedance_peak", "peak impedance"},
         {"impedance_peak_freq", "peak impedance frequency"},
+        {"impedance_spot", "impedance at the original's rated frequency"},
         {"positions", "position count"},
         {"channels", "channel count"},
         {"rated_current_A", "rated current"},

@@ -234,6 +234,10 @@ constexpr char kCurveMagic[8] = {'K', 'E', 'L', 'V', 'C', 'R', 'V', '\1'};
 // familyDetails.levels; ABT #3101), in the same unreleased v29 revision.
 // v29 also carries a board-to-board connector's mated stack height (ConnectorRow.stack_height;
 // CONAS familyDetails.stackHeight; ABT #3102), in the same unreleased v29 revision.
+// v29 also carries a magnetic's |Z| rating stated at one frequency away from 100 MHz
+// (MagneticRow.impedance_spot / impedance_spot_freq; owner 2026-12-08, ABT #3077), in the same
+// unreleased v29 revision, and its stated part.automotive (MagneticRow.automotive, tri-state;
+// ABT #3199).
 constexpr uint32_t kFormatVersion = 29;
 
 // Identity of the code that produces rows, so a cached shard can be recognised as
@@ -693,6 +697,8 @@ void row_io(Ar& ar, MagneticRow& r) {
     ar.dbl(r.cable_max_diameter);          // v22 (cable cores, owner 2026-11-14)
     ar.dbl(r.number_turns);                // v22
     ar.str(r.shielded);                    // v26 (part.shielded, tri-state)
+    ar.dbl(r.impedance_spot);       // v29 (owner 2026-12-08, ABT #3077: |Z| at one frequency)
+    ar.dbl(r.impedance_spot_freq);  // v29
     ar.boolean(r.is_production);
 }
 

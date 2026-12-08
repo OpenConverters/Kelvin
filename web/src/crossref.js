@@ -769,6 +769,11 @@ const MAGNETIC_CURVE_KEYS = ['impedance_curve', 'resistance_curve', 'reactance_c
 export function magneticCurves(r) {
   const out = {}
   for (const k of MAGNETIC_CURVE_KEYS) out[k] = r[k] ?? null
+  // v29 (owner 2026-12-08, ABT #3077): a |Z| rating stated at ONE frequency away from 100 MHz
+  // (742792901: 2900 ohm at 90 MHz) — no curve of its own, so the ranker reads the
+  // substitute's |Z|(f) curve at that frequency. null = no such rating.
+  out.impedance_spot = nz(r.impedance_spot)
+  out.impedance_spot_freq = nz(r.impedance_spot_freq)
   return out
 }
 

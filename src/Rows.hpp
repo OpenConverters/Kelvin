@@ -940,6 +940,13 @@ struct MagneticRow : RowBase {
     double impedance_100mhz = kNaN();     // ohm
     double impedance_peak = kNaN();       // ohm
     double impedance_peak_freq = kNaN();  // Hz
+    // v29 (owner 2026-12-08, ABT #3077): a |Z| rating the record states at ONE frequency away
+    // from 100 MHz (its impedancePoints hold a single sample, more than 5 MHz from it; the
+    // common-mode one on a CMC). 742792901 states only 2900 ohm at 90 MHz, which no reading
+    // above carries. The ranker reads the substitute's |Z|(f) curve at that frequency. NaN =
+    // no such rating.
+    double impedance_spot = kNaN();       // ohm
+    double impedance_spot_freq = kNaN();  // Hz
     // A common-mode choke's differential-mode readings (v22, owner 2026-11-14): the same three
     // readings off its DM |Z|(f) curve (differentialModeImpedancePoints, or the impedancePoints
     // tagged winding "differential"); the three above are then its common-mode readings.

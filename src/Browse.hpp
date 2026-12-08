@@ -300,6 +300,8 @@ inline const FieldTable<MagneticRow>& fields<MagneticRow>() {
          {"impedance_100mhz", &MagneticRow::impedance_100mhz},
          {"impedance_peak", &MagneticRow::impedance_peak},
          {"impedance_peak_freq", &MagneticRow::impedance_peak_freq},
+         {"impedance_spot", &MagneticRow::impedance_spot},            // v29 (ABT #3077)
+         {"impedance_spot_freq", &MagneticRow::impedance_spot_freq},  // v29
          {"dm_impedance_100mhz", &MagneticRow::dm_impedance_100mhz},
          {"dm_impedance_peak", &MagneticRow::dm_impedance_peak},
          {"dm_impedance_peak_freq", &MagneticRow::dm_impedance_peak_freq},

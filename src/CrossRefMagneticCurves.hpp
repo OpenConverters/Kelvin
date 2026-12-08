@@ -650,9 +650,81 @@ inline RatedBasis rated_at_common_rise(const nlohmann::json& orig, const nlohman
     return b;
 }
 
+// ── |Z| rated at one frequency away from 100 MHz (owner 2026-12-08, ABT #3077) ───────────
+// The original states its |Z| at a single frequency that is not the 100 MHz test point
+// (impedance_spot / impedance_spot_freq; 742792901: 2900 ohm at 90 MHz), so neither the 100 MHz
+// row nor a curve-vs-curve comparison carried it and the rating was dropped. Rule: the
+// substitute's measured |Z|(f) curve (the same curve the |Z|(f) row reads, impedance_magnitude)
+// is read at that frequency, log-log between the two samples that bracket it as the curve
+// code reads every |Z| curve, never extrapolated; a substitute stating its own rating at that
+// same frequency is compared on that stated figure instead (the datasheet decides, ABT
+// #3127). Judged with the bead impedance table bands every |Z|(f) row uses (PASS >= 0.85x,
+// WARN >= 0.8x, FAIL below). No curve, or the frequency outside the substitute's measured
+// range -> UNVERIFIED with a note naming the frequency (no cap). A CMC's rating is common-mode
+// and is read only on a common-mode curve.
+inline std::optional<Result> compare_spot_impedance(const nlohmann::json& orig,
+                                                    const nlohmann::json& sub) {
+    const auto oz = detail::jnum(orig, "impedance_spot"),
+               of = detail::jnum(orig, "impedance_spot_freq");
+    if (!oz || !of || !(*oz > 0) || !(*of > 0)) return std::nullopt;
+    Result r;
+    r.name = "impedance_spot";
+    const ParamSpec spec = impedance_spec("impedance_spot");
+    r.dir = spec.dir;
+    const std::string at = fmt(*oz, "ohm") + " at " + fmt(*of, "Hz");
+    const bool o_cm = is_cmc(orig), s_cm = is_cmc(sub);
+    std::optional<double> sv;
+    std::string how;
+    // The substitute STATES its own rating at the same frequency (in the same mode): that
+    // figure decides, as a stated Isat at a shared criterion does (ABT #3127).
+    const auto sz = detail::jnum(sub, "impedance_spot"), sf = detail::jnum(sub, "impedance_spot_freq");
+    if (sz && sf && *sf == *of && o_cm == s_cm) {
+        sv = sz;
+        how = "stated by the substitute at the same frequency";
+    } else {
+        std::string sm;
+        const auto sc = read_curve(sub, "impedance_curve", &sm);
+        // The mode the original's rating is in: common on a CMC, unstated otherwise.
+        const std::string om = o_cm ? "common" : "";
+        if (sc && sm != om) {
+            r.note = "the original's |Z| rating (" + at + ") was not compared: the substitute's "
+                     "|Z|(f) curve was measured in a different winding mode";
+            return r;
+        }
+        const auto curve = (sc || (!o_cm && !s_cm)) ? impedance_magnitude(sub, "impedance_curve")
+                                                     : std::nullopt;
+        if (!curve) {
+            r.note = "the original's |Z| is rated " + at + "; the substitute's record states no "
+                     "|Z|(f) curve to read at " + fmt(*of, "Hz") +
+                     ", so its |Z| there is UNVERIFIED — confirm it from the datasheet";
+            return r;
+        }
+        sv = curve_at(*curve, *of, Interp::LogLog);
+        if (!sv) {
+            r.note = "the original's |Z| rating (" + at + ") was not compared: " + fmt(*of, "Hz") +
+                     " lies outside the substitute's measured |Z|(f) curve (" +
+                     fmt(curve->x.front(), "Hz") + "-" + fmt(curve->x.back(), "Hz") +
+                     ") — nothing is extrapolated";
+            return r;
+        }
+        how = "read on the substitute's |Z|(f) curve";
+    }
+    const ParamOutcome v = compare_numeric(spec, oz, sv);
+    r.verdict = v.verdict;
+    r.warn_depth = v.warn_depth;
+    r.orig_y = oz;
+    r.sub_y = sv;
+    r.note = "|Z| at the original's rated frequency " + fmt(*of, "Hz") + ": substitute " +
+             fmt(*sv, "ohm") + " (" + how + ", " +
+             "the chip-bead impedance spec, PASS >= 0.85x, WARN >= 0.8x) vs original " +
+             fmt(*oz, "ohm");
+    return r;
+}
+
 // Every curve both records carry, compared (see the header comment).
 inline std::vector<Result> compare_all(const nlohmann::json& orig, const nlohmann::json& sub) {
     std::vector<Result> out;
+    if (auto z = compare_spot_impedance(orig, sub)) out.push_back(std::move(*z));
     for (const Def& d : defs()) {
         std::string om, sm;
         const auto o = read_curve(orig, d.key, &om), s = read_curve(sub, d.key, &sm);

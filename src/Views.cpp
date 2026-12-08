@@ -1576,6 +1576,10 @@ int unstate_retracted_ratings(MagneticRow& r) {
         r.impedance_100mhz = r.impedance_peak = r.impedance_peak_freq = kNaN();
         ++n;
     }
+    if (present(r.impedance_spot) && field_retracted(r, "electrical.impedancePoints")) {
+        r.impedance_spot = r.impedance_spot_freq = kNaN();
+        ++n;
+    }
     for (auto [path, c] : {std::pair{"electrical.resistancePoints", &r.curves.mut().r_curve},
                            std::pair{"electrical.reactancePoints", &r.curves.mut().x_curve},
                            std::pair{"electrical.impedancePoints", &r.curves.mut().z_curve}})
@@ -2920,6 +2924,12 @@ std::optional<MagneticRow> extract_magnetic(const json& env) {
                                                              : ImpedanceMode::Untagged);
             impedance_readings(cm, r.impedance_100mhz, r.impedance_peak, r.impedance_peak_freq);
             store_curve(cm, r.curves.mut().z_curve);
+            // One sample away from 100 MHz is a rating at that frequency (ABT #3077): neither
+            // a 100 MHz reading nor a curve, so it is carried as stated.
+            if (cm.size() == 1 && !present(r.impedance_100mhz)) {
+                r.impedance_spot = cm.front().second;
+                r.impedance_spot_freq = cm.front().first;
+            }
             if (cmc) {
                 // differentialModeImpedancePoints is the schema's own DM field; the tagged
                 // points are read only when it is absent (every record that states both states

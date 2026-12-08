@@ -165,3 +165,83 @@ TEST_CASE("ABT #3127: a stated Isat at the original's criterion decides over the
     CHECK_FALSE(has_note(*c, "stated criterion on the substitute's L(I) curve"));
 }
 
+// ── ABT #3077: a |Z| rating at a non-standard frequency ─────────────────────────────────
+// Wurth 742792901 states only 2900 ohm at 90 MHz (one impedancePoints sample), which no row
+// reading carried. Owner 2026-12-08: read the substitute's |Z|(f) curve at that frequency
+// (interpolated as the curve code reads, never extrapolated); no curve -> UNVERIFIED with a
+// note naming the frequency. Every substitute here passes DCR (<= 1.3x 9 mOhm) and rated current
+// (>= 0.9x 10 A), so none is rejected early and the 90 MHz row is reached: TDK
+// MPZ2520SPH070AT000 (R / X sweeps to 3 GHz, about 7 ohm at 90 MHz, FAIL), Murata BLM31SN500SH1
+// (|Z| sweep to 3 GHz, about 51 ohm at 90 MHz, FAIL), Wurth 742792903 (R sweep ends at 38.2 MHz:
+// not extrapolated, UNVERIFIED), Bourns MH3261-300T (one sample at 100 MHz, no curve:
+// UNVERIFIED), and 742792901 itself (its own rating, stated at the same frequency: PASS). No
+// catalogue bead passing DCR and rated current reads >= 0.85x 2900 ohm at 90 MHz on a curve
+// (public-data refresh-1203), so there is no curve-read PASS case.
+TEST_CASE("ABT #3077: a |Z| rated at 90 MHz is read on the substitute's curve there",
+          "[qarlos-3077][crossref][chipBead]") {
+    const json rows = rows_by_mpn(
+        kelvin::build_magnetic_shard(fixture("qarlos_3077_bead_spot_impedance.ndjson")));
+    REQUIRE(rows.size() == 5);
+    // Extraction: the single sample away from 100 MHz is carried as stated.
+    const json& o_row = rows.at("742792901");
+    REQUIRE(o_row.at("impedance_spot") == 2900.0);
+    REQUIRE(o_row.at("impedance_spot_freq") == 90e6);
+    REQUIRE(o_row.at("impedance_100mhz").is_null());
+    // A sample at 100 MHz stays the 100 MHz reading, not a spot rating.
+    CHECK(rows.at("MH3261-300T").at("impedance_spot").is_null());
+    CHECK(rows.at("MH3261-300T").at("impedance_100mhz") == 30.0);
+
+    const json orig = bead_spec(o_row);
+    json subs = json::array();
+    for (const char* m : {"MPZ2520SPH070AT000", "BLM31SN500SH1", "742792903", "MH3261-300T",
+                          "742792901"})
+        subs.push_back(bead_spec(rows.at(m)));
+    kelvin::crossref::Options opt;
+    opt.max_results = 10;
+    const json r = kelvin::crossref::cross_reference("chipBead", orig, subs, opt);
+    INFO(r.dump(1));
+    auto v = [&](const char* m) {
+        const json* c = cand(r, m);
+        REQUIRE(c != nullptr);
+        return verdict_of(*c, "impedance_spot");
+    };
+    // Premise: none is rejected early, every DCR and rated current passes.
+    for (const char* m : {"MPZ2520SPH070AT000", "BLM31SN500SH1", "742792903", "MH3261-300T"}) {
+        const json* c = cand(r, m);
+        REQUIRE(c != nullptr);
+        CHECK(verdict_of(*c, "dcr") == "pass");
+        CHECK(verdict_of(*c, "rated_current") == "pass");
+    }
+    CHECK(v("MPZ2520SPH070AT000") == "fail");
+    CHECK(v("BLM31SN500SH1") == "fail");
+    CHECK(v("742792903") == "unverified");
+    CHECK(v("MH3261-300T") == "unverified");
+    CHECK(v("742792901") == "pass");
+    CHECK(has_note(*cand(r, "BLM31SN500SH1"), "read on the substitute's |Z|(f) curve"));
+    CHECK(has_note(*cand(r, "742792903"), "nothing is extrapolated"));
+    CHECK(has_note(*cand(r, "MH3261-300T"), "90 MHz"));
+}
+
+// ABT #3077, a curve-read PASS (Alf 2026-12-08): Abracon ACML-0805-122-T states only 1200 ohm
+// at 50 MHz (0.5 ohm, 0.2 A). Murata BLM21HE472BH1 (0.4 ohm, 0.85 A: DCR and rated current
+// pass) states a 401-point |Z| sweep, which reads about 4.3 kohm at 50 MHz: PASS, read on its
+// curve. Both records verbatim from public-data refresh-1203.
+TEST_CASE("ABT #3077: a |Z| rated at 50 MHz passes when the substitute's curve reads above it",
+          "[qarlos-3077][crossref][chipBead]") {
+    const json rows = rows_by_mpn(
+        kelvin::build_magnetic_shard(fixture("qarlos_3077_bead_spot_curve_pass.ndjson")));
+    REQUIRE(rows.size() == 2);
+    const json& o_row = rows.at("ACML-0805-122-T");
+    REQUIRE(o_row.at("impedance_spot") == 1200.0);
+    REQUIRE(o_row.at("impedance_spot_freq") == 50e6);
+    const json r = kelvin::crossref::cross_reference(
+        "chipBead", bead_spec(o_row), json::array({bead_spec(rows.at("BLM21HE472BH1"))}));
+    INFO(r.dump(1));
+    const json* c = cand(r, "BLM21HE472BH1");
+    REQUIRE(c != nullptr);
+    CHECK(verdict_of(*c, "dcr") == "pass");
+    CHECK(verdict_of(*c, "rated_current") == "pass");
+    CHECK(verdict_of(*c, "impedance_spot") == "pass");
+    CHECK(has_note(*c, "read on the substitute's |Z|(f) curve"));
+}
+
