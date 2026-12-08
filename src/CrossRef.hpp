@@ -383,6 +383,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "ic") return {"electrical.collectorCurrent"};
         if (name == "hfe_min") return {"electrical.dcCurrentGain"};
         if (name == "transition_frequency") return {"electrical.transitionFrequency"};
+        if (name == "vcbo") return {"electrical.collectorBaseVoltage"};
         if (name == "power_dissipation") return {"electrical.powerDissipation"};
         if (name == "vce_sat" || name == "vce_sat_basis") return {"electrical.saturationVoltage"};
         if (name == "tj_max") return {"thermal.junctionTemperatureMax"};
@@ -5670,6 +5671,36 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                               "substitute's record states none",
                               *o_p);
                 notes.push_back(std::string(b) + " — confirm it from the datasheet");
+            }
+        }
+        // A BJT's collector-base voltage rating V_CBO (vcbo in kBjt; ABT #3093, rule R1
+        // 2026-12-08). A WARN is already counted worse and penalised by the table loop; name
+        // both ratings. One stated by one record only is UNVERIFIED and noted, naming the side
+        // that states it; no demotion and no cap. Neither stated: no row, nothing said.
+        if (cat == "bjt") {
+            const auto o_v = num(original, "vcbo"), s_v = num(cand, "vcbo");
+            const std::string v = verdict_of("vcbo");
+            char b[240];
+            if ((v == WARN || v == FAIL) && o_v && s_v) {
+                std::snprintf(b, sizeof b,
+                              "lower collector-base voltage rating (Vcbo): %g V against the "
+                              "original's %g V",
+                              *s_v, *o_v);
+                notes.push_back(std::string(b) +
+                                " — check the reverse collector-base voltage the circuit applies "
+                                "(an inductive or emitter-open base drive) against it");
+            } else if (v == UNVERIFIED && (o_v || s_v)) {
+                if (o_v)
+                    std::snprintf(b, sizeof b,
+                                  "the original's collector-base voltage rating (Vcbo) is %g V; "
+                                  "the substitute's record states none",
+                                  *o_v);
+                else
+                    std::snprintf(b, sizeof b,
+                                  "collector-base voltage rating (Vcbo) stated by the substitute "
+                                  "only (%g V); the original's record states none",
+                                  *s_v);
+                notes.push_back(std::string(b) + " — confirm it from the datasheets");
             }
         }
     }

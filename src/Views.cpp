@@ -2307,6 +2307,10 @@ std::optional<BjtRow> extract_bjt(const json& env) {
     // The stated qualification (v27, ABT #2990), verbatim; "" = not stated (the ranker reads that
     // as an UNKNOWN grade, never commercial), as for the MOSFET / diode / analog rows.
     r.qualification = get_str(*refs->part, "qualification").value_or("");
+    // V_CBO, V (v27, ABT #3093), a magnitude like Vceo (a PNP's may be stated negative).
+    // Unstated stays NaN: unknown, never 0.
+    if (auto vcbo = rating_magnitude(get_num(*refs->elec, "collectorBaseVoltage"), pnp); pos(vcbo))
+        r.vcbo_rated = *vcbo;
     // fT, Hz (v24). Unstated stays NaN: unknown, never 0.
     if (auto ft = get_num(*refs->elec, "transitionFrequency"); ft && *ft > 0)
         r.transition_frequency = *ft;

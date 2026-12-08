@@ -848,6 +848,11 @@ struct BjtRow : RowBase {
     // (AEC-Q101)") took onsemi MMBTA06LT1G (no qualification on record) as a clean drop-in with
     // no automotive-grade word. 95 of 6,419 BJT records state it (2026-12-05).
     std::string qualification;
+    // v27 (ABT #3093): the collector-base voltage rating V_CBO, SAS bjt.json
+    // electrical.collectorBaseVoltage, a magnitude like vceo_rated. NaN when unstated (unknown,
+    // never 0). Not carried, Central 2N3020 (V_CBO 140 V) took onsemi BC63916-D27Z (100 V) with
+    // nothing said about the lower rating.
+    double vcbo_rated = kNaN();
     bool is_production = false;
     bool no_thermal() const { return !present(tj_max); }
 };

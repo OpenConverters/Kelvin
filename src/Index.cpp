@@ -238,6 +238,8 @@ constexpr char kCurveMagic[8] = {'K', 'E', 'L', 'V', 'C', 'R', 'V', '\1'};
 // (MagneticRow.impedance_spot / impedance_spot_freq; owner 2026-12-08, ABT #3077), in the same
 // unreleased v29 revision, and its stated part.automotive (MagneticRow.automotive, tri-state;
 // ABT #3199).
+// v29 also carries a BJT's collector-base voltage rating V_CBO (BjtRow.vcbo_rated; SAS bjt.json
+// electrical.collectorBaseVoltage; ABT #3093), in the same unreleased v29 revision.
 constexpr uint32_t kFormatVersion = 29;
 
 // Identity of the code that produces rows, so a cached shard can be recognised as
@@ -640,6 +642,7 @@ void row_io(Ar& ar, BjtRow& r) {
     ar.dbl(r.bias_r2);               // v25
     ar.boolean(r.bias_r2_open);      // v25
     ar.str(r.qualification);         // v27 (ABT #2990: part.qualification)
+    ar.dbl(r.vcbo_rated);            // v29 (ABT #3093: electrical.collectorBaseVoltage)
     ar.boolean(r.is_production);
 }
 

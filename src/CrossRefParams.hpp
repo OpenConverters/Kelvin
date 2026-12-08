@@ -900,6 +900,11 @@ inline const std::vector<ParamSpec>& params_for(const std::string& category) {
         {"power_dissipation", D::Higher, 0.9, std::nullopt, false, false, nullptr},
         {"vce_sat", D::Lower, 1.2, std::nullopt, false, false, nullptr},
         {"tj_max", D::Higher, 0.0, 0.0, false, false, nullptr},
+        // The collector-base voltage rating V_CBO (ABT #3093; rule R1, 2026-12-08): higher or
+        // equal passes, ANY lower value WARNs (a zero floor: no FAIL band; V_CBO is not one of
+        // the BJT's primary limits, Vceo is), named in a note with both ratings. Stated by one
+        // record only -> UNVERIFIED with a note; by neither -> no row (CrossRef.hpp).
+        {"vcbo", D::Higher, 0.0, std::nullopt, false, false, nullptr},
     };
     static const std::vector<ParamSpec> kCapacitor = {
         {"esr", D::Lower, 1.5, std::nullopt, false, true, nullptr},
@@ -1373,6 +1378,7 @@ inline std::string param_label(const std::string& key) {
         {"eoff", "turn-off energy Eoff"},
         {"hfe_min", "minimum DC current gain (hFE)"},
         {"transition_frequency", "transition frequency (fT)"},
+        {"vcbo", "collector-base voltage rating (Vcbo)"},
         {"max_continuous_dc_voltage", "maximum continuous DC voltage"},
         {"max_continuous_ac_voltage", "maximum continuous AC voltage"},
         {"energy_absorption", "energy rating"},

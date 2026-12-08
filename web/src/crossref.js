@@ -748,9 +748,12 @@ export const XREF = [
       // no such field. R1 / R2 null when unstated; an omitted R2 is OPEN (bias_r2_open).
       prebiased: typeof r.prebiased === 'boolean' ? r.prebiased : null,
       bias_r1: nz(r.bias_r1), bias_r2: nz(r.bias_r2),
-      bias_r2_open: r.bias_r2_open === true }),
+      bias_r2_open: r.bias_r2_open === true,
+      // v27 (ABT #3093): the collector-base voltage rating V_CBO; null when unstated.
+      vcbo: nz(r.vcbo_rated) }),
     params: [
       { key: 'vceo', label: 'Vceo', row: 'vceo_rated', unit: 'V' },
+      { key: 'vcbo', label: 'Vcbo', row: 'vcbo_rated', unit: 'V' },
       { key: 'ic', label: 'Ic', row: 'ic_continuous', unit: 'A' },
       { key: 'hfe_min', label: 'hFE min', row: 'hfe_min', unit: '' },
       { key: 'transition_frequency', label: 'fT', row: 'transition_frequency', unit: 'Hz' },
