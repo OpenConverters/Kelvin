@@ -214,3 +214,32 @@ TEST_CASE("ABT #3105: TO-263AB (D²-PAK) is the D2PAK, not the DPAK",
     }
 }
 
+// ABT #3110: onsemi MUN5114T1G "SC-70-3 / SOT-323-3" against Nexperia PDTA114YU "SC-70": the
+// pair form with the standard pin count on each name was not the SC-70.
+TEST_CASE("ABT #3110: SC-70-3 / SOT-323-3 is the SC-70 / SOT-323 outline",
+          "[qarlos][crossref][bjt][footprint][abt3110]") {
+    using kelvin::crossref::canonical_transistor_case;
+    CHECK(canonical_transistor_case("SC-70-3 / SOT-323-3") == canonical_transistor_case("SC-70"));
+    CHECK(canonical_transistor_case("SC-70-3 / SOT-323-3") ==
+          canonical_transistor_case("SOT-323"));
+    // Other pin counts are other packages.
+    CHECK(canonical_transistor_case("SC-70-5 / SOT-323-5") != canonical_transistor_case("SC-70"));
+    CHECK(canonical_transistor_case("SC-88-6 / SC-70-6 / SOT-363-6") !=
+          canonical_transistor_case("SC-70"));
+
+    const json rows =
+        rows_by_mpn(kelvin::build_bjt_shard(fixture("qarlos_3110_bjt_sc70_pair.ndjson")));
+    REQUIRE(rows.size() == 3);
+    REQUIRE(rows.at("MUN5114T1G").value("caseCode", "") == "SC-70-3 / SOT-323-3");
+    REQUIRE(rows.at("PDTA114YU").value("caseCode", "") == "SC-70");
+    REQUIRE(rows.at("PDTA114YT").value("caseCode", "") == "SOT23");
+    const json r = kelvin::crossref::cross_reference(
+        "bjt", bjt_spec(rows.at("MUN5114T1G")),
+        json::array({bjt_spec(rows.at("PDTA114YU")), bjt_spec(rows.at("PDTA114YT"))}));
+    check_same_case(only_cand(r, "PDTA114YU"));
+    // Control: the SOT-23 is still a different case.
+    const json& c = only_cand(r, "PDTA114YT");
+    INFO(notes_of(c));
+    CHECK(c.value("footprint", "") == "different_case");
+}
+

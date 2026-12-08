@@ -1314,6 +1314,34 @@ inline const std::map<std::string, int>& transistor_case_pin_counts() {
         {"TO92", 3},  {"SOT89", 3},  {"TO126", 3}};
     return k;
 }
+// The pin-count forms of every outline in transistor_case_pin_counts, folded, mapped to the
+// group front: rule 2's single form ('SOT23' + '3') and the pair form with the standard pin
+// count on each name (ABT #3110): onsemi's "SC-70-3 / SOT-323-3" (102 BJT records, MUN5114T1G)
+// is the SC-70 under both its names, each with its standard 3 pins, and was "a different land
+// pattern" from "SC-70" / "SOT-323" parts. Two DIFFERENT members of the same group, each written
+// bare or with exactly the standard count, one after the other; any other count ("SC-70-5",
+// "SC-70-6 / SOT-363-6") matches no pair and stays itself. Built once, in group order with the
+// first group to name a form kept, so a lookup answers what scanning the groups in order would;
+// building these strings per call made transistor cross-references ~1.4x slower.
+inline const std::map<std::string, std::string>& transistor_case_pin_forms() {
+    static const std::map<std::string, std::string> k = [] {
+        std::map<std::string, std::string> m;
+        for (const auto& g : transistor_case_groups()) {
+            const auto pc = transistor_case_pin_counts().find(g.front());
+            if (pc == transistor_case_pin_counts().end()) continue;
+            const std::string pins = std::to_string(pc->second);
+            for (const auto& a : g) m.emplace(a + pins, g.front());
+            for (const auto& a : g)
+                for (const auto& b : g) {
+                    if (&a == &b) continue;
+                    for (const std::string& x : {a, a + pins})
+                        for (const std::string& y : {b, b + pins}) m.emplace(x + y, g.front());
+                }
+        }
+        return m;
+    }();
+    return k;
+}
 inline std::string canonical_transistor_case(const std::string& s) {
     if (s.find('+') != std::string::npos) return normalize_case_code(s) + "+";
     const auto& kGroups = transistor_case_groups();
@@ -1321,12 +1349,9 @@ inline std::string canonical_transistor_case(const std::string& s) {
     const bool in_group = std::any_of(kGroups.begin(), kGroups.end(),
                                       [&](const auto& g) { return g.front() == plain; });
     if (!in_group) {
-        for (const auto& g : kGroups) {
-            const auto pc = transistor_case_pin_counts().find(g.front());
-            if (pc == transistor_case_pin_counts().end()) continue;
-            for (const auto& m : g)
-                if (plain == m + std::to_string(pc->second)) return g.front();
-        }
+        const auto& forms = transistor_case_pin_forms();
+        const auto f = forms.find(plain);
+        if (f != forms.end()) return f->second;
     }
     return canonical_case_with_body_suffix(kGroups, s, plain);
 }
