@@ -341,6 +341,8 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "rows") return {"mechanical.rows"};
         if (name == "mating_cycles") return {"mechanical.matingCycles"};
         if (name == "tail_length_m") return {"familyDetails.tailLength"};  // ABT #3070
+        if (name == "dielectric_withstanding_V")  // ABT #3085
+            return {"electrical.dielectricWithstandingVoltage"};
         if (name == "orientation") return {"mechanical.orientation"};
         if (name == "polarity") return {"part.matingPolarity"};
         if (name == "contact_plating") return {"material.contactPlating"};
@@ -5053,6 +5055,42 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                 ", substitute: " +
                                 (s ? fig(*s, a) : std::string("not stated")) +
                                 ") — confirm it from the datasheets");
+            }
+        }
+        // The dielectric withstanding (proof) voltage (dielectric_withstanding_V in kConnector;
+        // ABT #3085). The table loop has graded it (a lower one WARNs, penalised there); this
+        // names both figures, or, stated on one side only, both sides. Where the original states
+        // only a rated working voltage and the substitute only a proof voltage below it, the
+        // two records say exactly that, and the note says so — no verdict is drawn from it:
+        // the two are different quantities (Molex WTB100PR7SY-16, 1000 V rated, against TE
+        // 5-826632-0, 750 V proof).
+        {
+            std::string v;
+            for (const auto& p : params)
+                if (p.value("name", "") == "dielectric_withstanding_V") v = p.value("verdict", "");
+            const auto o_d = num(original, "dielectric_withstanding_V"),
+                       s_d = num(cand, "dielectric_withstanding_V");
+            const auto volts = [](std::optional<double> x) {
+                if (!x) return std::string("not stated");
+                char b[48];
+                std::snprintf(b, sizeof b, "%g V", *x);
+                return std::string(b);
+            };
+            if (v == WARN && o_d && s_d) {
+                notes.push_back("lower dielectric withstanding voltage: " + volts(s_d) +
+                                " against the original's " + volts(o_d) +
+                                " — check it against the insulation test the assembly must pass");
+            } else if (v == UNVERIFIED && (o_d || s_d)) {
+                notes.push_back("dielectric withstanding voltage not established (original: " +
+                                volts(o_d) + ", substitute: " + volts(s_d) +
+                                ") — confirm it from the datasheets");
+                const auto o_rated = num(original, "rated_voltage_V");
+                if (!o_d && s_d && o_rated && *s_d < *o_rated)
+                    notes.push_back("the substitute's dielectric withstanding voltage, " +
+                                    volts(s_d) + ", is below the original's rated working "
+                                    "voltage, " + volts(o_rated) +
+                                    " — confirm the substitute's working-voltage rating from "
+                                    "its datasheet");
             }
         }
     }

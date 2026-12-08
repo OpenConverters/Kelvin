@@ -366,7 +366,10 @@ export const XREF = [
       mating_cycles: nz(r.mating_cycles),
       // v29 (ABT #3070): familyDetails.tailLength, m — a different solder-tail length warns
       // with both figures named; one side only is unverified with a note. null when unstated.
-      tail_length_m: nz(r.tail_length) }),
+      tail_length_m: nz(r.tail_length),
+      // v29 (ABT #3085): electrical.dielectricWithstandingVoltage, V — higher is better, a lower
+      // one warns with both figures named. null when unstated.
+      dielectric_withstanding_V: nz(r.dielectric_withstanding_voltage) }),
     params: [
       { key: 'positions', label: 'pos', row: 'positions', unit: '' },
       { key: 'pitch_mm', label: 'pitch', row: 'pitch', unit: 'm' },
@@ -377,6 +380,7 @@ export const XREF = [
       { key: 'mounting', label: 'mount', row: 'mount', str: true },
       { key: 'orientation', label: 'orientation', row: 'orientation', str: true },
       { key: 'tail_length_m', label: 'tail', row: 'tail_length', unit: 'm' },
+      { key: 'dielectric_withstanding_V', label: 'DWV', row: 'dielectric_withstanding_voltage', unit: 'V' },
     ],
   },
   {

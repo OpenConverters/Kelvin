@@ -1206,6 +1206,11 @@ struct ConnectorRow : RowBase {
     // tail headers came back for Sullins NRBC040DFHN-RC, a 20.57 mm long-tail header, with
     // nothing said. NaN when unstated.
     double tail_length = kNaN();
+    // v29 (ABT #3085): electrical.dielectricWithstandingVoltage, V — the proof voltage the
+    // insulation between contacts withstands, stated by 123,733 catalogue rows (2026-12-08).
+    // Not carried, a 750 V substitute for a 1000 V-rated original showed only 'unverified'
+    // with nothing named. NaN when unstated.
+    double dielectric_withstanding_voltage = kNaN();
     bool is_production = false;
 };
 

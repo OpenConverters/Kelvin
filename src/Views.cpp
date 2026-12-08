@@ -3318,6 +3318,9 @@ std::optional<ConnectorRow> extract_connector(const json& env) {
     if (elec && elec->is_object()) {
         set_if_pos(r.rated_current, get_num(*elec, "ratedCurrentPerContact"));
         set_if_pos(r.rated_voltage, get_num(*elec, "ratedVoltage"));
+        // The proof voltage between contacts, V (ABT #3085); NaN when unstated.
+        set_if_pos(r.dielectric_withstanding_voltage,
+                   get_num(*elec, "dielectricWithstandingVoltage"));
     }
     // derating.currentVsAmbient (owner rule 2026-11-14): the per-contact current FRACTION
     // against ambient, {temperature[], amplitude[]}, and the contact temperature rise it was

@@ -1015,6 +1015,12 @@ inline const std::vector<ParamSpec>& params_for(const std::string& category) {
         {"termination", D::ExactMatch, 0.0, std::nullopt, false, false, nullptr},
         {"mating_cycles", D::Higher, 0.5, std::nullopt, false, false, nullptr},
         {"contact_resistance", D::Lower, 2.0, std::nullopt, false, false, nullptr},
+        // The dielectric withstanding (proof) voltage between contacts (CONAS
+        // electrical.dielectricWithstandingVoltage, V; ABT #3085). Higher is better; a lower one
+        // is a WARN at any depth (tol_factor 0: no FAIL floor), never a FAIL: it is not the
+        // working-voltage rating the family already fails on (lead decision 2026-12-08, R1).
+        // One side only is UNVERIFIED with a note (CrossRef.hpp), no cap.
+        {"dielectric_withstanding_V", D::Higher, 0.0, std::nullopt, false, false, nullptr},
     };
     // No "package" row (owner 2026-11-15): the package fit is the shared footprint / mount
     // gate on the case code, as for every semiconductor; an exact string match failed
@@ -1255,6 +1261,7 @@ inline std::string param_label(const std::string& key) {
         {"rectified_output_current", "bridge rectified output current (Io)"},
         {"snr_db", "signal-to-noise ratio (SNR)"},
         {"data_rate", "maximum data rate"},
+        {"dielectric_withstanding_V", "dielectric withstanding voltage"},
         {"bandwidth", "-3 dB bandwidth"},
         {"charge_injection", "charge injection"},
         {"default_output_state", "default output state"},

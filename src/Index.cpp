@@ -227,6 +227,9 @@ constexpr char kCurveMagic[8] = {'K', 'E', 'L', 'V', 'C', 'R', 'V', '\1'};
 // rebuilt and every engine (Kelvin, Kirchhoff's deps/Kelvin) redeployed together.
 // v29 also carries a connector's solder-tail length (ConnectorRow.tail_length; CONAS
 // familyDetails.tailLength; ABT #3070), in the same unreleased v29 revision.
+// v29 also carries a connector's dielectric withstanding voltage
+// (ConnectorRow.dielectric_withstanding_voltage; CONAS electrical.dielectricWithstandingVoltage;
+// ABT #3085), in the same unreleased v29 revision.
 constexpr uint32_t kFormatVersion = 29;
 
 // Identity of the code that produces rows, so a cached shard can be recognised as
@@ -782,6 +785,7 @@ void row_io(Ar& ar, ConnectorRow& r) {
     ar.str(r.coding);         // v21
     ar.str(r.coupling_type);  // v21
     ar.dbl(r.tail_length);    // v29 (ABT #3070: familyDetails.tailLength)
+    ar.dbl(r.dielectric_withstanding_voltage);  // v29 (ABT #3085)
     ar.boolean(r.is_production);
 }
 

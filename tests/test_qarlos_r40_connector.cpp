@@ -1,5 +1,5 @@
 // Qarlos rounds 40-42 (Kelvin v27 49e5758, TAS 5bcf4c5 shards 2026-12-06), the connector batch:
-// ABT #3070 (solder-tail length). Real catalogue records, copied verbatim from the live public
+// ABT #3070 (solder-tail length), #3085 (dielectric withstanding voltage). Real catalogue records, copied verbatim from the live public
 // data into tests/fixtures/qarlos_<ticket>_*.ndjson. Each is extracted into a shard, serialised
 // and read back (the shard format), browsed (the row the web receives), turned into the ranker
 // spec the way web/src/crossref.js builds it, and ranked with the options the web passes.
@@ -76,6 +76,7 @@ json connector_spec(const json& r) {
         s[k] = str_or_null(r, k);
     s["mating_cycles"] = num_at(r, "mating_cycles");
     s["tail_length_m"] = num_at(r, "tail_length");
+    s["dielectric_withstanding_V"] = num_at(r, "dielectric_withstanding_voltage");
     return s;
 }
 
@@ -150,4 +151,43 @@ TEST_CASE("ABT #3070: a connector's solder-tail length is carried and compared",
     CHECK(verdict_of(rank_one(orig, near), "tail_length_m") == "pass");
     CHECK(verdict_of(rank_one(orig, past), "tail_length_m") == "warn");
 
+}
+
+// ABT #3085: TE 5-826632-0 states a 750 V dielectric withstanding (proof) voltage and no rated
+// voltage; Molex WTB100PR7SY-16 states a 1000 V rated voltage and no proof voltage. The proof
+// voltage was dropped on the way into the shard, so nothing named the 750 V. Rule R1: one side
+// only is unverified with a note naming both sides; both stated and lower is a WARN (never a
+// FAIL) naming both figures. Sullins NRBC040DFHN-RC (1000 V proof) against Sullins
+// GRPB402VWVN-RC (500 V) and LRBC040DAAN-RC (1000 V) covers the two-sided cases.
+TEST_CASE("ABT #3085: a connector's dielectric withstanding voltage is carried and compared",
+          "[qarlos-3085][crossref][connector]") {
+    const json rows = rows_by_mpn("qarlos_3085_connector_dwv.ndjson");
+    REQUIRE(rows.size() == 5);
+    const json wtb = connector_spec(rows.at("WTB100PR7SY-16"));
+    const json te = connector_spec(rows.at("5-826632-0"));
+    CHECK(wtb.at("dielectric_withstanding_V").is_null());
+    CHECK(wtb.at("rated_voltage_V") == 1000.0);
+    CHECK(te.at("dielectric_withstanding_V") == 750.0);
+    CHECK(te.at("rated_voltage_V").is_null());
+
+    const json c = rank_one(wtb, te);
+    INFO(c.dump(1));
+    CHECK(verdict_of(c, "dielectric_withstanding_V") == "unverified");
+    CHECK(has_note(c, "dielectric withstanding voltage not established (original: not stated, "
+                      "substitute: 750 V)"));
+    CHECK(has_note(c, "the substitute's dielectric withstanding voltage, 750 V, is below the "
+                      "original's rated working voltage, 1000 V"));
+
+    const json nrbc = connector_spec(rows.at("NRBC040DFHN-RC"));
+    const json lower = connector_spec(rows.at("GRPB402VWVN-RC"));
+    const json same = connector_spec(rows.at("LRBC040DAAN-RC"));
+    REQUIRE(nrbc.at("dielectric_withstanding_V") == 1000.0);
+    REQUIRE(lower.at("dielectric_withstanding_V") == 500.0);
+    REQUIRE(same.at("dielectric_withstanding_V") == 1000.0);
+    const json l = rank_one(nrbc, lower);
+    INFO(l.dump(1));
+    CHECK(verdict_of(l, "dielectric_withstanding_V") == "warn");
+    CHECK(has_note(l, "lower dielectric withstanding voltage: 500 V against the original's "
+                      "1000 V"));
+    CHECK(verdict_of(rank_one(nrbc, same), "dielectric_withstanding_V") == "pass");
 }

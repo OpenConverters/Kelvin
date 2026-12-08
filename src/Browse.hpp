@@ -406,6 +406,8 @@ inline const FieldTable<ConnectorRow>& fields<ConnectorRow>() {
          {"temp_max_c", &ConnectorRow::temp_max_c},
          {"mating_cycles", &ConnectorRow::mating_cycles},
          {"tail_length", &ConnectorRow::tail_length},  // v29 (ABT #3070)
+         {"dielectric_withstanding_voltage",
+          &ConnectorRow::dielectric_withstanding_voltage},  // v29 (ABT #3085)
          {"body_length", &ConnectorRow::length_m},
          {"body_width", &ConnectorRow::width_m},
          {"body_height", &ConnectorRow::height_m}},
