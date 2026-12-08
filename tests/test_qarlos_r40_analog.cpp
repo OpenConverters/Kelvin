@@ -151,3 +151,30 @@ TEST_CASE("ABT #3076: an op-amp whose record states no GBW or slew rate is noted
     CHECK(c->value("direction", "") == "unknown");
 }
 
+// ABT #3125. ADS9810's record states no package but a pinout numbered 1..56; LTC2335-18's states
+// "48-Lead LQFP (7mm x 7mm)". With no land on the original the footprint was UNVERIFIED and not
+// capped (owner N1b), so LTC2335-18 came back drop_in. A package with fewer leads than the
+// original's pinout has pins cannot carry it: different_case, WARN, below drop_in. AD7606C-18
+// (64-Lead LQFP) is not short of pins, so nothing is claimed for it: its footprint stays unknown.
+TEST_CASE("ABT #3125: a package with fewer leads than the original's pinout is a different case",
+          "[qarlos-3125][crossref][analog]") {
+    const json r = rows("qarlos_3125_adcs.ndjson");
+    REQUIRE(r.at("ADS9810").value("pinout_pins", 0.0) == 56.0);
+    REQUIRE(r.at("LTC2335-18").at("pinout_pins").is_null());
+    const json x = xref(r, "ADS9810", {"LTC2335-18", "AD7606C-18"});
+    const json* c = cand(x, "LTC2335-18");
+    REQUIRE(c != nullptr);
+    {
+        INFO(c->dump(1));
+        CHECK(c->value("footprint", "") == "different_case");
+        CHECK(verdict_of(*c, "footprint") == "warn");
+        CHECK(c->value("grade", "") != "drop_in");
+        CHECK(has_note(*c, "the original's pinout runs to pin 56; the substitute's package has 48"));
+    }
+    const json* wide = cand(x, "AD7606C-18");
+    REQUIRE(wide != nullptr);
+    INFO(wide->dump(1));
+    CHECK(wide->value("footprint", "") == "unknown");
+    CHECK(!has_note(*wide, "runs to pin"));
+}
+

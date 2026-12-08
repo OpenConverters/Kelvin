@@ -1106,6 +1106,12 @@ struct AnalogRow : RowBase {
     // 2,500 analog records state a pinout, 84 of them with shutdown pins (2026-12-05). A
     // substitute with fewer FAILs a feature row (owner 2026-12-05).
     double shutdown_pins = kNaN();
+    // v27 (ABT #3125): the number of pins of a record's stated pinout (PEAS
+    // datasheetInfo.pinout[].pin), set only when its numbered pins run 1..N without a gap (a
+    // thermal pad, function 'thermalPad', and a pin '0' are not leads and are left out); NaN when
+    // the record states no pinout or its numbering is not a contiguous 1..N (489 of the 2,500
+    // analog pinouts have gaps or merged package columns, 2026-12-08).
+    double pinout_pins = kNaN();
     bool is_production = false;
 };
 

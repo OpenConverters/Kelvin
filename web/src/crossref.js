@@ -661,7 +661,21 @@ export const XREF = [
       // v27 (ABT #2949): the number of shutdown pins in a stated pinout, raw, NOT through nz():
       // 0 is a stated count (a pinout without shutdown); null when the record states no pinout.
       // A substitute with fewer than the original FAILs a feature row (owner 2026-12-05).
-      shutdown_pins: r.shutdown_pins ?? null }),
+      shutdown_pins: r.shutdown_pins ?? null,
+      // v27 (ABT #3146): a converter's SFDR (dB), on the SNR's measurementFrequency basis; a
+      // lower one WARNs (rule R1). Null when unstated.
+      sfdr_db: nz(r.sfdr),
+      // v27 (ABT #3125): a stated pinout's contiguous 1..N pin count, raw; null when unstated.
+      pinout_pins: r.pinout_pins ?? null,
+      // v27 (ABT #3170): a digital isolator's output enable ('yes' / 'no'), '' -> null (ABT #505).
+      output_enable: r.output_enable || null,
+      // v27 (ABT #3169): a digital isolator's integrated isolated DC-DC: maximum output current
+      // (A) and output-voltage window (V). Null when unstated.
+      isolated_power_current: nz(r.isolated_power_current),
+      isolated_power_vout_min: nz(r.isolated_power_vout_min),
+      isolated_power_vout_max: nz(r.isolated_power_vout_max),
+      // v27 (ABT #3171): a digital isolator's CMTI (V/s); a lower one WARNs (rule R1).
+      cmti: nz(r.cmti) }),
     // For an ADC original the architecture is a hard key too, so an ADC that does not state it
     // is not a verified original (the FAE honesty rule); for a switch or a multiplexer the
     // configuration is. Other subtypes compare neither.

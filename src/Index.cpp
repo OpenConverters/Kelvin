@@ -752,6 +752,7 @@ void row_io(Ar& ar, AnalogRow& r) {
     ar.dbl(r.charge_injection);      // v27 (ABT #2931: electrical.chargeInjection)
     ar.str(r.default_output_state);  // v27 (ABT #2932: electrical.defaultOutputState)
     ar.dbl(r.shutdown_pins);         // v27 (ABT #2949: pinout[].function == "shutdown")
+    ar.dbl(r.pinout_pins);           // v29 (ABT #3125: pinout[].pin, contiguous 1..N)
     ar.boolean(r.is_production);
 }
 

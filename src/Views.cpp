@@ -3253,6 +3253,26 @@ std::optional<AnalogRow> extract_analog(const json& env) {
         for (const auto& pin : *po)
             if (pin.is_object() && get_str(pin, "function").value_or("") == "shutdown") n += 1.0;
         r.shutdown_pins = n;
+        // The pinout's pin count (ABT #3125): the numbered leads, set only when they run 1..N
+        // with every number present. A thermal pad (function 'thermalPad') is not a lead, nor is
+        // a pin '0'; a non-numeric pin (a BGA ball 'A1', a package column name) leaves the count
+        // unstated, as does a gap (merged package columns, garbled numbers).
+        std::set<long> leads;
+        bool readable = true;
+        for (const auto& pin : *po) {
+            if (!pin.is_object()) { readable = false; break; }
+            if (get_str(pin, "function").value_or("") == "thermalPad") continue;
+            const std::string p = get_str(pin, "pin").value_or("");
+            if (p.empty() || p.size() > 4 ||
+                !std::all_of(p.begin(), p.end(), [](unsigned char c) { return std::isdigit(c); })) {
+                readable = false;
+                break;
+            }
+            const long v = std::stol(p);
+            if (v > 0) leads.insert(v);
+        }
+        if (readable && !leads.empty() && *leads.rbegin() == static_cast<long>(leads.size()))
+            r.pinout_pins = static_cast<double>(leads.size());
     }
     auto status = get_str(*node->mi, "status");
     r.is_production = status.has_value() && *status == "production";

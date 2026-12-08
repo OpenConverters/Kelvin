@@ -360,6 +360,7 @@ inline const FieldTable<AnalogRow>& fields<AnalogRow>() {
          {"bandwidth", &AnalogRow::bandwidth},  // v27 (ABT #2977)
          {"charge_injection", &AnalogRow::charge_injection},  // v27 (ABT #2931)
          {"shutdown_pins", &AnalogRow::shutdown_pins},        // v27 (ABT #2949)
+         {"pinout_pins", &AnalogRow::pinout_pins},            // v27 (ABT #3125)
          {"body_length", &AnalogRow::length_m},
          {"body_width", &AnalogRow::width_m},
          {"body_height", &AnalogRow::height_m}},

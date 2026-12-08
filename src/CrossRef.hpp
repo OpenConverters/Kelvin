@@ -578,6 +578,47 @@ inline bool is_primary_rating(const std::string& cat, const std::string& key) {
 // gain, owner 2026-11-21, B5) to an instrumentation-amplifier original, the withstand isolation
 // voltage (owner 2026-11-21, B10) to a digital-isolator original. Stated by neither record: no cap
 // from this rule (the all-electricals-unverified cap, B1, may still apply).
+// The number of leads a package string states in so many words: "48-Lead LQFP (7mm x 7mm)",
+// "144-Ball CSPBGA", "16 Pin SOIC" -> 48 / 144 / 16 (ABT #3125). Only a count written next to
+// the word Lead / Ball / Pin / Bump is read; a family name with a fused count ("SOIC8") or a
+// bare number is not, so nothing is decoded from a family or series name. nullopt when the
+// string states no count that way.
+inline std::optional<double> package_stated_lead_count(const std::string& s) {
+    auto lower = [](char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); };
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (!std::isdigit(static_cast<unsigned char>(s[i])) ||
+            (i > 0 && std::isalnum(static_cast<unsigned char>(s[i - 1]))))
+            continue;
+        size_t j = i;
+        double n = 0;
+        while (j < s.size() && std::isdigit(static_cast<unsigned char>(s[j])) && j - i < 5)
+            n = n * 10 + (s[j++] - '0');
+        if (j < s.size() && std::isdigit(static_cast<unsigned char>(s[j]))) continue;
+        size_t k = j;
+        while (k < s.size() && (s[k] == ' ' || s[k] == '-')) ++k;
+        for (const char* w : {"lead", "ball", "pin", "bump"}) {
+            const size_t wl = std::char_traits<char>::length(w);
+            if (k + wl > s.size()) continue;
+            bool eq = true;
+            for (size_t q = 0; q < wl; ++q)
+                if (lower(s[k + q]) != w[q]) eq = false;
+            if (!eq) continue;
+            size_t e = k + wl;
+            if (e < s.size() && lower(s[e]) == 's') ++e;
+            if (e < s.size() && std::isalpha(static_cast<unsigned char>(s[e]))) continue;
+            if (n > 0) return n;
+        }
+        i = j;
+    }
+    return std::nullopt;
+}
+// A part's lead count as its record states it (ABT #3125): its pinout's contiguous 1..N pin
+// count (AnalogRow.pinout_pins) when it states one, else the count its case / package string
+// writes out (package_stated_lead_count).
+inline std::optional<double> stated_lead_count(const json& p) {
+    if (const auto n = num(p, "pinout_pins")) return n;
+    return package_stated_lead_count(str(p, "case_code"));
+}
 inline const char* analog_primary_axis(const std::string& key, const std::string& orig_subtype) {
     if (key == "supply_min_V" || key == "supply_max_V") return "supply range";
     if (key == "rail_to_rail_input" && orig_subtype == "operationalAmplifier")
@@ -8133,6 +8174,28 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                 "', which names a pad count, not a body size, and neither "
                                 "states its dimensions — footprint fit is UNVERIFIED, confirm "
                                 "the land pattern from both datasheets");
+            } else if (const auto o_pins = cat == "analog" ? num(original, "pinout_pins")
+                                                            : std::optional<double>();
+                       o_pins && stated_lead_count(cand) && *stated_lead_count(cand) < *o_pins) {
+                // An established package change with no land on record (ABT #3125: ADS9810,
+                // whose record states no package but a pinout running 1..56, took the 48-Lead
+                // LQFP LTC2335-18 as drop_in with the footprint UNVERIFIED). A package with
+                // fewer leads than the original's pinout has pins cannot carry that pinout, so
+                // it is a different package — the different_case WARN (demoted, the
+                // established-mismatch penalty, minor_review), whatever the land would be.
+                const double s_pins = *stated_lead_count(cand);
+                out["footprint"] = "different_case";
+                params.push_back({{"name", "footprint"}, {"verdict", WARN}});
+                demote();
+                penalty += opt.footprint_weight * kEstablishedFootprintMismatchPenalty;
+                char b[200];
+                std::snprintf(b, sizeof b,
+                              "the original's pinout runs to pin %g; the substitute's %s has %g",
+                              *o_pins, num(cand, "pinout_pins") ? "pinout" : "package", s_pins);
+                notes.push_back(std::string(b) +
+                                (s_pkg.empty() ? std::string() : " (" + s_pkg + ")") +
+                                " — a different package and pinout; a substitute to re-lay-out, "
+                                "not a drop-in");
             } else {
                 out["footprint"] = "unknown";
                 params.push_back({{"name", "footprint"}, {"verdict", UNVERIFIED}});
@@ -9604,7 +9667,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                             current_basis_blind || !magnetic_unweighed.empty() ||
                                             magnetic_rated_absent || timing_accuracy_unweighed || timing_jitter_unweighed ||
                                             crystal_cl_unverified || capacitor_life_unweighed ||
-                                            analog_electricals_unweighed) &&
+                                            analog_electricals_unweighed ||
+                                            analog_speed_unweighed) &&
                                            (dir == "upgrade" || dir == "equivalent")) ||
                             // Isat stated by neither record (owner, 2026-11-13): 'upgrade' and
                             // 'equivalent' would both claim the comparison the match turns on, so
