@@ -140,7 +140,11 @@ export const XREF = [
       // v26 (ABT #2676): the rated endurance (h), graded higher-is-better on a common basis, the
       // rated (upper category) temperature temp_max_C; null when unstated (UNVERIFIED in the
       // ranker, never 0).
-      endurance_h: nz(r.lifetime_endurance) }),
+      endurance_h: nz(r.lifetime_endurance),
+      // ABT #3217: the stated dissipation factor (tan delta, a fraction) and the frequency it is
+      // stated at, compared lower-is-better on the ESR's frequency basis; null when unstated.
+      dissipation_factor: nz(r.dissipation_factor),
+      dissipation_factor_frequency: nz(r.dissipation_factor_frequency) }),
     params: [
       { key: 'value', label: 'C', row: 'capacitance', unit: 'F' },
       { key: 'voltage', label: 'V rated', row: 'v_rated', unit: 'V' },
@@ -148,6 +152,7 @@ export const XREF = [
       { key: 'esr', label: 'ESR', row: 'esr', unit: 'Ω' },
       { key: 'ripple_current', label: 'I ripple', row: 'ripple_current_rms', unit: 'A' },
       { key: 'endurance_h', label: 'endurance', row: 'lifetime_endurance', unit: 'h' },
+      { key: 'dissipation_factor', label: 'tan δ', row: 'dissipation_factor', unit: '' },
     ],
   },
   {

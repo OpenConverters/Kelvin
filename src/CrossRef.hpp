@@ -3114,6 +3114,31 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         cat == "capacitor" && !curve_override.count("esr") &&
         basis_unverified("esr", "esr_frequency", "ESR", "ohm", /*primary=*/false);
     if (esr_basis_unverified) params.push_back({{"name", "esr_basis"}, {"verdict", UNVERIFIED}});
+    // The dissipation factor (tan delta) takes the ESR's frequency basis rule (ABT #3217): both
+    // stated, the original stating its test frequency and the substitute a different one (the
+    // owner's mains rule: 100 Hz and 120 Hz are one basis) or none -> the dissipation_factor row
+    // is UNVERIFIED with a note naming both values and frequencies; an original stating no
+    // frequency is compared as stated, as the ESR is (no basis exists for any candidate).
+    const bool df_basis_unverified = [&] {
+        if (cat != "capacitor") return false;
+        const auto o_v = num(original, "dissipation_factor"),
+                   s_v = num(cand, "dissipation_factor");
+        const auto o_f = num(original, "dissipation_factor_frequency"),
+                   s_f = num(cand, "dissipation_factor_frequency");
+        if (!o_v || !s_v || !o_f) return false;
+        auto same_f = [](double a, double b) { return std::fabs(a - b) <= 1e-9 * std::max(a, b); };
+        auto mains = [&](double f) { return same_f(f, 100.0) || same_f(f, 120.0); };
+        if (s_f && (same_f(*o_f, *s_f) || (mains(*o_f) && mains(*s_f)))) return false;
+        char buf[400];
+        std::snprintf(buf, sizeof buf,
+                      "dissipation factor (tan delta) quoted on different bases (original %g at "
+                      "%s, substitute %g at %s) — not directly comparable; confirm the "
+                      "substitute's tan delta at the original's frequency from its datasheet",
+                      *o_v, hz(*o_f).c_str(), *s_v,
+                      s_f ? hz(*s_f).c_str() : "no stated frequency");
+        notes.push_back(buf);
+        return true;
+    }();
 
     // ── MOSFET Coss basis (the Vds the capacitances are stated at) ───────────
     // Coss falls by orders of magnitude with Vds, so two Coss figures compare only at a common
@@ -3642,7 +3667,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                 (cat == "analog" && spec.key == "snr_db" &&
                                  snr_basis_unverified) ||
                                 (cat == "capacitor" && spec.key == "endurance_h" &&
-                                 endurance_basis_unverified);
+                                 endurance_basis_unverified) ||
+                                (cat == "capacitor" && spec.key == "dissipation_factor" &&
+                                 df_basis_unverified);
         const bool work_v_basis = spec.key == "max_voltage_V" && work_v.applies;
         // A diode's breakdown grade is DERIVED, (Vz max - Vz min) / (Vz max + Vz min), from two
         // window figures the datasheet states to 0.1 V. Two 5 % TVS grades therefore come out
@@ -3771,6 +3798,38 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                               "original's is not in its record; confirm both from the "
                               "datasheets",
                               *s_i * 1e6);
+            notes.push_back(buf);
+        }
+        // A capacitor's dissipation factor (ABT #3217): a higher tan delta WARNs (no FAIL band,
+        // a secondary loss axis), one stated by one record only is UNVERIFIED; both say so in a
+        // note naming the stated values and frequencies. A basis mismatch is noted above.
+        if (cat == "capacitor" && spec.key == "dissipation_factor" &&
+            (verdict == WARN || (verdict == UNVERIFIED && !df_basis_unverified))) {
+            const auto o_d = num(original, "dissipation_factor"),
+                       s_d = num(cand, "dissipation_factor");
+            auto at = [&](const json& r) {
+                const auto f = num(r, "dissipation_factor_frequency");
+                return f ? " at " + hz(*f) : std::string(" at no stated frequency");
+            };
+            char buf[400];
+            if (verdict == WARN && o_d && s_d)
+                std::snprintf(buf, sizeof buf,
+                              "higher dissipation factor (tan delta): %g%s against the "
+                              "original's %g%s — more loss (a higher ESR) at the same "
+                              "capacitance; confirm the ripple heating from the datasheet",
+                              *s_d, at(cand).c_str(), *o_d, at(original).c_str());
+            else if (o_d)
+                std::snprintf(buf, sizeof buf,
+                              "the original states a dissipation factor (tan delta) of %g%s; the "
+                              "substitute's record states none — confirm its loss from the "
+                              "datasheet",
+                              *o_d, at(original).c_str());
+            else
+                std::snprintf(buf, sizeof buf,
+                              "the substitute states a dissipation factor (tan delta) of %g%s; "
+                              "the original's record states none — confirm the original's from "
+                              "its datasheet",
+                              *s_d, at(cand).c_str());
             notes.push_back(buf);
         }
         if (timebase_tech_allowed && verdict == WARN) {

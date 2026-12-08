@@ -202,3 +202,30 @@ TEST_CASE("ABT #3216: a capacitor minimum operating temperature stated by one re
     CHECK_FALSE(has_note(c2, "minimum operating temperature"));
 }
 
+// ABT #3217: RAVV5470M4EEH0002U states tan delta 0.10 (no test frequency); KEMET
+// EDH476M063A9MAA states 0.18 at 120 Hz. The dissipation factor was not compared at all. An
+// original stating no frequency is compared as stated (the ESR basis rule): a higher tan delta
+// WARNs with a note naming both values.
+TEST_CASE("ABT #3217: a higher capacitor dissipation factor warns and is named",
+          "[qarlos][crossref][capacitor][r40][abt3217]") {
+    const auto rows = capacitor_rows("qarlos_r40_capacitor_temp_df.ndjson");
+    // Premise: the browse row carries both stated figures.
+    REQUIRE(row(rows, "RAVV5470M4EEH0002U").value("dissipation_factor", json()) == json(0.1));
+    REQUIRE(row(rows, "EDH476M063A9MAA").value("dissipation_factor", json()) == json(0.18));
+    REQUIRE(row(rows, "EDH476M063A9MAA").value("dissipation_factor_frequency", json()) ==
+            json(120.0));
+    const json r = rank_pair(rows, "RAVV5470M4EEH0002U", "EDH476M063A9MAA");
+    const json& c = only_cand(r, "EDH476M063A9MAA");
+    INFO(notes_of(c));
+    CHECK(verdict_of(c, "dissipation_factor") == "warn");
+    CHECK(has_note(c, "higher dissipation factor (tan delta): 0.18 at 120 Hz against the "
+                      "original's 0.1 at no stated frequency"));
+    CHECK(c.value("grade", "") != "drop_in");
+    // The substitute's record states no tan delta (MAL214297805E3): UNVERIFIED, noted.
+    const json r2 = rank_pair(rows, "RAVV5470M4EEH0002U", "MAL214297805E3");
+    const json& c2 = only_cand(r2, "MAL214297805E3");
+    INFO(notes_of(c2));
+    CHECK(verdict_of(c2, "dissipation_factor") == "unverified");
+    CHECK(has_note(c2, "the original states a dissipation factor (tan delta) of 0.1 at no "
+                       "stated frequency; the substitute's record states none"));
+}

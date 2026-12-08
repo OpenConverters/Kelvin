@@ -169,6 +169,9 @@ inline const FieldTable<CapacitorRow>& fields<CapacitorRow>() {
          {"temp_max_c", &CapacitorRow::temp_max_c},
          {"height_max", &CapacitorRow::height_max},
          {"lifetime_endurance", &CapacitorRow::lifetime_endurance},
+         // ABT #3217: the stated tan delta and its test frequency (in the shard since v22).
+         {"dissipation_factor", &CapacitorRow::dissipation_factor},
+         {"dissipation_factor_frequency", &CapacitorRow::dissipation_factor_frequency},
          {"body_length", &CapacitorRow::length_m},
          {"body_width", &CapacitorRow::width_m},
          {"body_height", &CapacitorRow::height_m}},

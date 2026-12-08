@@ -911,6 +911,13 @@ inline const std::vector<ParamSpec>& params_for(const std::string& category) {
         // UNVERIFIED with a note (CrossRef.hpp), no demotion, no cap; neither side, no row.
         {"temp_min_C", D::Lower, 0.0, 0.0, false, false, nullptr},
         {"tolerance_pct", D::Lower, 2.0, std::nullopt, false, false, nullptr},
+        // The dissipation factor, tan delta (CAS electrical.dissipationFactor, a fraction; ABT
+        // #3217: RAVV5470M4EEH0002U, 0.10, took EDH476M063A9MAA, 0.18 at 120 Hz, with no word).
+        // Lower or equal passes, ANY higher value WARNs (no FAIL band: a secondary loss axis,
+        // the IGBT Eoff precedent). Compared on the ESR's frequency basis (CrossRef.hpp). One
+        // side unstated -> UNVERIFIED with a note, no demotion, no cap; neither side, no row.
+        {"dissipation_factor", D::Lower, std::numeric_limits<double>::infinity(), std::nullopt,
+         false, false, nullptr},
         // The rated endurance (CAS lifetime.lifetimeEndurance, h; ABT #2676: Cornell Dubilier
         // 381EL681M250A032, 7000 h, took Vishay 259 PHM-SI, 3000 h, as 'equivalent'). The
         // rating band (ripple current, IFSM): equal or higher passes, down to 90 % warns, lower
