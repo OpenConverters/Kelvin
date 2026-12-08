@@ -285,3 +285,33 @@ TEST_CASE("ABT #3199: a stated-automotive original fails a non-automotive bead, 
     CHECK(verdict_of(*a, "automotive_grade") == "");
 }
 
+// ── ABT #3263: an unknown mount never grades better than a known one ─────────────────────
+// Sumida WMC0840T150DS-6R8MC states no mount type. TDK SPM10040T-6R8M-HZR states none either;
+// TDK SPM10054T-6R8M-HZR states smt. The one stating its mount was capped at minor_review for
+// a mount "not established", while the one stating nothing kept drop_in. Owner 2026-12-08
+// (ABT #2824 ladder): unknown never grades better than known.
+TEST_CASE("ABT #3263: a stated mount against an original stating none grades no worse",
+          "[qarlos-3263][crossref][magnetic]") {
+    const json rows = rows_by_mpn(
+        kelvin::build_magnetic_shard(fixture("qarlos_3263_magnetic_mount.ndjson")));
+    REQUIRE(rows.size() == 3);
+    REQUIRE(rows.at("WMC0840T150DS-6R8MC").value("mount", "").empty());
+    REQUIRE(rows.at("SPM10040T-6R8M-HZR").value("mount", "").empty());
+    REQUIRE(rows.at("SPM10054T-6R8M-HZR").value("mount", "") == "smt");
+    const json r = kelvin::crossref::cross_reference(
+        "magnetic", magnetic_spec(rows.at("WMC0840T150DS-6R8MC")),
+        json::array({magnetic_spec(rows.at("SPM10040T-6R8M-HZR")),
+                     magnetic_spec(rows.at("SPM10054T-6R8M-HZR"))}));
+    INFO(r.dump(1));
+    const json* unknown = cand(r, "SPM10040T-6R8M-HZR");
+    const json* known = cand(r, "SPM10054T-6R8M-HZR");
+    REQUIRE(unknown != nullptr);
+    REQUIRE(known != nullptr);
+    // The mount row stays, unverified, for the one stating it.
+    CHECK(verdict_of(*known, "mounting") == "unverified");
+    CHECK(verdict_of(*unknown, "mounting") == "");
+    auto rank = [](const std::string& g) {
+        return g == "drop_in" ? 0 : g == "minor_review" ? 1 : g == "major_review" ? 2 : 3;
+    };
+    CHECK(rank(known->value("grade", "")) <= rank(unknown->value("grade", "")));
+}

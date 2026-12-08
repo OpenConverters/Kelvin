@@ -6883,7 +6883,15 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             // an unverified footprint. (Neither stating one leaves the axis silent, the
             // same known-vs-absent rule the height axis follows.)
             params.push_back({{"name", "mounting"}, {"verdict", UNVERIFIED}});
-            mount_unverified = true;
+            // A magnetic or chip bead whose ORIGINAL establishes no mount class (owner
+            // 2026-12-08, ABT #3263, the ABT #2824 ladder): every candidate's mount is then
+            // equally unverified, and a candidate stating none takes no row at all, so capping
+            // the one that states its mount graded it below the ones that state nothing
+            // (SPM10054T-6R8M-HZR, smt, minor_review behind drop_in parts with no mount on
+            // record for Sumida WMC0840T150DS-6R8MC; Qarlos r40-42 seed 40683264). The row and
+            // the note stay; the cap applies only when the original's mount is established.
+            if (!((cat == "magnetic" || cat == "chipBead") && o_cls.empty()))
+                mount_unverified = true;
             // Report what the record SAYS: a stated mount Kelvin does not classify (CAS
             // "Screw Type", "Chassis Mount") is quoted as stated, never called "not stated" —
             // the note contradicted the record when Snap-In was unclassified (Qarlos 2026-11-09).
