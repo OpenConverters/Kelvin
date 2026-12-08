@@ -713,6 +713,31 @@ inline bool small_body_within_spread(const Dims& source, const Dims& candidate) 
            compare_land(source, candidate).lin >= kUndersizeBand;
 }
 
+// ── Axial bodies: a relative spread (owner 2026-12-08, ABT #3239) ──────────
+// Two axial resistor bodies whose length and diameter EACH differ by at most
+// kAxialBodySpread are the same size: no "one case size larger" tier and no note. Vishay
+// RN60C2343BRSL (8.74 x 3.68 mm) against KOA MF1/2CC2343D (9 x 3.5 mm) read "about one case
+// size larger" at +3 % length, inside either vendor's drawing tolerance (7.95-9.53 mm and
+// 8-10 mm). This extends #2820's same-size idea to the large axial bodies, where 0.1 mm is
+// too tight. An axial body is the lying-flat cylinder the extractor folds a stated diameter
+// into (fill_dimensions, lies_flat: width = height = diameter, the length along the board);
+// the caller adds the mount and technology evidence (not SMD, not MELF).
+inline constexpr double kAxialBodySpread = 0.05;
+inline bool axial_cylinder_body(const Dims& d) {
+    return has_land(d) && d.height && *d.height > 0 && *d.width == *d.height &&
+           *d.length > *d.width;
+}
+inline bool axial_bodies_same_size(const Dims& source, const Dims& candidate) {
+    if (!axial_cylinder_body(source) || !axial_cylinder_body(candidate)) return false;
+    // The difference is taken against the larger of the two, so the answer is the same in
+    // both directions (3.5 against 3.68 mm is 4.9 % either way round). A hair of slack for
+    // the metre / millimetre round trip of the drawn values.
+    const auto within = [](double a, double b) {
+        return std::fabs(a - b) <= (kAxialBodySpread + 1e-9) * std::max(a, b);
+    };
+    return within(*source.length, *candidate.length) && within(*source.width, *candidate.width);
+}
+
 // Categorise the fit of the LAND PATTERN. `strict_case` (magnetics/chip beads)
 // additionally splits out a materially SMALLER body as its own tier — the pads
 // won't match, so it is not a drop-in even though it physically fits inside the

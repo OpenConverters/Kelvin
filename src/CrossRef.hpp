@@ -7638,10 +7638,23 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         // A small body within 0.1 mm of the original's is the same size (owner 2026-12-03, ABT
         // #2820; small_body_within_spread), every family.
         bool small_body_spread = false;
+        bool axial_body_spread = false;
         if (tier == FootprintTier::OneSizeLarger && o_dims && s_dims &&
             small_body_within_spread(*o_dims, *s_dims)) {
             tier = FootprintTier::Fits;
             small_body_spread = true;
+        }
+        // Two axial resistor bodies within 5 % on length and on diameter are the same size
+        // (owner 2026-12-08, ABT #3239; axial_bodies_same_size): no tier, no note. Neither
+        // side may be an SMD mount or a MELF (RAS technology enum) — those lie flat as well,
+        // but on pads, which is not the body this rule was set for.
+        if (cat == "resistor" && tier == FootprintTier::OneSizeLarger && o_dims && s_dims &&
+            normalize_mount(str(original, "mount")) != "smd" &&
+            normalize_mount(str(cand, "mount")) != "smd" &&
+            str(original, "technology") != "melf" && str(cand, "technology") != "melf" &&
+            axial_bodies_same_size(*o_dims, *s_dims)) {
+            tier = FootprintTier::Fits;
+            axial_body_spread = true;
         }
         // "One case size larger" describes a body that grew. One that overhangs the original
         // on one axis but is materially SHORTER on the other (below kUndersizeBand, the same
@@ -7667,7 +7680,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             double fit_penalty =
                 same_code_spread
                     ? kUndersizeWeight * std::max(0.0, 1.0 - compare_land(*o_dims, *s_dims).lin)
-                : small_body_spread
+                : small_body_spread || axial_body_spread
                     ? (strict_case
                            ? kUndersizeWeight *
                                  std::max(0.0, 1.0 - compare_land(*o_dims, *s_dims).lin)

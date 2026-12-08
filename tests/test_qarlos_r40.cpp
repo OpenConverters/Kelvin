@@ -305,3 +305,34 @@ TEST_CASE("ABT #3178: a 5032 or 2520 crystal against a 1.6 x 1.2 mm original mee
     CHECK(hc49.value("footprint", "") == "different_case");
 }
 
+// ABT #3239. Vishay RN60C2343BRSL (axial, 8.74 x 3.68 mm) against KOA MF1/2CC2343D (axial THT,
+// 9 x 3.5 mm) read "about one case size larger" at +3 % length, inside both vendors' drawing
+// tolerances. Rule (owner 2026-12-08): two axial resistor bodies whose length and diameter each
+// differ by at most 5 % are the same size: no 'one_size_larger' tier and no note.
+TEST_CASE("ABT #3239: two axial resistor bodies within 5 % on length and diameter are the same "
+          "size",
+          "[qarlos-3239][crossref][resistor][footprint]") {
+    const json rows = rows_by_mpn(
+        kelvin::build_resistor_shard(fixture("qarlos_3239_resistor_axial_same_size.ndjson")));
+    REQUIRE(rows.size() == 2);
+    const json& rn60 = rows.at("RN60C2343BRSL");
+    const json& mf = rows.at("MF1/2CC2343D");
+    REQUIRE(rn60.at("lengthM").get<double>() == 0.00874);
+    REQUIRE(rn60.at("widthM").get<double>() == 0.00368);
+    REQUIRE(mf.at("lengthM").get<double>() == 0.009);
+    REQUIRE(mf.at("widthM").get<double>() == 0.0035);
+
+    // Both directions: the difference is taken against the larger body.
+    for (const auto& [o, s, smpn] : {std::tuple{&rn60, &mf, "MF1/2CC2343D"},
+                                     std::tuple{&mf, &rn60, "RN60C2343BRSL"}}) {
+        const json r = kelvin::crossref::cross_reference("resistor", resistor_spec(*o),
+                                                         json::array({resistor_spec(*s)}));
+        const json& c = cand_of(r, smpn);
+        INFO(c.dump(1));
+        // RN60C2343BRSL states no mount and MF1/2CC2343D states THT, so main's one-sided mount
+        // rule leaves the footprint 'unknown'; what #3239 changes is the size tier only.
+        CHECK(c.value("footprint", "") != "one_size_larger");
+        CHECK_FALSE(has_note(c, "case size larger"));
+    }
+}
+
