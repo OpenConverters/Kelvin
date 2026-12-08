@@ -1044,6 +1044,10 @@ std::optional<MosfetRow> extract_mosfet(const json& env) {
     // Operating-point loss inputs (owner 2026-11-14): stated values only, absent stays NaN.
     if (auto v = get_num(*elec, "gateSourceCharge"); pos(v)) r.qgs = *v;
     if (auto v = get_num(*elec, "gateDrainCharge"); pos(v)) r.qgd = *v;
+    // Body-diode reverse recovery (ABT #3133): a stated 0 is kept (GaN), a negative is not a
+    // figure; absent stays NaN.
+    if (auto v = get_num(*elec, "reverseRecoveryCharge"); v && *v >= 0.0) r.qrr = *v;
+    if (auto v = get_num(*elec, "reverseRecoveryTime"); v && *v >= 0.0) r.trr = *v;
     if (auto v = rating_magnitude(get_num(*elec, "totalGateChargeVgs"), p_channel); pos(v))
         r.qg_vgs = *v;
     // The Coss(Vds), Rds(on)(Tj) and gate-charge curves the loss terms read are the row's

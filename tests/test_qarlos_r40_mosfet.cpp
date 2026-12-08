@@ -74,6 +74,8 @@ json mosfet_spec(const json& r) {
     s["tj_max"] = raw(r, "tj_max");
     s["power_dissipation"] = num_at(r, "power_dissipation");
     s["rth_jc"] = num_at(r, "rth_jc");
+    s["qrr"] = raw(r, "qrr");
+    s["trr"] = raw(r, "trr");
     return s;
 }
 
@@ -195,3 +197,71 @@ TEST_CASE("ABT #3100 / #3221: Qg is compared only on a common gate-voltage basis
         CHECK(verdict_of(c, "qg_basis") == "");
     }
 }
+
+// ABT #3133 / #3250. Body-diode reverse recovery: 2,022 MOSFET records state Qrr
+// (electrical.reverseRecoveryCharge) and 1,616 trr, but no row carried them, so a fast-body-diode
+// original (IPP65R060CFD7, CFD7, Qrr 520 nC) took a standard superjunction part (IPP60R060C7,
+// Qrr 5.3 uC) with no word. Lead rule R1 (2026-12-08): compared in its natural direction, a
+// higher value WARNs with both values, one side stated -> UNVERIFIED with a note, neither side ->
+// no row. A GaN part's stated Qrr of 0 is a value, not an absence. The ticket pairs themselves
+// (STB37N60DM2AG -> IPB60R099CPA, IPB65R230CFD7A -> FCB199N65S3) state no recovery figure on
+// either side: no row, by R1 — that gap is the catalogue's (R6).
+TEST_CASE("ABT #3133 / #3250: MOSFET body-diode Qrr / trr are compared when stated",
+          "[qarlos-3133][crossref][mosfet]") {
+    const json rows =
+        rows_by_mpn(kelvin::build_mosfet_shard(fixture("qarlos_3133_body_diode.ndjson")));
+    REQUIRE(rows.size() == 10);
+    REQUIRE(rows.at("IPP65R060CFD7").at("qrr").get<double>() == 5.2e-07);
+    REQUIRE(rows.at("IPP60R060C7").at("qrr").get<double>() == 5.3e-06);
+    REQUIRE(rows.at("IGT60R070D1").at("qrr").get<double>() == 0.0);
+    REQUIRE(rows.at("IMW65R048M1H").at("trr").get<double>() == 2.2e-08);
+    REQUIRE(rows.at("STB37N60DM2AG").at("qrr").is_null());
+    auto rank = [&](const char* o, const char* s) {
+        const json r = kelvin::crossref::cross_reference(
+            "mosfet", mosfet_spec(rows.at(o)), json::array({mosfet_spec(rows.at(s))}));
+        return candidate(r, s);
+    };
+
+    SECTION("fast-diode original, standard-diode substitute: Qrr WARN with both values") {
+        const json c = rank("IPP65R060CFD7", "IPP60R060C7");
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "qrr") == "warn");
+        CHECK(has_note(c, "reverse-recovery charge Qrr 5300 nC against the original's 520 nC"));
+        CHECK(c.value("direction", "") != "upgrade");
+    }
+    SECTION("a GaN original's stated Qrr of 0 is compared, not dropped") {
+        const json c = rank("IGT60R070D1", "IPW65R019CFD7");
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "qrr") == "warn");
+        CHECK(has_note(c, "Qrr 1400 nC against the original's 0 nC"));
+    }
+    SECTION("trr: a slower substitute WARNs") {
+        const json c = rank("IMW65R048M1H", "SCTW35N65G2V");
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "trr") == "warn");
+        CHECK(has_note(c, "reverse-recovery time trr 28 ns against the original's 22 ns"));
+    }
+    SECTION("the reverse swap passes with no recovery note") {
+        const json c = rank("IPP60R060C7", "IPP65R060CFD7");
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "qrr") == "pass");
+        CHECK_FALSE(has_note(c, "reverse-recovery"));
+    }
+    SECTION("stated by the original only: UNVERIFIED with the original's value") {
+        const json c = rank("IPP65R060CFD7", "FCB199N65S3");
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "qrr") == "unverified");
+        CHECK(has_note(c, "Qrr stated by the original only (520 nC)"));
+    }
+    SECTION("the ticket pairs state no recovery figure on either side: no row") {
+        for (const auto& [o, s] : {std::pair<const char*, const char*>{"STB37N60DM2AG",
+                                                                      "IPB60R099CPA"},
+                                   {"IPB65R230CFD7A", "FCB199N65S3"}}) {
+            const json c = rank(o, s);
+            INFO(c.dump(1));
+            CHECK(verdict_of(c, "qrr") == "");
+            CHECK(verdict_of(c, "trr") == "");
+        }
+    }
+}
+

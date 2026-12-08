@@ -464,6 +464,11 @@ struct MosfetRow : RowBase {
     // record states it (10,287 of 14,255 MOSFET records). NaN = not stated. TK9Q65W (80 W IPAK)
     // took 7.1 W SOT-223 parts as 'upgrade' because no row carried it.
     double power_dissipation = kNaN();
+    // Body-diode reverse recovery (ABT #3133 / #3250): electrical.reverseRecoveryCharge (C) and
+    // reverseRecoveryTime (s), as the record states them (2,022 / 1,616 of 14,354 records). 0 is
+    // a STATED value (GaN HEMTs print Qrr = 0: no minority-carrier diode), so absence is NaN,
+    // never 0. Shard format v27 (lead 2026-12-08: a new row field does not bump the version).
+    double qrr = kNaN(), trr = kNaN();
     std::string technology;   // Si / SiC / GaN (part.technology)
     // part.subType: nChannel / pChannel (or powerBlock, or "" when the record names none).
     // The ratings above are magnitudes for both channels, so without this a P-channel part

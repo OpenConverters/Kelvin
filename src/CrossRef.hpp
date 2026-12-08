@@ -294,6 +294,8 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "tj_max") return {"thermal.junctionTemperatureMax"};
         if (name == "power_dissipation") return {"electrical.powerDissipation"};
         if (name == "rth_jc") return {"thermal.thermalResistanceJunctionCase"};
+        if (name == "qrr") return {"electrical.reverseRecoveryCharge"};
+        if (name == "trr") return {"electrical.reverseRecoveryTime"};
         if (name == "channel") return {"part.subType"};
         if (name == "technology") return {"part.technology"};
         if (name == "automotive_grade") return {"part.qualification"};
@@ -3806,6 +3808,38 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                               "substitute only (%.3g K/W) — the original's is not in its record, "
                               "so the two cannot be compared; confirm both from the datasheets",
                               *s_r);
+            notes.push_back(buf);
+        }
+        // MOSFET body-diode reverse recovery (lead rule R1, 2026-12-08; ABT #3133, #3250): a
+        // higher Qrr / trr WARNs, one stated by one record only is UNVERIFIED; both say so in a
+        // note naming the values.
+        if (cat == "mosfet" && (spec.key == "qrr" || spec.key == "trr") &&
+            (verdict == UNVERIFIED || verdict == WARN)) {
+            const bool q = spec.key == "qrr";
+            const double scale = 1e9;  // C -> nC, s -> ns
+            const char* what = q ? "body-diode reverse-recovery charge Qrr"
+                                 : "body-diode reverse-recovery time trr";
+            const char* unit = q ? "nC" : "ns";
+            const auto o_v = num(original, spec.key.c_str()), s_v = num(cand, spec.key.c_str());
+            char buf[480];
+            if (verdict == WARN && o_v && s_v)
+                std::snprintf(buf, sizeof buf,
+                              "%s %.4g %s against the original's %.4g %s — a slower body diode: "
+                              "more recovery loss and stress in a hard-commutated bridge "
+                              "(the records state no test di/dt or current); confirm it from "
+                              "both datasheets",
+                              what, *s_v * scale, unit, *o_v * scale, unit);
+            else if (o_v)
+                std::snprintf(buf, sizeof buf,
+                              "%s stated by the original only (%.4g %s) — the substitute's body "
+                              "diode recovery is unknown; confirm it from its datasheet if the "
+                              "body diode conducts in the circuit",
+                              what, *o_v * scale, unit);
+            else
+                std::snprintf(buf, sizeof buf,
+                              "%s stated by the substitute only (%.4g %s) — the original's is not "
+                              "in its record; confirm both from the datasheets",
+                              what, *s_v * scale, unit);
             notes.push_back(buf);
         }
         // IGBT turn-off energy (owner 2026-12-05, ABT #2958): a higher Eoff WARNs, one stated

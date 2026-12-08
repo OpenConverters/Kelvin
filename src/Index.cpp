@@ -502,6 +502,8 @@ void row_io(Ar& ar, MosfetRow& r) {
     ar.str(r.price_quotes);       // v22 (owner 2026-11-14, price)
     ar.str(r.price_breaks);  // v29 (owner 2026-12-07: distributorInfo.priceBreaks[])
     ar.dbl(r.power_dissipation);  // v27 (ABT #2845: electrical.powerDissipation)
+    ar.dbl(r.qrr);                // v27 (ABT #3133: body-diode reverse recovery)
+    ar.dbl(r.trr);
     ar.boolean(r.is_production);
     ar.boolean(r.datasheet_usable);
 }

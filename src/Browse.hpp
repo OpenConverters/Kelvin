@@ -93,6 +93,8 @@ inline const FieldTable<MosfetRow>& fields<MosfetRow>() {
          {"rth_jc", &MosfetRow::rth_jc},
          {"tj_max", &MosfetRow::tj_max},
          {"power_dissipation", &MosfetRow::power_dissipation},  // v27 (ABT #2845)
+         {"qrr", &MosfetRow::qrr},  // body-diode reverse recovery (ABT #3133)
+         {"trr", &MosfetRow::trr},
          {"body_length", &MosfetRow::length_m},
          {"body_width", &MosfetRow::width_m},
          {"body_height", &MosfetRow::height_m}},

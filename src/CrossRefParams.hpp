@@ -156,6 +156,9 @@ inline std::optional<double> warn_depth_between(double value, double pass_limit,
                                                 double fail_limit) {
     const double span = fail_limit - pass_limit;
     if (span == 0.0) return std::nullopt;  // no band between the limits: nothing to scale on
+    // An infinite ceiling over a stated 0 (0 x inf, a GaN Qrr = 0 original, ABT #3133) is no
+    // band either: NaN, not a depth.
+    if (std::isnan(span)) return std::nullopt;
     return std::clamp((value - pass_limit) / span, 0.0, 1.0);
 }
 
@@ -953,6 +956,15 @@ inline const std::vector<ParamSpec>& params_for(const std::string& category) {
         // band: an infinite ceiling, the IGBT Eoff form), stated by one record only ->
         // UNVERIFIED; both with a note naming the stated values, no cap (CrossRef.hpp).
         {"rth_jc", D::Lower, std::numeric_limits<double>::infinity(), std::nullopt, false, false,
+         nullptr},
+        // Body-diode reverse recovery charge / time (ABT #3133 / #3250: fast-body-diode
+        // originals took standard-diode substitutes with no word). The same R1 form: lower or
+        // equal passes, ANY higher value WARNs, one side stated -> UNVERIFIED, each with a note
+        // naming the values (CrossRef.hpp). The records state no recovery test conditions
+        // (di/dt, If, Vr), so the figures are compared as stated and the note says so.
+        {"qrr", D::Lower, std::numeric_limits<double>::infinity(), std::nullopt, false, false,
+         nullptr},
+        {"trr", D::Lower, std::numeric_limits<double>::infinity(), std::nullopt, false, false,
          nullptr},
     };
     static const std::vector<ParamSpec> kDiode = {
