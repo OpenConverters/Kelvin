@@ -1243,6 +1243,15 @@ inline const std::vector<ParamSpec>& params_for(const std::string& category) {
         {"stability_ppm", D::Lower, 1.0, std::nullopt, false, false, nullptr},
         {"aging_ppm_y", D::Lower, 2.0, std::nullopt, false, false, nullptr},
         {"esr", D::Lower, 1.5, std::nullopt, false, false, nullptr},
+        // An oscillator's RMS phase jitter (TDAS electrical.rmsPhaseJitter, s; ABT #3115:
+        // AK1BDBR1-156.2500T3, 35 fs, was offered parts the judge read at 300-500 fs, and the
+        // field never reached the ranker). Lower or equal passes; ANY higher value WARNs (no FAIL
+        // band, an infinite ceiling: it is not a primary limit the family rejects on), with a
+        // note naming both figures (CrossRef.hpp). Stated by one record only -> UNVERIFIED with
+        // a note, no cap; stated by neither -> no row. TDAS states no integration band, so the
+        // two figures are compared as stated.
+        {"rms_phase_jitter", D::Lower, std::numeric_limits<double>::infinity(), std::nullopt,
+         false, false, nullptr},
         // An active oscillator runs from the board's rail, and the board's rail is
         // whatever the ORIGINAL's stated supply range allows: Kelvin cannot see which
         // voltage inside it the design actually uses. So the substitute's range must

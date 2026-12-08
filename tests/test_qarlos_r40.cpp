@@ -1,0 +1,192 @@
+// Qarlos rounds 40-42 (Kelvin v27 49e5758). Real catalogue records, copied verbatim from the live
+// data (tools/qarlos/bench/refresh-1203/public-data) into tests/fixtures/qarlos_3*.ndjson. Each
+// is extracted into a shard, browsed (the row the web receives), turned into the ranker spec the
+// way web/src/crossref.js builds it, and ranked.
+#include <algorithm>
+#include <string>
+#include <tuple>
+#include <vector>
+
+#include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+
+#include "Browse.hpp"
+#include "CrossRef.hpp"
+#include "Index.hpp"
+
+using nlohmann::json;
+
+namespace {
+std::string fixture(const char* f) { return std::string(KELVIN_TEST_DIR) + "/fixtures/" + f; }
+
+json nz(const json& v) { return v.is_number() && v.get<double>() > 0 ? v : json(nullptr); }
+json raw(const json& r, const char* k) {
+    return r.contains(k) && !r[k].is_null() ? r[k] : json(nullptr);
+}
+json str_or_null(const json& r, const char* k) {
+    const std::string v = r.contains(k) && r[k].is_string() ? r[k].get<std::string>() : "";
+    return v.empty() ? json(nullptr) : json(v);
+}
+json num_at(const json& r, const char* k) { return r.contains(k) ? nz(r[k]) : json(nullptr); }
+
+// web/src/crossref.js base().
+json base(const json& r) {
+    json s;
+    s["mpn"] = r.at("mpn");
+    s["length_m"] = num_at(r, "lengthM");
+    s["width_m"] = num_at(r, "widthM");
+    s["height_m"] = num_at(r, "heightM");
+    s["case_code"] = r.value("caseCode", "");
+    s["mount"] = r.value("mount", "");
+    s["lead_pitch_m"] = num_at(r, "leadPitchM");
+    s["is_production"] = raw(r, "is_production");
+    s["lifecycle_status"] = raw(r, "lifecycleStatus");
+    s["provenance_retracted"] = r.value("provenanceRetracted", false);
+    s["provenance_inferred_only"] = r.value("provenanceInferredOnly", false);
+    s["retracted_fields"] = r.contains("provenanceRetractedFields") &&
+                                    r["provenanceRetractedFields"].is_array()
+                                ? r["provenanceRetractedFields"]
+                                : json::array();
+    s["retraction_reason"] = r.value("provenanceRetractionReason", "");
+    s["box_axes_ambiguous"] = r.value("boxAxesAmbiguous", false);
+    return s;
+}
+
+// web/src/crossref.js XREF timing spec().
+json timing_spec(const json& r) {
+    json s = base(r);
+    s["subtype"] = r.value("device_type", "");
+    s["technology"] = r.value("technology", "");
+    s["device_type"] = r.value("device_type", "");
+    s["frequency"] = num_at(r, "frequency");
+    s["frequency_range_min"] = num_at(r, "frequency_min");
+    s["frequency_range_max"] = num_at(r, "frequency_max");
+    s["load_capacitance"] = num_at(r, "load_capacitance");
+    s["load_capacitance_pF"] = r.contains("load_capacitance") && r["load_capacitance"].is_number()
+                                   ? json(r["load_capacitance"].get<double>() * 1e12)
+                                   : json(nullptr);
+    s["built_in_capacitance"] = num_at(r, "built_in_capacitance");
+    s["esr"] = num_at(r, "esr");
+    s["output_type"] = str_or_null(r, "output_type");
+    s["mode"] = str_or_null(r, "mode");
+    s["enable_function"] = str_or_null(r, "enable_function");
+    s["supply_min_V"] = num_at(r, "vsupply_min");
+    s["supply_max_V"] = num_at(r, "vsupply_max");
+    s["current_consumption"] = num_at(r, "current_consumption");
+    s["tolerance_ppm"] = r.contains("frequency_tolerance") && r["frequency_tolerance"].is_number()
+                             ? json(r["frequency_tolerance"].get<double>() * 1e6)
+                             : json(nullptr);
+    s["stability_ppm"] = r.contains("frequency_stability") && r["frequency_stability"].is_number()
+                             ? json(r["frequency_stability"].get<double>() * 1e6)
+                             : json(nullptr);
+    s["rms_phase_jitter"] = num_at(r, "rms_phase_jitter");
+    s["temp_min_C"] = raw(r, "temp_min_c");
+    s["temp_max_C"] = raw(r, "temp_max_c");
+    return s;
+}
+
+// web/src/crossref.js XREF resistor spec().
+json resistor_spec(const json& r) {
+    json s = base(r);
+    s["value_si"] = num_at(r, "resistance");
+    s["power_rating"] = num_at(r, "power_rating");
+    s["tolerance_pct"] = r.contains("tolerance") && r["tolerance"].is_number() &&
+                                 r["tolerance"].get<double>() > 0
+                             ? json(r["tolerance"].get<double>() * 100)
+                             : json(nullptr);
+    s["family"] = r.value("family", "");
+    s["power_rating_temperature"] = raw(r, "power_rating_temperature");
+    s["derating_temperature"] = raw(r, "derating_temperature");
+    s["derating_amplitude"] = raw(r, "derating_amplitude");
+    s["technology"] = r.value("technology", "");
+    s["tcr"] = raw(r, "tcr");
+    s["temp_min_C"] = raw(r, "temp_min_c");
+    s["temp_max_C"] = raw(r, "temp_max_c");
+    s["current_sense"] = r.value("current_sense", false) == true;
+    s["pulse_withstanding"] = r.value("pulse_withstanding", false) == true;
+    s["max_voltage_V"] = num_at(r, "max_voltage");
+    s["number_of_elements"] = num_at(r, "number_of_elements");
+    s["internal_connection"] = str_or_null(r, "internal_connection");
+    return s;
+}
+
+// web/src/crossref.js XREF varistor spec().
+json varistor_spec(const json& r) {
+    json s = base(r);
+    s["value_si"] = num_at(r, "varistor_voltage");
+    s["clamping_voltage"] = num_at(r, "clamping_voltage");
+    s["peak_surge_current"] = num_at(r, "peak_surge_current");
+    s["max_continuous_dc_voltage"] = num_at(r, "max_continuous_dc_voltage");
+    s["capacitance"] = num_at(r, "capacitance");
+    s["max_continuous_ac_voltage"] = num_at(r, "max_continuous_ac_voltage");
+    s["energy_absorption"] = num_at(r, "energy_absorption");
+    s["surge_waveform"] = r.value("surge_waveform", "");
+    s["clamping_current"] = num_at(r, "clamping_current");
+    s["temp_min_C"] = raw(r, "temp_min_c");
+    s["temp_max_C"] = raw(r, "temp_max_c");
+    s["technology"] = r.value("technology", "");
+    return s;
+}
+
+template <class Shard>
+json rows_by_mpn(const Shard& sh) {
+    json m = json::object();
+    const json b = kelvin::browse::browse_rows(sh, json{{"limit", 100}});
+    for (const auto& r : b.at("rows")) m[r.at("mpn").get<std::string>()] = r;
+    return m;
+}
+
+const json& cand_of(const json& r, const std::string& mpn) {
+    for (const auto& c : r.at("candidates"))
+        if (c.value("mpn", "") == mpn) return c;
+    FAIL("candidate " << mpn << " not ranked");
+    static const json none;
+    return none;
+}
+std::string verdict_of(const json& c, const std::string& name) {
+    for (const auto& p : c.at("params"))
+        if (p.value("name", "") == name) return p.value("verdict", "");
+    return "";
+}
+bool has_note(const json& c, const std::string& needle) {
+    if (!c.contains("notes") || !c["notes"].is_array()) return false;
+    for (const auto& n : c["notes"])
+        if (n.get<std::string>().find(needle) != std::string::npos) return true;
+    return false;
+}
+}  // namespace
+
+// ABT #3115. RMS phase jitter (TDAS electrical.rmsPhaseJitter) reached the row but never the
+// ranker, so a 100 fs VCXO took a 6 ps one with no word about it. Now: lower or equal passes, a
+// higher figure WARNs with a note naming both (R1, a stated field compared in its natural
+// direction; not a primary limit, so never a FAIL). The ticket's own pair (AK1BDBR1-156.2500T3,
+// 35 fs, against 634L15623I2T, no figure on record) gets the jitter row as UNVERIFIED instead of
+// no row at all.
+TEST_CASE("ABT #3115: RMS phase jitter is compared, a higher figure WARNs with both values",
+          "[qarlos-3115][crossref][timing]") {
+    const json rows = rows_by_mpn(kelvin::build_timing_shard(fixture("qarlos_3115_timing_jitter.ndjson")));
+    REQUIRE(rows.size() == 5);
+    REQUIRE(rows.at("ABLJO-V-120.000MHZ").at("rms_phase_jitter").get<double>() == 1e-13);
+    REQUIRE(rows.at("ASVV-120.000MHZ-N102-T").at("rms_phase_jitter").get<double>() == 6e-12);
+
+    const json r = kelvin::crossref::cross_reference(
+        "timeBase", timing_spec(rows.at("ABLJO-V-120.000MHZ")),
+        json::array({timing_spec(rows.at("ABLJO-V-120.000MHZ-T")),
+                     timing_spec(rows.at("ASVV-120.000MHZ-N102-T"))}));
+    const json& same = cand_of(r, "ABLJO-V-120.000MHZ-T");
+    const json& worse = cand_of(r, "ASVV-120.000MHZ-N102-T");
+    INFO(worse.dump(1));
+    CHECK(verdict_of(same, "rms_phase_jitter") == "pass");
+    CHECK_FALSE(has_note(same, "phase jitter"));
+    CHECK(verdict_of(worse, "rms_phase_jitter") == "warn");
+    CHECK(has_note(worse, "higher RMS phase jitter: the substitute's 6000 fs against the "
+                          "original's 100 fs"));
+    CHECK(worse.value("grade", "") != "drop_in");
+
+    // The ticket's pair: the substitute's record states no jitter.
+    const json t = kelvin::crossref::cross_reference(
+        "timeBase", timing_spec(rows.at("AK1BDBR1-156.2500T3")),
+        json::array({timing_spec(rows.at("634L15623I2T"))}));
+    CHECK(verdict_of(cand_of(t, "634L15623I2T"), "rms_phase_jitter") == "unverified");
+}
+

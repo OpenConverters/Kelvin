@@ -453,6 +453,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
             return {"electrical.loadCapacitance"};
         if (name == "built_in_capacitance") return {"electrical.builtInCapacitance"};
         if (name == "esr") return {"electrical.equivalentSeriesResistance"};
+        if (name == "rms_phase_jitter") return {"electrical.rmsPhaseJitter"};  // ABT #3115
         if (name == "supply_min_V" || name == "supply_max_V" || name == "current_consumption")
             return {"electrical.supply"};
         if (name == "technology") return {"electrical.technology"};
@@ -4124,6 +4125,21 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                 notes.push_back(std::string(buf) +
                                 " — less start-up (negative-resistance) margin in the original's "
                                 "oscillator circuit; confirm the margin with the substitute");
+            }
+        }
+        // An oscillator's RMS phase jitter (ABT #3115): a higher figure WARNs (kTimeBase), and the
+        // note names both. Verdict, penalty and grade come from the table row.
+        if (cat == "timeBase" && spec.key == "rms_phase_jitter" && verdict == WARN) {
+            const auto o_j = num(original, "rms_phase_jitter"), s_j = num(cand, "rms_phase_jitter");
+            if (o_j && s_j) {
+                char buf[320];
+                std::snprintf(buf, sizeof buf,
+                              "higher RMS phase jitter: the substitute's %g fs against the "
+                              "original's %g fs — more phase noise on the clock; confirm the "
+                              "design's jitter budget, and that both figures are integrated over "
+                              "the same band, from the datasheets",
+                              *s_j * 1e15, *o_j * 1e15);
+                notes.push_back(buf);
             }
         }
         if (cat == "diode" && spec.key == "vz_tolerance_pct") {

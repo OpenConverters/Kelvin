@@ -285,6 +285,9 @@ export const XREF = [
       current_consumption: nz(r.current_consumption),
       tolerance_ppm: r.frequency_tolerance != null ? r.frequency_tolerance * 1e6 : null,
       stability_ppm: r.frequency_stability != null ? r.frequency_stability * 1e6 : null,
+      // An oscillator's RMS phase jitter (s), graded lower-is-better by the ranker (ABT #3115).
+      // The row carried it since v22 but the spec never passed it. Null when unstated.
+      rms_phase_jitter: nz(r.rms_phase_jitter),
       // Raw, NOT through nz(): a cold limit is negative and 0 degC is a real rating. The
       // ranker's PARAM_SPECS compare both ends (ABT #2033, #2046).
       temp_min_C: r.temp_min_c ?? null, temp_max_C: r.temp_max_c ?? null }),
@@ -300,6 +303,7 @@ export const XREF = [
       { key: 'output_type', label: 'output', row: 'output_type', str: true },
       { key: 'enable_function', label: 'pin 1', row: 'enable_function', str: true },
       { key: 'stability_ppm', label: 'stab', row: 'frequency_stability', unit: 'ppm', scale: 1e6 },
+      { key: 'rms_phase_jitter', label: 'jitter', row: 'rms_phase_jitter', unit: 's' },
       { key: 'temp_min_C', label: 'T min', row: 'temp_min_c', unit: '°C' },
       { key: 'temp_max_C', label: 'T max', row: 'temp_max_c', unit: '°C' },
     ],
