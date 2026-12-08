@@ -443,6 +443,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "default_output_state") return {"electrical.defaultOutputState"};  // #2932
         if (name == "shutdown_pins") return {"pinout"};                                // #2949
         if (name == "sfdr_db") return {"electrical.dynamics"};                         // #3146
+        if (name == "output_enable") return {"electrical.outputEnable"};               // #3170
         if (name == "integrated_isolated_power")
             return {"electrical.integratedIsolatedPower"};                             // #3169
         if (name == "on_resistance") return {"electrical.onResistance"};
@@ -6068,6 +6069,35 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                 "original's record states none",
                           o_v ? *o_v : *s_v);
             notes.push_back(std::string(b) + " — confirm it from the datasheet");
+        }
+    }
+    // A digital isolator's output enable (ABT #3170: SI86SM42EC-AS1, output enable, took
+    // ISOW7842DWE, none, with no word). Rule R1: a lost output enable is the worse value — a WARN
+    // (demoted, the warn penalty, a regression) with a note; the design may drive the outputs to
+    // high impedance. A substitute that adds one loses nothing: PASS. One side unstated is
+    // UNVERIFIED and noted; no cap.
+    if (cat == "analog" && str(original, "subtype") == "digitalIsolator") {
+        const std::string o_e = str(original, "output_enable"), s_e = str(cand, "output_enable");
+        if (o_e == "yes" && s_e == "no") {
+            params.push_back({{"name", "output_enable"}, {"verdict", WARN}});
+            demote();
+            penalty += opt.gate_weight * kVerdictWarnPenalty;
+            ++worse;
+            notes.push_back("the original has output-enable pins (outputs to high impedance); the "
+                            "substitute states none — the enable function is lost; not a "
+                            "substitute where the design drives output enable");
+        } else if (!o_e.empty() && !s_e.empty()) {
+            params.push_back({{"name", "output_enable"}, {"verdict", PASS}});
+        } else if (o_e.empty() != s_e.empty()) {
+            params.push_back({{"name", "output_enable"}, {"verdict", UNVERIFIED}});
+            const std::string has = (o_e.empty() ? s_e : o_e) == "yes" ? "has" : "has no";
+            notes.push_back(!o_e.empty()
+                                ? "the original " + has + " output enable; the substitute's "
+                                  "record does not state whether it has one — confirm it from "
+                                  "the datasheet"
+                                : "the substitute " + has + " output enable; the original's "
+                                  "record does not state whether it has one — confirm the "
+                                  "enable pins match from both datasheets");
         }
     }
     // A digital isolator's integrated isolated DC-DC (ABT #3169: ISOW7742QDFMRQ1, with isolated

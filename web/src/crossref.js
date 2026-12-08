@@ -723,6 +723,7 @@ export const XREF = [
       { key: 'default_output_state', label: 'default out', row: 'default_output_state', str: true },
       { key: 'shutdown_pins', label: 'SHDN pins', row: 'shutdown_pins', unit: '' },
       { key: 'sfdr_db', label: 'SFDR', row: 'sfdr', unit: 'dB' },
+      { key: 'output_enable', label: 'OE', row: 'output_enable', str: true },
     ],
   },
   {

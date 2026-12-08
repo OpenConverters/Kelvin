@@ -216,3 +216,23 @@ TEST_CASE("ABT #3169: an isolator's integrated isolated power on one record only
                        "140 mA); the original's record states none"));
 }
 
+TEST_CASE("ABT #3170: an isolator that loses the original's output enable warns",
+          "[qarlos-3170][crossref][analog]") {
+    const json r = rows("qarlos_3169_isolators.ndjson");
+    REQUIRE(r.at("SI86SM42EC-AS1").value("output_enable", "") == "yes");
+    REQUIRE(r.at("ISOW7842DWE").value("output_enable", "") == "no");
+    const json x = xref(r, "SI86SM42EC-AS1", {"ISOW7842DWE", "ISOW7742QDFMRQ1"});
+    const json* lost = cand(x, "ISOW7842DWE");
+    REQUIRE(lost != nullptr);
+    {
+        INFO(lost->dump(1));
+        CHECK(verdict_of(*lost, "output_enable") == "warn");
+        CHECK(lost->value("status", "") == "partial");
+        CHECK(has_note(*lost, "the enable function is lost"));
+    }
+    const json* kept = cand(x, "ISOW7742QDFMRQ1");
+    REQUIRE(kept != nullptr);
+    INFO(kept->dump(1));
+    CHECK(verdict_of(*kept, "output_enable") == "pass");
+}
+

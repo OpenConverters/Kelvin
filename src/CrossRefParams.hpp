@@ -1411,6 +1411,7 @@ inline std::string param_label(const std::string& key) {
         {"default_output_state", "default output state"},
         {"shutdown_pins", "shutdown pins"},
         {"sfdr_db", "spurious-free dynamic range (SFDR)"},
+        {"output_enable", "output enable"},
         {"integrated_isolated_power", "integrated isolated power"},
         {"endurance_h", "rated endurance"},
     };

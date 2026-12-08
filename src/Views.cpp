@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cmath>
 #include <regex>
+#include <set>
 #include <stdexcept>
 #include <tuple>
 #include <unordered_map>
@@ -3171,6 +3172,10 @@ std::optional<AnalogRow> extract_analog(const json& env) {
             set_if_pos(r.data_rate, get_num(*elec, "maximumDataRate"));
             // Its output level with the input side unpowered or open (ABT #2932), as stated.
             r.default_output_state = get_str(*elec, "defaultOutputState").value_or("");
+            // Its output enable (ABT #3170), tri-state like the rail-to-rail flags below: a
+            // stated boolean is "yes" / "no", anything else stays "" (unstated, never "no").
+            if (const json* oe = obj_get(*elec, "outputEnable"); oe && oe->is_boolean())
+                r.output_enable = oe->get<bool>() ? "yes" : "no";
             // Its integrated isolated DC-DC (ABT #3169): the block's maximum output current and
             // output-voltage window, each read with the canonical resolver.
             if (const json* ip = obj_get(*elec, "integratedIsolatedPower");
