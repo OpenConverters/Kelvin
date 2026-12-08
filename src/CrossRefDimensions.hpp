@@ -861,7 +861,13 @@ inline const std::vector<std::string>& smd_tokens() {
     static const std::vector<std::string> t{
         "0201", "0402", "0603", "0805", "1206", "1210", "1812", "2010", "2512", "2920",
         "DFN",  "SON",  "TDFN", "CSP",  "SOT",  "SOIC", "SOP",  "DPAK", "D2PAK",
-        "QFN",  "BGA",  "LGA",  "SMA",  "SMB",  "SMC"};
+        "QFN",  "BGA",  "LGA",  "SMA",  "SMB",  "SMC",
+        // Infineon's TSLP ("Thin Small Leadless Package"; PG-TSLP-3-1 is a 1.0 x 0.6 x
+        // 0.35 mm leadless body with a footprint drawing, distributors list BC847BL3E6327 as
+        // surface mount) is an SMD outline like DFN / SON. Unclassified, BC847BL3 "TSLP-3-1" read mount 'not
+        // stated' and through-hole TO-92 BC550CTA ranked first for it at minor_review instead
+        // of being rejected as a different board process (ABT #3186).
+        "TSLP"};
     return t;
 }
 

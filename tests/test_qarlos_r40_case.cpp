@@ -243,3 +243,29 @@ TEST_CASE("ABT #3110: SC-70-3 / SOT-323-3 is the SC-70 / SOT-323 outline",
     CHECK(c.value("footprint", "") == "different_case");
 }
 
+// ABT #3186: Infineon BC847BL3 "TSLP-3-1" (no stated mount) took through-hole onsemi BC550CTA
+// "TO-92-3 LF" as its first substitute at minor_review: TSLP did not classify as SMD.
+TEST_CASE("ABT #3186: a TSLP leadless original rejects a through-hole TO-92 substitute",
+          "[qarlos][crossref][bjt][mount][abt3186]") {
+    using kelvin::crossref::mount_class;
+    CHECK(mount_class("", "TSLP-3-1") == "smd");
+
+    const json rows = rows_by_mpn(kelvin::build_bjt_shard(fixture("qarlos_3186_bjt_tslp.ndjson")));
+    REQUIRE(rows.size() == 3);
+    REQUIRE(rows.at("BC847BL3").value("caseCode", "") == "TSLP-3-1");
+    REQUIRE(rows.at("BC847BL3").value("mount", "") == "");
+    REQUIRE(rows.at("BC550CTA").value("caseCode", "") == "TO-92-3 LF");
+    const json r = kelvin::crossref::cross_reference(
+        "bjt", bjt_spec(rows.at("BC847BL3")),
+        json::array({bjt_spec(rows.at("BC550CTA")), bjt_spec(rows.at("BC817-40"))}));
+    const json& tht = only_cand(r, "BC550CTA");
+    INFO(notes_of(tht));
+    CHECK(verdict_of(tht, "mounting") == "fail");
+    CHECK(tht.value("grade", "") == "no_substitute");
+    // Control: an SMD SOT-23 substitute is not a mount mismatch.
+    const json& smd = only_cand(r, "BC817-40");
+    INFO(notes_of(smd));
+    CHECK(verdict_of(smd, "mounting") != "fail");
+    CHECK(verdict_of(smd, "mounting") != "unverified");
+}
+
