@@ -446,6 +446,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "output_enable") return {"electrical.outputEnable"};               // #3170
         if (name == "integrated_isolated_power")
             return {"electrical.integratedIsolatedPower"};                             // #3169
+        if (name == "cmti") return {"electrical.isolation"};                           // #3171
         if (name == "on_resistance") return {"electrical.onResistance"};
         if (name == "architecture") return {"electrical.architecture"};
         if (name == "gain_min") return {"electrical.minimumGain"};
@@ -6161,6 +6162,38 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                           "); the substitute's record states none — confirm from its datasheet "
                           "that it powers the isolated side, or the design needs its own "
                           "isolated supply");
+        }
+    }
+    // A digital isolator's common-mode transient immunity (ABT #3171: SI86SM42EC-AS1, 100 kV/us,
+    // took ISOW7742QDFMRQ1, 85 kV/us, with no word). Rule R1: higher is better; a lower figure is a
+    // WARN (demoted, the warn penalty, a regression) with a note naming both — not a limit the
+    // family treats as FAIL. One side unstated is UNVERIFIED and noted; no cap.
+    if (cat == "analog" && str(original, "subtype") == "digitalIsolator") {
+        const auto o_c = num(original, "cmti"), s_c = num(cand, "cmti");
+        char b[256];
+        if (o_c && s_c && *s_c < *o_c && !same_stated_value(*s_c, *o_c)) {
+            params.push_back({{"name", "cmti"}, {"verdict", WARN}});
+            demote();
+            penalty += opt.gate_weight * kVerdictWarnPenalty;
+            ++worse;
+            std::snprintf(b, sizeof b,
+                          "lower common-mode transient immunity (CMTI): %g kV/us against the "
+                          "original's %g kV/us",
+                          *s_c / 1e9, *o_c / 1e9);
+            notes.push_back(std::string(b) + " — check the fastest common-mode edge across the "
+                                             "barrier (switching node dv/dt) against it");
+        } else if (o_c && s_c) {
+            params.push_back({{"name", "cmti"}, {"verdict", PASS}});
+            note_direction(Dir::Higher, o_c, s_c);
+        } else if (o_c || s_c) {
+            params.push_back({{"name", "cmti"}, {"verdict", UNVERIFIED}});
+            std::snprintf(b, sizeof b,
+                          o_c ? "the original's common-mode transient immunity (CMTI) is %g "
+                                "kV/us; the substitute's record states none"
+                              : "the substitute's common-mode transient immunity (CMTI) is %g "
+                                "kV/us; the original's record states none",
+                          (o_c ? *o_c : *s_c) / 1e9);
+            notes.push_back(std::string(b) + " — confirm it from the datasheet");
         }
     }
     // ── analog supply window (owner 2026-12-05, ABT #2963) ────────────────────

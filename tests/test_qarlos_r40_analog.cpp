@@ -236,3 +236,22 @@ TEST_CASE("ABT #3170: an isolator that loses the original's output enable warns"
     CHECK(verdict_of(*kept, "output_enable") == "pass");
 }
 
+TEST_CASE("ABT #3171: a lower isolator CMTI warns and is named",
+          "[qarlos-3171][crossref][analog]") {
+    const json r = rows("qarlos_3169_isolators.ndjson");
+    REQUIRE(r.at("SI86SM42EC-AS1").value("cmti", 0.0) == 1e11);
+    REQUIRE(r.at("ISOW7742QDFMRQ1").value("cmti", 0.0) == 8.5e10);
+    const json x = xref(r, "SI86SM42EC-AS1", {"ISOW7742QDFMRQ1", "ISOW7842DWE"});
+    const json* low = cand(x, "ISOW7742QDFMRQ1");
+    REQUIRE(low != nullptr);
+    {
+        INFO(low->dump(1));
+        CHECK(verdict_of(*low, "cmti") == "warn");
+        CHECK(has_note(*low, "lower common-mode transient immunity (CMTI): 85 kV/us against the "
+                             "original's 100 kV/us"));
+    }
+    const json* same = cand(x, "ISOW7842DWE");
+    REQUIRE(same != nullptr);
+    INFO(same->dump(1));
+    CHECK(verdict_of(*same, "cmti") == "pass");
+}

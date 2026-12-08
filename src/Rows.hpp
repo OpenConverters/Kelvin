@@ -1128,6 +1128,10 @@ struct AnalogRow : RowBase {
     double isolated_power_current = kNaN();
     double isolated_power_vout_min = kNaN();
     double isolated_power_vout_max = kNaN();
+    // v27 (ABT #3171): a digital isolator's common-mode transient immunity (PEAS isolationRating
+    // electrical.isolation.cmti, V/s). Stated by 109 of the 144 isolator records (2026-12-08);
+    // NaN when unstated.
+    double cmti = kNaN();
     bool is_production = false;
 };
 

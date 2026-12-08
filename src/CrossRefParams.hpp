@@ -1413,6 +1413,7 @@ inline std::string param_label(const std::string& key) {
         {"sfdr_db", "spurious-free dynamic range (SFDR)"},
         {"output_enable", "output enable"},
         {"integrated_isolated_power", "integrated isolated power"},
+        {"cmti", "common-mode transient immunity (CMTI)"},
         {"endurance_h", "rated endurance"},
     };
     for (const auto& [k, label] : kLabels)

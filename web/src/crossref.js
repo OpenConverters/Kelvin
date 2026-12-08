@@ -724,6 +724,7 @@ export const XREF = [
       { key: 'shutdown_pins', label: 'SHDN pins', row: 'shutdown_pins', unit: '' },
       { key: 'sfdr_db', label: 'SFDR', row: 'sfdr', unit: 'dB' },
       { key: 'output_enable', label: 'OE', row: 'output_enable', str: true },
+      { key: 'cmti', label: 'CMTI', row: 'cmti', unit: 'V/s' },
     ],
   },
   {

@@ -3214,6 +3214,8 @@ std::optional<AnalogRow> extract_analog(const json& env) {
         if (const json* iso = obj_get(*elec, "isolation"); iso && iso->is_object()) {
             set_if_pos(r.isolation_voltage_rms, resolve_field(*iso, "withstandVoltageRms"));
             set_if_pos(r.isolation_duration_s, resolve_field(*iso, "withstandVoltageDuration"));
+            // Common-mode transient immunity (ABT #3171), V/s.
+            set_if_pos(r.cmti, resolve_field(*iso, "cmti"));
         }
         const json* supply = obj_get(*elec, "supply");
         if (supply) {

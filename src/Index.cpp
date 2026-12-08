@@ -765,6 +765,7 @@ void row_io(Ar& ar, AnalogRow& r) {
     ar.dbl(r.isolated_power_current);   // v29 (ABT #3169: integratedIsolatedPower)
     ar.dbl(r.isolated_power_vout_min);  // v29 (ABT #3169)
     ar.dbl(r.isolated_power_vout_max);  // v29 (ABT #3169)
+    ar.dbl(r.cmti);                  // v29 (ABT #3171: electrical.isolation.cmti)
     ar.boolean(r.is_production);
 }
 
