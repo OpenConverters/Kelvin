@@ -4677,6 +4677,37 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // (Qarlos r38 seed 38483955). Two records stating no electrical at all are not this case:
     // nothing was left unweighed, and a part against its own copy stays 'equivalent'.
     bool analog_electricals_unweighed = false;
+    // An amplifier's speed stated by the original and not by the substitute (ABT #3076:
+    // ADA4857-2, 410 MHz / 2800 V/us, took TL103W, whose record states neither, as 'minor_review
+    // / upgrade' with no word on either). Rule R1: one side unstated is UNVERIFIED with a note
+    // naming the original's figure — no demotion, no cap. Rule R4: 'upgrade' / 'equivalent' would
+    // claim the substitute is not behind on the very axes it was never weighed on, so either
+    // reads 'unknown', as for the magnetic rated current the substitute does not state.
+    bool analog_speed_unweighed = false;
+    if (cat == "analog") {
+        for (const auto& p : params) {
+            const std::string name = p.value("name", "");
+            if ((name != "gbw" && name != "slew_rate") || p.value("verdict", "") != UNVERIFIED)
+                continue;
+            const auto o = num(original, name.c_str());
+            if (!o || num(cand, name.c_str())) continue;
+            analog_speed_unweighed = true;
+            char b[200];
+            if (name == "gbw")
+                std::snprintf(b, sizeof b,
+                              "the original's gain-bandwidth product is %g MHz; the substitute's "
+                              "record states none",
+                              *o / 1e6);
+            else
+                std::snprintf(b, sizeof b,
+                              "the original's slew rate is %g V/us; the substitute's record "
+                              "states none",
+                              *o / 1e6);
+            notes.push_back(std::string(b) + " — whether it keeps up is unknown; confirm it "
+                                             "from the datasheet before calling this swap an "
+                                             "upgrade");
+        }
+    }
     if (cat == "analog") {
         bool any_established = false;
         int compared = 0;

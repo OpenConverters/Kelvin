@@ -167,7 +167,8 @@ if (KELVIN_BUILD_TESTS AND NOT EMSCRIPTEN AND KELVIN_TOP)
         tests/test_qarlos_r40_connector.cpp
         tests/test_qarlos_r40_diode.cpp
         tests/test_qarlos_r40_mosfet.cpp
-        tests/test_qarlos_r40_bjt_igbt.cpp)
+        tests/test_qarlos_r40_bjt_igbt.cpp
+        tests/test_qarlos_r40_analog.cpp)
     target_compile_definitions(test_kelvin PRIVATE
         KELVIN_TEST_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
     target_link_libraries(test_kelvin PRIVATE kelvin Catch2::Catch2WithMain)
