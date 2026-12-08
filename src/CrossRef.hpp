@@ -3759,6 +3759,24 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         }
         if (cat == "connector" && verdict == FAIL) {
             if (spec.key == "pitch_mm") connector_pitch_conflict = true;
+            // A card-edge connector takes the edge of a printed card: its contact pitch is the
+            // pitch of the fingers on the card the original mates with, not only a land pattern
+            // on the board. A different pitch (the pin-field rule above already FAILed it, so the
+            // difference is real over the row) cannot accept that card at all, so it rejects like
+            // a different interface (ABT #3071 / #3165: TE 1-5530843-0,
+            // 2.54 mm, came back 'partial' for EDAC 357-086-422-202 and 337-086-559-201, 3.96 mm).
+            // A row-count difference alone (both pitches the same) keeps the land-pattern rule.
+            if (spec.key == "pitch_mm" && str(original, "family") == "cardEdge") {
+                const auto o_p = num(original, "pitch_mm"), s_p = num(cand, "pitch_mm");
+                if (o_p && s_p && !same_stated_value(*o_p, *s_p)) {
+                    notes.push_back("card-edge contact pitch differs: " + mm(*o_p * 1e-3) +
+                                    " -> " + mm(*s_p * 1e-3) +
+                                    " mm — the card the original mates with has its edge "
+                                    "fingers at the original's pitch and does not fit this "
+                                    "connector; not a substitute");
+                    return reject("card-edge contact pitch differs (the mating card does not fit)");
+                }
+            }
             if (spec.key == "contact_plating") connector_plating_conflict = true;
             // Gender and wire termination are identities that reject (is_hard_param), so
             // their note is written HERE, before the reject below returns — a bare "an

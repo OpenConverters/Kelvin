@@ -1,5 +1,5 @@
 // Qarlos rounds 40-42 (Kelvin v27 49e5758, TAS 5bcf4c5 shards 2026-12-06), the connector batch:
-// ABT #3070 (solder-tail length), #3085 (dielectric withstanding voltage), #3101 (terminal-block levels), #3102 (board-to-board stack height). Real catalogue records, copied verbatim from the live public
+// ABT #3070 (solder-tail length), #3085 (dielectric withstanding voltage), #3101 (terminal-block levels), #3102 (board-to-board stack height), #3071 (card-edge pitch). Real catalogue records, copied verbatim from the live public
 // data into tests/fixtures/qarlos_<ticket>_*.ndjson. Each is extracted into a shard, serialised
 // and read back (the shard format), browsed (the row the web receives), turned into the ranker
 // spec the way web/src/crossref.js builds it, and ranked with the options the web passes.
@@ -264,4 +264,30 @@ TEST_CASE("ABT #3102: a board-to-board connector's stack height is carried and c
     past["stack_height_m"] = 0.01 * 0.994;
     CHECK(verdict_of(rank_one(orig, near), "stack_height_m") == "pass");
     CHECK(verdict_of(rank_one(orig, past), "stack_height_m") == "warn");
+}
+
+// ABT #3071: EDAC 357-086-422-202 is an 86-position card-edge connector at 3.96 mm; TE
+// 1-5530843-0 is an 86-position card-edge connector at 2.54 mm. It came back 'partial' with only
+// a land-pattern note, but a card-edge connector's pitch is the pitch of the fingers on the card
+// it takes: the original's card does not fit at all. Lead decision 2026-12-08: a different
+// card-edge pitch is a FAIL that rejects.
+TEST_CASE("ABT #3071: a card-edge connector at another contact pitch is not a substitute",
+          "[qarlos-3071][crossref][connector]") {
+    const json rows = rows_by_mpn("qarlos_3071_card_edge_pitch.ndjson");
+    REQUIRE(rows.size() == 3);
+    const json orig = connector_spec(rows.at("357-086-422-202"));
+    const json sub = connector_spec(rows.at("1-5530843-0"));
+    // Premise: both card-edge, the same position count, the two stated pitches.
+    REQUIRE(orig.at("family") == "cardEdge");
+    REQUIRE(sub.at("family") == "cardEdge");
+    REQUIRE(orig.at("positions") == sub.at("positions"));
+    REQUIRE(orig.at("pitch_mm") == 3.96);
+    REQUIRE(sub.at("pitch_mm") == 2.54);
+
+    const json c = rank_one(orig, sub);
+    INFO(c.dump(1));
+    CHECK(verdict_of(c, "pitch_mm") == "fail");
+    CHECK(c.at("status") == "no_substitute");
+    CHECK(c.at("grade") == "no_substitute");
+    CHECK(has_note(c, "card-edge contact pitch differs: 3.96 -> 2.54 mm"));
 }
