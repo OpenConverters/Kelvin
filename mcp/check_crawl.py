@@ -4,10 +4,12 @@ fetcher that does not run JavaScript receives. Stands in for the Search Console 
 
     python3 mcp/check_crawl.py [BASE_URL] [SAMPLE]
 
-robots.txt must allow the pages and name the sitemap; the sitemap index and its children must be
+robots.txt must allow the pages and name the sitemap (it may keep crawlers out of /api/, and does:
+an API call is a computation, not a page); the sitemap index and its children must be
 well-formed; then SAMPLE pages spread over the children are fetched with no JS and must carry the
 MPN in <title> and <h1>, a parseable schema.org Product (JSON-LD) naming the same MPN, a spec
-table, a canonical JSON alternate, and the substitutes section. Paced under 40 requests/minute.
+table, a canonical JSON alternate, and the substitutes section (a link to the cross-reference,
+not a list: pages run no cross-reference). Paced under 40 requests/minute.
 """
 
 import json
@@ -17,10 +19,11 @@ import time
 import urllib.error
 import urllib.request
 from html import unescape
+from urllib.robotparser import RobotFileParser
 from xml.etree import ElementTree
 
-BASE = (sys.argv[1] if len(sys.argv) > 1 else "https://kelvin.openconverters.com").rstrip("/")
-SAMPLE = int(sys.argv[2]) if len(sys.argv) > 2 else 40
+BASE = "https://kelvin.openconverters.com"
+SAMPLE = 40
 NS = {"s": "http://www.sitemaps.org/schemas/sitemap/0.9"}
 
 
@@ -39,11 +42,31 @@ def get(url: str) -> tuple[int, str]:
     return 429, ""
 
 
+# What robots.txt must let a crawler fetch. /api/ may be disallowed; none of these may be.
+CRAWLABLE = ("/", "/part/capacitor/GRM188R71H104KA93D", "/part/capacitor", "/sitemap.xml",
+             "/sitemap-capacitor-1.xml", "/quality", "/llms.txt")
+
+
+def robots_problems(code: int, robots: str, base: str) -> list[str]:
+    """robots.txt must name the sitemap and allow every page; disallowing other paths
+    (the API) is fine."""
+    if code != 200:
+        return [f"robots.txt: {code}"]
+    problems = []
+    if "Sitemap: " + base + "/sitemap.xml" not in robots.splitlines():
+        problems.append(f"robots.txt does not name {base}/sitemap.xml")
+    parser = RobotFileParser()
+    parser.parse(robots.splitlines())
+    for path in CRAWLABLE:
+        if not parser.can_fetch("*", base + path):
+            problems.append(f"robots.txt disallows {path}")
+    return problems
+
+
 def main() -> int:
     problems = []
     code, robots = get(BASE + "/robots.txt")
-    if code != 200 or "Sitemap: " + BASE + "/sitemap.xml" not in robots or "Disallow: /" in robots.replace("Disallow: /\n", "\0"):
-        problems.append(f"robots.txt: {code}, must allow crawling and name {BASE}/sitemap.xml")
+    problems += robots_problems(code, robots, BASE)
     code, index = get(BASE + "/sitemap.xml")
     children = [e.text for e in ElementTree.fromstring(index).iterfind(".//s:loc", NS)] if code == 200 else []
     if not children:
@@ -84,4 +107,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    # Read here, not at import, so the robots rule can be imported by its test.
+    BASE = (sys.argv[1] if len(sys.argv) > 1 else BASE).rstrip("/")
+    SAMPLE = int(sys.argv[2]) if len(sys.argv) > 2 else SAMPLE
     sys.exit(main())

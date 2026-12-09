@@ -188,11 +188,12 @@ every data deploy; the server serves them at `/sitemap.xml` and `/sitemap-*.xml`
 for a directory built from a different catalogue instead of listing parts that may no longer exist.
 `/part/<family>?page=N` is a plain HTML index of 200 parts a page with previous/next links, so a
 crawler that ignores sitemaps can still walk the whole catalogue. `web/public/robots.txt` points at
-the sitemap.
+the sitemap and keeps crawlers out of `/api/` (an API call is a computation, not a page).
 
 The same walk writes `parts-<family>.idx`, every row of the family sorted by lower-cased MPN in
 zlib blocks of 64 rows. `/part/<family>/<mpn>` bisects it through mmap and reads the one NDJSON
-record by byte range: a part page never loads a family's shard. Crawlers fetch ~100k part pages a day; served
+record by byte range: a part page never loads a family's shard and runs no cross-reference (the
+substitutes section links to `/api/v1/crossref`). Crawlers fetch ~100k part pages a day; served
 from the shards, that kept every family resident (2.8 GB in Python plus 2.6 GB in the xref worker)
 and the service died under its 3 GB cap. A missing, stale or corrupt index answers 503 with a
 `reason` (`missing` / `stale` / `corrupt`), never a quiet family load.
