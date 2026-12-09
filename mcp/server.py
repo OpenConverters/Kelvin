@@ -1142,6 +1142,31 @@ def _xref_start() -> subprocess.Popen:
     return proc
 
 
+def _xref_stop(proc: subprocess.Popen) -> None:
+    proc.terminate()
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:               # pragma: no cover
+        proc.kill()
+        proc.wait()
+
+
+def _xref_idle_seconds() -> float:
+    """How long a worker may sit unused before it is stopped (KELVIN_XREF_IDLE_SECONDS, unset =
+    600). A worker's WASM memory only grows — every family it ever cross-referenced stays loaded,
+    ~2.6 GB for all of them — and ending the process is the only way to give it back."""
+    raw = os.environ.get("KELVIN_XREF_IDLE_SECONDS", "").strip()
+    if not raw:
+        return 600.0
+    value = float(raw)
+    if not value > 0:
+        raise ValueError(f"KELVIN_XREF_IDLE_SECONDS must be a positive number of seconds, got {raw!r}")
+    return value
+
+
+XREF_IDLE_SECONDS = _xref_idle_seconds()
+
+
 class _XrefWorker:
     """One Node worker and the queue in front of it."""
 
@@ -1153,6 +1178,7 @@ class _XrefWorker:
         self._cv = threading.Condition()
         self._busy = False
         self._urgent = 0             # callers waiting that go ahead of background chunks
+        self._last_used = time.monotonic()
 
     def _acquire(self, urgent: bool) -> None:
         with self._cv:
@@ -1169,7 +1195,30 @@ class _XrefWorker:
     def _release(self) -> None:
         with self._cv:
             self._busy = False
+            self._last_used = time.monotonic()
             self._cv.notify_all()
+
+    def reap_if_idle(self, idle_seconds: float) -> bool:
+        """Stop the worker if it has served nothing for `idle_seconds`; True when it did.
+
+        The reaper takes the worker exactly as a request does (the `_busy` flag, under the same
+        condition), so it never stops a process a request is using, and a request arriving
+        meanwhile waits for the stop and then starts a fresh process through call()'s ordinary
+        first-start path. A queued caller always wins: with anyone waiting it does nothing.
+        """
+        with self._cv:
+            if (self._busy or self._urgent or self.proc is None or self.proc.poll() is not None
+                    or time.monotonic() - self._last_used < idle_seconds):
+                return False
+            self._busy = True
+            proc, self.proc = self.proc, None
+        try:
+            _xref_stop(proc)
+        finally:
+            self._release()
+        print(f"kelvin: stopped the idle {self.name} cross-reference worker (pid {proc.pid}, "
+              f"unused for {idle_seconds:g} s); the next request starts a new one", file=sys.stderr)
+        return True
 
     def call(self, request: dict, *, urgent: bool = True) -> dict:
         """One request/response round-trip, restarting the worker if it died.
@@ -1183,15 +1232,12 @@ class _XrefWorker:
         try:
             current = _xref_source_fingerprint()
             if self.proc is not None and self.proc.poll() is None and self.fingerprint != current:
-                self.proc.terminate()
-                try:
-                    self.proc.wait(timeout=10)
-                except subprocess.TimeoutExpired:               # pragma: no cover
-                    self.proc.kill()
+                _xref_stop(self.proc)
                 self.proc = None
             if self.proc is None or self.proc.poll() is not None:
                 self.proc = _xref_start()
                 self.fingerprint = current
+                _xref_reaper_start()
             self._next_id += 1
             request = {**request, "id": self._next_id}
             try:
@@ -1216,6 +1262,31 @@ class _XrefWorker:
 
 XREF_INTERACTIVE = _XrefWorker("interactive")
 XREF_BATCH = _XrefWorker("batch")
+XREF_WORKERS = (XREF_INTERACTIVE, XREF_BATCH)
+_xref_reaper_lock = threading.Lock()
+_xref_reaper_thread: threading.Thread | None = None
+
+
+def _xref_reaper() -> None:
+    period = min(60.0, XREF_IDLE_SECONDS / 4)
+    while True:
+        time.sleep(period)
+        for worker in XREF_WORKERS:
+            try:
+                worker.reap_if_idle(XREF_IDLE_SECONDS)
+            except Exception as error:                  # noqa: BLE001 — keep reaping the others
+                print(f"kelvin: could not stop the idle {worker.name} cross-reference worker: "
+                      f"{type(error).__name__}: {error}", file=sys.stderr)
+
+
+def _xref_reaper_start() -> None:
+    """Start the idle reaper once, when the first worker process starts."""
+    global _xref_reaper_thread
+    with _xref_reaper_lock:
+        if _xref_reaper_thread is None:
+            _xref_reaper_thread = threading.Thread(target=_xref_reaper, name="kelvin-xref-reaper",
+                                                   daemon=True)
+            _xref_reaper_thread.start()
 
 
 def _xref(request: dict) -> dict:
