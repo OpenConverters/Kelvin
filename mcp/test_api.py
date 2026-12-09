@@ -22,8 +22,20 @@ SIX = "https://kelvin.openconverters.com/part/"
 
 
 @pytest.fixture(scope="module")
-def client():
-    return TestClient(S.build_app(), raise_server_exceptions=False)
+def client(tmp_path_factory):
+    # Part pages read the exact-MPN index sitemaps.py writes (they never load a family), so the
+    # capacitor pages these tests open need it built, as every data deploy does.
+    import os
+    import sitemaps
+    out = tmp_path_factory.mktemp("sitemaps")
+    sitemaps.write_family(S, out, "capacitor")
+    previous = os.environ.get("KELVIN_SITEMAP_DIR")
+    os.environ["KELVIN_SITEMAP_DIR"] = str(out)
+    yield TestClient(S.build_app(), raise_server_exceptions=False)
+    if previous is None:
+        os.environ.pop("KELVIN_SITEMAP_DIR")
+    else:
+        os.environ["KELVIN_SITEMAP_DIR"] = previous
 
 
 def strip(o):

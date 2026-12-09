@@ -35,6 +35,7 @@ rather than advertising a UI the host cannot fetch (see *Widgets*).
 | `KELVIN_TAS_DATA_DIR` | the TAS NDJSON catalogue (`capacitors.ndjson`, `mosfets.ndjson`, …) | **required** |
 | `KELVIN_INDEX_DIR` | where the native engine keeps (and may rebuild) its `.kidx` shards | `~/.kelvin/index` |
 | `KELVIN_SHARD_DIR` | prebuilt `<family>.kidx` + `<family>.ndjson` the cross-reference worker reads | `web/public/kelvin` |
+| `KELVIN_SITEMAP_DIR` | the sitemaps and the `parts-<family>.idx` exact-MPN index the part pages read (`sitemaps.py` writes both) | `~/.kelvin/sitemaps` |
 | `KELVIN_WORK_DIR` | where `crossref_bom` stores each run in full, for `crossref_bom_line` | `~/.kelvin/work` |
 | `KELVIN_ARTIFACT_BASE` / `KELVIN_ARTIFACT_TOKEN` | resolve an `artifact://<id>` BOM against the orchestrator's artifact endpoint (`artifacts.py`, the same convention as Faraday / Hertz / Kirchhoff) | — |
 | `KELVIN_PUBLIC_HOST` / `KELVIN_ALLOW_ANY_HOST` / `KELVIN_ALLOWED_ORIGINS` | tunnel allowlisting | — |
@@ -187,7 +188,15 @@ every data deploy; the server serves them at `/sitemap.xml` and `/sitemap-*.xml`
 for a directory built from a different catalogue instead of listing parts that may no longer exist.
 `/part/<family>?page=N` is a plain HTML index of 200 parts a page with previous/next links, so a
 crawler that ignores sitemaps can still walk the whole catalogue. `web/public/robots.txt` points at
-the sitemap. Tests: `python3 -m pytest mcp/test_sitemaps.py`.
+the sitemap.
+
+The same walk writes `parts-<family>.idx`, every row of the family sorted by lower-cased MPN in
+zlib blocks of 64 rows. `/part/<family>/<mpn>` bisects it through mmap and reads the one NDJSON
+record by byte range: a part page never loads a family's shard. Crawlers fetch ~100k part pages a day; served
+from the shards, that kept every family resident (2.8 GB in Python plus 2.6 GB in the xref worker)
+and the service died under its 3 GB cap. A missing, stale or corrupt index answers 503 with a
+`reason` (`missing` / `stale` / `corrupt`), never a quiet family load.
+Tests: `python3 -m pytest mcp/test_sitemaps.py`.
 
 ## Cross-referencing a BOM file
 

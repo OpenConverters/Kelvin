@@ -370,12 +370,20 @@ import html as _html                              # noqa: E402
 from urllib.parse import quote as _quote          # noqa: E402
 from starlette.responses import HTMLResponse      # noqa: E402
 
+import sitemaps as _sitemaps                      # noqa: E402
+
 
 def _part_lookup(family: str, mpn: str, manufacturer: str | None):
-    """(row, record, other_rows) for an EXACT MPN; None when absent. Pure lookup, no search."""
+    """(key, row, record, other_rows) for an EXACT MPN; row None when absent.
+
+    Read from the part index sitemaps.py writes beside the sitemaps (mmapped, one block inflated)
+    and the one NDJSON record by byte range — never from the family's shard. A crawler fetches
+    ~100k part pages a day; served from the shards, that kept every family resident (2.8 GB) and
+    the service died under its memory cap. A missing or stale index is an error (503), never a
+    quiet fall back to loading the family.
+    """
     key = _family(family)
-    page = _browse(key, {"filters": {"mpn": mpn}, "limit": 50})
-    rows = [r for r in (page.get("rows") or []) if (r.get("mpn") or "").lower() == mpn.lower()]
+    rows = _part_index(key).lookup(mpn)
     if manufacturer:
         rows = [r for r in rows if (r.get("manufacturer") or "").lower() == manufacturer.lower()]
     if not rows:
@@ -383,6 +391,33 @@ def _part_lookup(family: str, mpn: str, manufacturer: str | None):
     row = rows[0]
     record = _eng_handle().fetch_record(key, row["srcOffset"], row["srcLength"])
     return key, row, record, rows[1:]
+
+
+_part_indexes: dict[str, tuple[tuple, "_sitemaps.PartIndex"]] = {}
+_part_indexes_lock = threading.Lock()
+
+
+def _part_index(key: str):
+    """The family's part index, opened once and reopened when a deploy replaces the file."""
+    path = _sitemaps.part_index_path(_sitemaps.default_dir(), key)
+    try:
+        st = path.stat()
+    except FileNotFoundError:
+        raise _sitemaps.PartIndexError(_sitemaps.PartIndexProblem.MISSING,
+                                       f"no part index for {key}; run mcp/sitemaps.py") from None
+    signature = (str(path), st.st_ino, st.st_size, st.st_mtime_ns)
+    with _part_indexes_lock:
+        cached = _part_indexes.get(key)
+        if cached and cached[0] == signature:
+            return cached[1]
+        index = _sitemaps.PartIndex(path)
+        if index.data_version != _data_version():
+            index.close()
+            raise _sitemaps.PartIndexError(
+                _sitemaps.PartIndexProblem.STALE,
+                f"the {key} part index was built from another catalogue; rebuild the sitemaps")
+        _part_indexes[key] = (signature, index)
+        return index
 
 
 # Substitutes on the part page (ABT #1915). A crawler or an AI fetcher that cannot run the app
@@ -528,6 +563,8 @@ async def part_page(request):
             _part_lookup, request.path_params["family"], mpn, manufacturer)
     except ValueError as error:                       # unknown family
         return JSONResponse({"error": str(error)}, status_code=404)
+    except _sitemaps.PartIndexError as error:         # not built, or built from other data
+        return JSONResponse({"error": str(error), "reason": error.problem.value}, status_code=503)
     if row is None:
         return JSONResponse({"error": f"no {key} with MPN {mpn!r}"}, status_code=404)
     base = "https://" + (_public_host or "kelvin.openconverters.com")
@@ -547,7 +584,6 @@ async def part_page(request):
 # sitemap.xml and its children are built by sitemaps.py on each data deploy and served from
 # KELVIN_SITEMAP_DIR. A directory built from another catalogue is refused rather than served: a
 # sitemap that lists parts the deployed data no longer holds sends crawlers to 404s.
-import sitemaps as _sitemaps                      # noqa: E402
 from starlette.responses import Response          # noqa: E402
 
 INDEX_PAGE_SIZE = 200
