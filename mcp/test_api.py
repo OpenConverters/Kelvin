@@ -150,29 +150,36 @@ def test_non_finite_numbers_become_null_not_a_500(client, monkeypatch):
     assert response.json()["candidates"][0]["margins"] == {"m": None, "n": None}
 
 
-def test_part_page_lists_substitutes_from_cache_then_survives_busy_worker(tmp_path, monkeypatch, client):
-    monkeypatch.setattr(S, "PAGE_CACHE_DIR", str(tmp_path))
-    monkeypatch.setattr(S, "_page_cache_written", 0)
-    mpn = first_mpn(client)
-    html = client.get(f"/part/capacitor/{mpn}").text
-    assert "<h2>Substitutes</h2>" in html and "scored candidates" in html
-    assert "<th>Grade</th>" in html and html.count("/part/capacitor/") >= 3
-    cached = json.loads(next(tmp_path.rglob("*.json")).read_text())
-    assert cached["candidates"] and all(c["manufacturer"] for c in cached["candidates"])
-    assert list(tmp_path.rglob("*.json")), "the computed table was not cached"
+def test_part_page_links_to_the_cross_reference_and_runs_none(monkeypatch, client):
+    """Replaces the old inline-substitutes test (ABT #1915's crawlable substitutes list was
+    retired by Alf on 2026-12-09): a part page runs no cross-reference and loads no family, so a
+    crawler cannot fill the xref worker or the server with shards. The substitutes section is a
+    link to the cross-reference API instead. Same page and part as the test it replaces."""
+    mpn = first_mpn(client)                 # before the probes: finding it uses the search API
+    real = S._eng_handle()
 
-    # A cached page needs no worker at all.
-    monkeypatch.setattr(S, "_xref", lambda *_: (_ for _ in ()).throw(AssertionError("recomputed")))
-    assert "<th>Grade</th>" in client.get(f"/part/capacitor/{mpn}").text
+    class RecordsOnly:                      # the engine, minus everything but one-record reads
+        def fetch_record(self, *args):
+            return real.fetch_record(*args)
 
-    # An uncached page asked for while the worker is busy renders without a table, not a wait.
-    other = client.get("/api/v1/search/capacitor", params={"limit": 2}).json()["candidates"][1]["mpn"]
-    assert S._page_xref_lock.acquire(blocking=False)
-    try:
-        busy = client.get(f"/part/capacitor/{other}")
-    finally:
-        S._page_xref_lock.release()
-    assert busy.status_code == 200 and "Computed on request" in busy.text
+    def no_browse(*_args, **_kwargs):
+        raise AssertionError("a part page loaded the family")
+
+    def no_xref(*_args, **_kwargs):
+        raise AssertionError("a part page ran a cross-reference")
+
+    monkeypatch.setattr(S, "_browse", no_browse)
+    monkeypatch.setattr(S, "_eng_handle", lambda: RecordsOnly())
+    monkeypatch.setattr(S, "_xref", no_xref)
+    page = client.get(f"/part/capacitor/{mpn}")
+    assert page.status_code == 200, page.text
+    html = page.text
+    assert "<h2>Substitutes</h2>" in html
+    link = re.search(r'<p>Computed on request: <a href="([^"]+)" rel="nofollow">'
+                     r"full cross-reference as JSON</a>\.</p>", html)
+    assert link and link.group(1).startswith(
+        f"https://kelvin.openconverters.com/api/v1/crossref/capacitor/{mpn}")
+    assert "<th>Grade</th>" not in html
 
 
 def test_quality_page_and_json_come_from_the_published_report(tmp_path, monkeypatch, client):
