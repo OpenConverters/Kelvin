@@ -84,41 +84,14 @@ if bad:
 print(f"local set consistent for: {', '.join(families)}")
 PY
 
-# 2b. THE MANIFEST ALWAYS SHIPS WHOLE, so a per-family deploy publishes claims about
-#     families it is not sending. On 2026-09-07 a `deploy-kelvin-data.sh resistor` put a
-#     manifest on prod describing local magnetic and capacitor NDJSONs that had never been
-#     uploaded; every record drawer on those two families then died on the client's version
-#     guard (fetchRecord compares Content-Range total against manifest.sourceSize), and the
-#     deploy still said "verified" because it only ever checked the family it was told to
-#     send. So: whatever prod already serves for a family we are NOT sending must equal what
-#     the manifest we are about to publish says about it.
-python3 - "$SRC" "${FAMILIES[@]}" <<'HONEST'
-import json, os, subprocess, sys
-src, deploying = sys.argv[1], set(sys.argv[2:])
-manifest = json.load(open(os.path.join(src, "manifest.json")))["families"]
-others = [f for f in manifest if f not in deploying]
-if not others:
-    print("manifest covers only the families being deployed")
-    sys.exit(0)
-bad = []
-for family in sorted(others):
-    want = manifest[family]["sourceSize"]
-    url = f"https://kelvin.openconverters.com/kelvin/{family}.ndjson"
-    out = subprocess.run(["curl", "-s", "-o", "/dev/null", "-D", "-", "--max-time", "30",
-                          "-r", "0-0", url], capture_output=True, text=True).stdout
-    line = next((l for l in out.splitlines() if l.lower().startswith("content-range")), None)
-    if line is None:
-        continue        # no hosted NDJSON: nothing claims to be readable, nothing to break
-    hosted = int(line.strip().split("/")[-1])
-    if hosted != want:
-        bad.append(f"{family}: prod serves {hosted} B but the manifest about to be published "
-                   f"says {want} B \u2014 deploy {family} too, or its record drawer will fail "
-                   "the client's version guard")
-if bad:
-    sys.exit("REFUSING to publish a manifest that misdescribes families it is not sending:\n  "
-             + "\n  ".join(bad))
-print(f"manifest honest about {len(others)} family(ies) it is not sending")
-HONEST
+# 2b. Families NOT being sent. On 2026-09-07 a `deploy-kelvin-data.sh resistor` shipped the
+#     whole local manifest, which described local magnetic and capacitor NDJSONs that had never
+#     been uploaded; every record drawer on those families then died on the client's version
+#     guard (fetchRecord compares Content-Range total against manifest.sourceSize). Since
+#     ABT #3510 the published manifest is the LIVE manifest with only the families actually
+#     swapped replaced (step 3+4), so a family not sent keeps exactly the entry prod already
+#     serves it with; the step-3+4 final check proves it. The old guard here (local entry must
+#     match prod for every family not sent) would only refuse partial deploys now.
 
 # 2b. SHARD FORMAT LOCKSTEP. /cache/kelvin is read by TWO independently deployed engines —
 #     kelvin.openconverters.com's kelvin.js and kirchhoff.openconverters.com's, which embeds
@@ -229,28 +202,86 @@ if [[ -n "$DRY_RUN" ]]; then
   exit 0
 fi
 
-# 3. Stage (‑‑copy-links: public/kelvin/*.ndjson are symlinks into the TAS checkout).
-echo "staging ${#FAMILIES[@]} families -> $STAGE"
-FILES=(manifest.json)
+# 3+4. Stage and swap ONE FAMILY AT A TIME (ABT #3510, Alf 2026-12-09).
+#     Staging the whole set at once needed ~10 GB free on /cache, which /cache (74 GB, shared
+#     with the nightly 2.3 GB OpenMagnetics DB dump and other services) no longer has. Per
+#     family, the peak extra space is that family's changed files only.
+#     - A file byte-identical to what is live (sha256) is not shipped: an extractor-only
+#       release re-ships shards, not the multi-GB catalogue NDJSON.
+#     - Free space is measured before every family and the family is refused unless its
+#       changed bytes plus a 1 GB margin fit.
+#     - The manifest still moves WITH its shards: each family's swap publishes the LIVE manifest
+#       with only the families swapped so far replaced by the local entries, so at every
+#       moment the manifest describes exactly the files prod serves. After the last family
+#       it must equal the local manifest for every deployed family (checked).
+#     (--copy-links: public/kelvin/*.ndjson are symlinks into the public-data checkout.)
+MARGIN_KB=$((1024 * 1024))
+MERGED="$(mktemp -d)"; trap 'rm -rf "$MERGED"' EXIT
+$SSH "$HOST" "cat '$REMOTE/manifest.json'" > "$MERGED/manifest.json" \
+  || { echo "REFUSING: could not read the live manifest" >&2; exit 1; }
+DONE=()
 for family in "${FAMILIES[@]}"; do
-  FILES+=("$family.kidx" "$family.ndjson")
+  CAND=("$family.kidx" "$family.ndjson")
   # v23: the family's curve shard (gzip sidecar regenerated below with the rest).
-  [[ -f "$SRC/$family.curves.kidx" ]] && FILES+=("$family.curves.kidx")
-done
-(cd "$SRC" && rsync -az --copy-links -e "$SSH" "${FILES[@]}" \
-  "$HOST:$STAGE/" --rsync-path="mkdir -p $STAGE && rsync")
-
-# 4. Swap in, then regenerate EVERY shipped file's .gz sidecar (see header note 2).
-$SSH "$HOST" "set -e
-  cd '$STAGE'
-  for f in *; do mv -f \"\$f\" '$REMOTE'/\"\$f\"; done
-  cd '$REMOTE'
-  for f in ${FILES[*]}; do
-    case \"\$f\" in *.ndjson) continue;; esac   # NDJSON is Range-served, never gzip_static
-    gzip -kf9 \"\$f\"
+  [[ -f "$SRC/$family.curves.kidx" ]] && CAND+=("$family.curves.kidx")
+  REMOTE_SUMS="$($SSH "$HOST" "cd '$REMOTE' && for f in ${CAND[*]}; do \
+    [ -f \"\$f\" ] && sha256sum \"\$f\" || echo \"absent  \$f\"; done")"
+  SHIP=(); NEED_KB=0
+  for f in "${CAND[@]}"; do
+    l="$(sha256sum "$(realpath "$SRC/$f")" | cut -d' ' -f1)"
+    r="$(awk -v f="$f" '$2==f{print $1}' <<<"$REMOTE_SUMS")"
+    if [[ "$l" == "$r" ]]; then echo "  $f: identical to live, not shipped"; continue; fi
+    SHIP+=("$f")
+    NEED_KB=$((NEED_KB + $(du -kL "$SRC/$f" | cut -f1)))
   done
-  chown alf:sudo ${FILES[*]} manifest.json.gz 2>/dev/null || true
-  rmdir '$STAGE'"
+  DONE+=("$family")
+  # The manifest for this step: live entries, with every family swapped so far replaced.
+  python3 - "$SRC/manifest.json" "$MERGED/manifest.json" "${DONE[@]}" <<'MERGE'
+import json, sys
+local = json.load(open(sys.argv[1]))
+merged = json.load(open(sys.argv[2]))
+for fam in sys.argv[3:]:
+    merged["families"][fam] = local["families"][fam]
+merged["formatVersion"] = local["formatVersion"]
+json.dump(merged, open(sys.argv[2], "w"), indent=1)
+MERGE
+  FREE_KB="$($SSH "$HOST" "df -k --output=avail '$REMOTE' | tail -1" | tr -d ' ')"
+  if (( FREE_KB < NEED_KB + MARGIN_KB )); then
+    echo "REFUSING $family: it ships $((NEED_KB / 1024)) MB but $REMOTE has $((FREE_KB / 1024)) MB" \
+         "free (1 GB margin kept). Families already swapped: ${DONE[*]:0:${#DONE[@]}-1}" >&2
+    exit 1
+  fi
+  echo "staging $family (${SHIP[*]:-manifest only}, $((NEED_KB / 1024)) MB; $((FREE_KB / 1024)) MB free) -> $STAGE"
+  if (( ${#SHIP[@]} > 0 )); then
+    (cd "$SRC" && rsync -az --copy-links -e "$SSH" "${SHIP[@]}" \
+      "$HOST:$STAGE/" --rsync-path="mkdir -p $STAGE && rsync")
+  fi
+  rsync -az -e "$SSH" "$MERGED/manifest.json" "$HOST:$STAGE/manifest.json" \
+    --rsync-path="mkdir -p $STAGE && rsync"
+  # Swap: data files first, the manifest last; regenerate every shipped file's .gz sidecar
+  # (see header note 2). NDJSON is Range-served, never gzip_static.
+  $SSH "$HOST" "set -e
+    cd '$STAGE'
+    for f in ${SHIP[*]:-}; do mv -f \"\$f\" '$REMOTE'/\"\$f\"; done
+    mv -f manifest.json '$REMOTE'/manifest.json
+    cd '$REMOTE'
+    for f in ${SHIP[*]:-} manifest.json; do
+      case \"\$f\" in *.ndjson) continue;; esac
+      gzip -kf9 \"\$f\"
+    done
+    chown alf:sudo ${SHIP[*]:-} manifest.json manifest.json.gz 2>/dev/null || true
+    rmdir '$STAGE'"
+  echo "  $family swapped in"
+done
+python3 - "$SRC/manifest.json" "$MERGED/manifest.json" "${FAMILIES[@]}" <<'FINAL'
+import json, sys
+local = json.load(open(sys.argv[1]))["families"]
+merged = json.load(open(sys.argv[2]))["families"]
+bad = [f for f in sys.argv[3:] if merged.get(f) != local[f]]
+if bad:
+    sys.exit("published manifest differs from the local one for: " + ", ".join(bad))
+print("published manifest carries the local entry for every deployed family")
+FINAL
 
 # 5. Verify what browsers actually receive (--compressed => the .gz path).
 echo "verifying live…"
