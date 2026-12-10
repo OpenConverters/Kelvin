@@ -243,7 +243,15 @@ merged = json.load(open(sys.argv[2]))
 for fam in sys.argv[3:]:
     merged["families"][fam] = local["families"][fam]
 merged["formatVersion"] = local["formatVersion"]
-json.dump(merged, open(sys.argv[2], "w"), indent=1)
+# The MCP servers fingerprint the catalogue with the manifest's exact BYTES (server.py
+# _data_version), and the sitemaps are built against the local file. So once the merged content
+# equals the local manifest, publish the local bytes verbatim; before that, write the builder's
+# format (indent=2 + newline). On 2026-12-10 an indent=1 merge made every part page and the
+# sitemap answer 503 "built from a different catalogue" although the content was identical.
+if merged == local:
+    open(sys.argv[2], "w").write(open(sys.argv[1]).read())
+else:
+    open(sys.argv[2], "w").write(json.dumps(merged, indent=2) + "\n")
 MERGE
   FREE_KB="$($SSH "$HOST" "df -k --output=avail '$REMOTE' | tail -1" | tr -d ' ')"
   if (( FREE_KB < NEED_KB + MARGIN_KB )); then
