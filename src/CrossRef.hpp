@@ -7485,7 +7485,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // state no configuration, so that case lands in the one-sided branch: UNVERIFIED, capped
     // at minor_review.
     bool topology_unverified = false;
-    if (cat == "diode" || cat == "mosfet") {
+    // A BJT's die configuration and internal connection (Alf 2026-12-09): a dual is read from
+    // its identical dies like a MOSFET dual, and graded the same way.
+    if (cat == "diode" || cat == "mosfet" || cat == "bjt") {
         struct Field {
             const char* key;
             const char* label;
@@ -7507,6 +7509,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                 "', the substitute '" + s +
                                 "' — a different package topology and pinout, not a substitute");
                 return reject(cat == "diode" ? "a different diode package topology"
+                              : cat == "bjt" ? (std::string(f.key) == "internal_connection"
+                                                    ? "a different BJT internal connection"
+                                                    : "a different BJT die configuration")
                               : std::string(f.key) == "internal_connection"
                                   ? "a different MOSFET internal connection"
                                   : "a different MOSFET die configuration");

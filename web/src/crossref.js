@@ -775,7 +775,11 @@ export const XREF = [
       // v27 (ABT #3093): the collector-base voltage rating V_CBO; null when unstated.
       vcbo: nz(r.vcbo_rated),
       // v27 (ABT #3187): the stated maximum hFE (the gain group's upper bound); null when unstated.
-      hfe_max: nz(r.hfe_max) }),
+      hfe_max: nz(r.hfe_max),
+      // v29 (Alf 2026-12-09): dual / its internal connection as stated (a dual is read from its
+      // identical dies); graded as identities like the MOSFET's. null when unstated.
+      die_configuration: r.die_configuration || null,
+      internal_connection: r.internal_connection || null }),
     params: [
       { key: 'vceo', label: 'Vceo', row: 'vceo_rated', unit: 'V' },
       { key: 'vcbo', label: 'Vcbo', row: 'vcbo_rated', unit: 'V' },

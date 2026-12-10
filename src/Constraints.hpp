@@ -323,6 +323,9 @@ struct BjtConstraints {
     double vceo_min = 0, ic_min = 0;
     std::optional<double> hfe_min;  // minimumDcCurrentGain
     std::optional<std::string> polarity;  // SAS designRequirements.polarity (npn / pnp); absent = either
+    // A stated multi-die configuration (a dual read from its dies, Alf 2026-12-09) does not fill
+    // a one-transistor slot unless the request sets allowMultiDie: the MOSFET rule (ABT #2508).
+    bool allow_multi_die = false;
     bool exclude_discontinued = true;
     void validate() const {
         if (!(vceo_min > 0)) throw InvalidOptions("BjtConstraints.vceo_min must be positive");

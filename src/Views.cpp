@@ -2360,63 +2360,102 @@ std::optional<IgbtRow> extract_igbt(const json& env) {
 
 std::optional<BjtRow> extract_bjt(const json& env) {
     const json empty = json::object();
-    auto refs = semi_refs(env, "bjt", empty);
-    if (!refs) return std::nullopt;
-    auto mpn = get_str(*refs->mi, "reference");
-    if (!mpn) mpn = get_str(*refs->part, "partNumber");
-    auto manuf = get_str(*refs->mi, "name");
+    const json* semi = obj_get(env, "semiconductor");
+    if (!semi) return std::nullopt;
+    const json* node = obj_get(*semi, "bjt");
+    if (!node) return std::nullopt;
+    const json* mi = obj_get(*node, "manufacturerInfo");
+    if (!mi) return std::nullopt;
+    const json* di = obj_get(*mi, "datasheetInfo");
+    if (!di) return std::nullopt;
+    const json* part = obj_get(*di, "part");
+    if (!part) part = &empty;
+    const json* elec = obj_get(*di, "electrical");
+    // A multi-die package (part.dieConfiguration 'dual' / 'complementary') carries `dies`, one
+    // full electrical block per transistor, INSTEAD of a package-level block (SAS bjt.json).
+    // Read exactly as extract_mosfet reads MOSFET dies (Alf 2026-12-09; owner 2026-11-13 for
+    // the MOSFET): when every die states the SAME transistor (subType and electrical block
+    // identical), that die's values are the part's, per transistor, and the polarity is the
+    // dies'. Dies that differ (every complementary NPN + PNP pair, asymmetric duals) state no
+    // single Vceo / Ic / polarity for the part and the record is left unread rather than given
+    // one die's numbers. 375 BJT records are stored as dies; 230 are identical duals.
+    std::optional<std::string> die_polarity;
+    if (!elec) {
+        const json* dies = obj_get(*di, "dies");
+        if (!dies || !dies->is_array() || dies->size() < 2) return std::nullopt;
+        const json& first = (*dies)[0];
+        const json* e0 = obj_get(first, "electrical");
+        auto st0 = get_str(first, "subType");
+        if (!e0 || !st0) return std::nullopt;
+        for (const auto& d : *dies) {
+            const json* e = obj_get(d, "electrical");
+            auto st = get_str(d, "subType");
+            if (!e || !st || *e != *e0 || *st != *st0) return std::nullopt;
+        }
+        elec = e0;
+        die_polarity = st0;
+    }
+    auto mpn = get_str(*mi, "reference");
+    if (!mpn) mpn = get_str(*part, "partNumber");
+    auto manuf = get_str(*mi, "name");
     if (!mpn || !manuf) return std::nullopt;
-    const std::string polarity = get_str(*refs->part, "subType").value_or("");
+    const std::string polarity =
+        die_polarity ? *die_polarity : get_str(*part, "subType").value_or("");
     const bool pnp = polarity == "pnp";
-    auto vceo = rating_magnitude(get_num(*refs->elec, "collectorEmitterVoltage"), pnp);
-    auto ic = rating_magnitude(get_num(*refs->elec, "collectorCurrent"), pnp);
+    auto vceo = rating_magnitude(get_num(*elec, "collectorEmitterVoltage"), pnp);
+    auto ic = rating_magnitude(get_num(*elec, "collectorCurrent"), pnp);
     if (!pos(vceo) || !pos(ic)) return std::nullopt;
     BjtRow r;
     r.mpn = *mpn;
-    r.order_codes = read_orderable_codes(*refs->mi, *mpn);  // v28
+    r.order_codes = read_orderable_codes(*mi, *mpn);  // v28
     r.manufacturer = *manuf;
-    const json* dinfo_dims = obj_get(*refs->mi, "datasheetInfo");
-    if (dinfo_dims) fill_dimensions(r, *dinfo_dims, *refs->part);
+    const json* dinfo_dims = obj_get(*mi, "datasheetInfo");
+    if (dinfo_dims) fill_dimensions(r, *dinfo_dims, *part);
     r.vceo_rated = *vceo;
     r.ic_continuous = *ic;
     // dcCurrentGain: {minimum,maximum} or scalar -> the guaranteed MINIMUM gain.
     // Unstated stays NaN (owner 2026-11-15): unknown, never 0.
-    if (auto h = resolve_field(*refs->elec, "dcCurrentGain", PEAS::DimensionalValues::MINIMUM); pos(h))
+    if (auto h = resolve_field(*elec, "dcCurrentGain", PEAS::DimensionalValues::MINIMUM); pos(h))
         r.hfe_min = *h;
     // The stated MAXIMUM gain (v27, ABT #3187): read only when dcCurrentGain is an object that
     // states a maximum, so the resolver cannot hand back a nominal or a minimum as one.
-    if (const json* g = obj_get(*refs->elec, "dcCurrentGain"); g && g->is_object() &&
+    if (const json* g = obj_get(*elec, "dcCurrentGain"); g && g->is_object() &&
                                                                 obj_get(*g, "maximum"))
-        if (auto h = resolve_field(*refs->elec, "dcCurrentGain",
+        if (auto h = resolve_field(*elec, "dcCurrentGain",
                                    PEAS::DimensionalValues::MAXIMUM);
             pos(h))
             r.hfe_max = *h;
-    if (auto pd = get_num(*refs->elec, "powerDissipation"); pos(pd)) r.power_dissipation = *pd;
-    r.technology = get_str(*refs->part, "technology").value_or("");
+    if (auto pd = get_num(*elec, "powerDissipation"); pos(pd)) r.power_dissipation = *pd;
+    r.technology = get_str(*part, "technology").value_or("");
     r.polarity = polarity;
     // The stated qualification (v27, ABT #2990), verbatim; "" = not stated (the ranker reads that
     // as an UNKNOWN grade, never commercial), as for the MOSFET / diode / analog rows.
-    r.qualification = get_str(*refs->part, "qualification").value_or("");
+    r.qualification = get_str(*part, "qualification").value_or("");
+    // part.dieConfiguration / internalConnection as stated ("" = not stated), as the MOSFET row
+    // carries them: a dual read from its dies is graded against a single part, or a dual of
+    // another connection, as a different package topology.
+    r.die_configuration = get_str(*part, "dieConfiguration").value_or("");
+    r.internal_connection = get_str(*part, "internalConnection").value_or("");
     // V_CBO, V (v27, ABT #3093), a magnitude like Vceo (a PNP's may be stated negative).
     // Unstated stays NaN: unknown, never 0.
-    if (auto vcbo = rating_magnitude(get_num(*refs->elec, "collectorBaseVoltage"), pnp); pos(vcbo))
+    if (auto vcbo = rating_magnitude(get_num(*elec, "collectorBaseVoltage"), pnp); pos(vcbo))
         r.vcbo_rated = *vcbo;
     // fT, Hz (v24). Unstated stays NaN: unknown, never 0.
-    if (auto ft = get_num(*refs->elec, "transitionFrequency"); ft && *ft > 0)
+    if (auto ft = get_num(*elec, "transitionFrequency"); ft && *ft > 0)
         r.transition_frequency = *ft;
     // Vce(sat), V (v24), a magnitude like the ratings above (a PNP's may be stated negative).
-    if (auto vs = rating_magnitude(get_num(*refs->elec, "saturationVoltage"), pnp); pos(vs))
+    if (auto vs = rating_magnitude(get_num(*elec, "saturationVoltage"), pnp); pos(vs))
         r.vce_sat = *vs;
     // The collector currents Vce(sat) and hFE are stated at (v24, SAS dd9d6e2), magnitudes.
-    if (auto i = rating_magnitude(get_num(*refs->elec, "saturationVoltageIc"), pnp); pos(i))
+    if (auto i = rating_magnitude(get_num(*elec, "saturationVoltageIc"), pnp); pos(i))
         r.vce_sat_ic = *i;
-    if (auto i = rating_magnitude(get_num(*refs->elec, "dcCurrentGainIc"), pnp); pos(i))
+    if (auto i = rating_magnitude(get_num(*elec, "dcCurrentGainIc"), pnp); pos(i))
         r.hfe_ic = *i;
     // Built-in bias resistors (v25, ABT #2445; SAS bjt.json electrical.biasResistors). The
     // block's presence marks a pre-biased transistor; its absence a plain one. Each resistance
     // is a dimensionWithTolerance resolved with the canonical resolver. A block or value that is
     // present but malformed throws: it is not quietly read as a plain part or an unknown value.
-    if (const json* br = obj_get(*refs->elec, "biasResistors")) {
+    if (const json* br = obj_get(*elec, "biasResistors")) {
         if (!br->is_object())
             throw std::runtime_error("BJT " + *mpn + ": electrical.biasResistors is not an object");
         r.prebiased = true;
@@ -2439,10 +2478,10 @@ std::optional<BjtRow> extract_bjt(const json& env) {
         else r.bias_r2_open = true;  // SAS: an omitted R2 is open (R1-only types)
     }
     // The junction limit (v24; the row had the field and never filled it), as for the IGBT.
-    if (const json* bdi = obj_get(*refs->mi, "datasheetInfo"))
+    if (const json* bdi = obj_get(*mi, "datasheetInfo"))
         if (const json* th = obj_get(*bdi, "thermal"))
             if (auto tj = get_num(*th, "junctionTemperatureMax")) r.tj_max = *tj;
-    auto st = get_str(*refs->mi, "status");
+    auto st = get_str(*mi, "status");
     r.is_production = st && *st == "production";
     r.status = st.value_or("");  // "" = not stated (v24, every family)
     return r;

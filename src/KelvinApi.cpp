@@ -641,6 +641,8 @@ json Engine::select(const std::string& category, const json& req, const json& op
     if (f == Family::Bjt) {
         BjtConstraints c = bjt_constraints(req);
         c.exclude_discontinued = opt_bool(options, "excludeDiscontinued", true);
+        // A dual is offered only when the request asks for one (as the MOSFET, ABT #2508).
+        c.allow_multi_die = opt_bool(options, "allowMultiDie", false);
         BjtTiebreaker tb = BjtTiebreaker::HighestHfe;
         if (auto s = opt_str(options, "tiebreaker")) tb = bjt_tiebreaker_from_string(*s);
         const Shard<BjtRow>& sh = bjt_shard();

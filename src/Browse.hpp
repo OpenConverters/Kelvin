@@ -265,7 +265,9 @@ inline const FieldTable<BjtRow>& fields<BjtRow>() {
          {"body_height", &BjtRow::height_m}},  // v25
         {{"technology", &BjtRow::technology},
          {"polarity", &BjtRow::polarity},
-         {"qualification", &BjtRow::qualification}},  // v27 (ABT #2990)
+         {"qualification", &BjtRow::qualification},  // v27 (ABT #2990)
+         {"die_configuration", &BjtRow::die_configuration},  // v29 (duals read from dies)
+         {"internal_connection", &BjtRow::internal_connection}},  // v29
         {{"is_production", &BjtRow::is_production},
          {"prebiased", &BjtRow::prebiased},         // v25
          {"bias_r2_open", &BjtRow::bias_r2_open}},  // v25

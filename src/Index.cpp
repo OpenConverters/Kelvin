@@ -255,6 +255,8 @@ constexpr char kCurveMagic[8] = {'K', 'E', 'L', 'V', 'C', 'R', 'V', '\1'};
 // v29 also carries a T_A-only MOSFET's ambient-referred drain currents with their ambient
 // temperatures (MosfetRow.id_ambient_ta / id_ambient_a; SAS mosfet.json
 // electrical.ambientRatings[].points[]; Alf 2026-12-09), in the same unreleased v29 revision.
+// v29 also carries a BJT's part.dieConfiguration / internalConnection (BjtRow), and reads a
+// dual stored as identical dies[] (Alf 2026-12-09), in the same unreleased v29 revision.
 constexpr uint32_t kFormatVersion = 29;
 
 // Identity of the code that produces rows, so a cached shard can be recognised as
@@ -664,6 +666,8 @@ void row_io(Ar& ar, BjtRow& r) {
     ar.dbl(r.vcbo_rated);            // v29 (ABT #3093: electrical.collectorBaseVoltage)
     ar.dbl(r.hfe_max);               // v29 (ABT #3187: electrical.dcCurrentGain.maximum)
     ar.boolean(r.is_production);
+    ar.str(r.die_configuration);     // v29 (Alf 2026-12-09: duals read from their dies)
+    ar.str(r.internal_connection);   // v29
 }
 
 template <class Ar>

@@ -1181,6 +1181,13 @@ json select_bjt(const Shard<BjtRow>& shard, const BjtConstraints& c, BjtTiebreak
     for (const auto& b : shard.rows) {
         if (!status_gate(b, c.exclude_discontinued, rej)) continue;
         if (c.polarity && b.polarity != *c.polarity) { rej["polarity_mismatch"]++; continue; }
+        // A STATED multi-die configuration is separate transistors in one package, as for the
+        // MOSFET (ABT #2508): offered only under allowMultiDie. Unstated = one die, passes.
+        if (!c.allow_multi_die && (b.die_configuration == "dual" ||
+                                   b.die_configuration == "complementary" ||
+                                   b.die_configuration == "array")) {
+            rej["multi_die"]++; continue;
+        }
         // An unstated Vceo or Ic (NaN) does not meet its floor: own buckets, as the MOSFET's.
         if (b.vceo_rated < c.vceo_min) { rej["vceo_low"]++; continue; }
         if (!present(b.vceo_rated)) { rej["vceo_unstated"]++; continue; }

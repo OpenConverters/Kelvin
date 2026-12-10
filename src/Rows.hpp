@@ -857,8 +857,8 @@ struct BjtRow : RowBase {
     //   bias_r2_open the schema's meaning of an omitted R2 on a pre-biased part: R2 is OPEN
     //                (R1-only types such as PDTC114T), a stated fact, not an unknown. A
     //                separate flag rather than an in-band +inf or 0.
-    // Only the record's top-level electrical is read: a multi-die record (dies[] with a
-    // block per die, and no top-level electrical) is not a BjtRow at all (extract_bjt).
+    // Read from the record's top-level electrical, or from its dies when every die states the
+    // same transistor (extract_bjt, as extract_mosfet; Alf 2026-12-09).
     bool prebiased = false;
     double bias_r1 = kNaN();
     double bias_r2 = kNaN();
@@ -879,6 +879,11 @@ struct BjtRow : RowBase {
     // Not carried, Infineon BC847BL3 (hFE 200-450, a B group) took onsemi BC550CTA (420-800, a C
     // group) as an upgrade with no note.
     double hfe_max = kNaN();
+    // v29 (Alf 2026-12-09): part.dieConfiguration (dual / complementary) and
+    // part.internalConnection (independent / commonEmitter ...) as stated ("" = not stated), as
+    // MosfetRow carries them. A dual read from its identical dies (extract_bjt) holds
+    // per-transistor values; the cross-reference grades both as identities.
+    std::string die_configuration, internal_connection;
     bool is_production = false;
     bool no_thermal() const { return !present(tj_max); }
 };

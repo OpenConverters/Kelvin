@@ -87,6 +87,33 @@ json mosfet_spec(const json& r) {
     return s;
 }
 
+// web/src/crossref.js XREF bjt spec().
+json bjt_spec(const json& r) {
+    json s = base(r);
+    s["vceo"] = num_at(r, "vceo_rated");
+    s["ic"] = num_at(r, "ic_continuous");
+    s["hfe_min"] = num_at(r, "hfe_min");
+    s["hfe_ic"] = num_at(r, "hfe_ic");
+    s["transition_frequency"] = num_at(r, "transition_frequency");
+    s["power_dissipation"] = num_at(r, "power_dissipation");
+    s["polarity"] = str_or_null(r, "polarity");
+    s["vce_sat"] = num_at(r, "vce_sat");
+    s["vce_sat_ic"] = num_at(r, "vce_sat_ic");
+    s["tj_max"] = raw(r, "tj_max");
+    s["technology"] = r.value("technology", "");
+    s["qualification"] = r.value("qualification", "");
+    s["prebiased"] = r.contains("prebiased") && r["prebiased"].is_boolean() ? r["prebiased"]
+                                                                            : json(nullptr);
+    s["bias_r1"] = num_at(r, "bias_r1");
+    s["bias_r2"] = num_at(r, "bias_r2");
+    s["bias_r2_open"] = r.value("bias_r2_open", false);
+    s["vcbo"] = num_at(r, "vcbo_rated");
+    s["hfe_max"] = num_at(r, "hfe_max");
+    s["die_configuration"] = str_or_null(r, "die_configuration");
+    s["internal_connection"] = str_or_null(r, "internal_connection");
+    return s;
+}
+
 // Rows keyed "manufacturer|mpn": the fixture holds two 2N7002s.
 template <class Shard>
 json rows_by_key(const Shard& sh) {
@@ -221,4 +248,40 @@ TEST_CASE("MOSFET cross-reference: a case-referred Id is never compared against 
                           "ambient-referred ratings, 0.115 A at 100 degC ambient"));
         CHECK(c.value("grade", "") != "drop_in");
     }
+}
+
+// Defect 2. 375 BJT records are duals / complementary pairs stored as dies[]; extract_bjt read
+// none of them. Rule (Alf 2026-12-09): as extract_mosfet reads MOSFET dies — identical dies
+// (subType and electrical block) give the part their per-transistor values; dies that differ
+// (every complementary NPN + PNP pair) stay unread. The configuration and internal connection
+// are carried and graded as identities, as for the MOSFET.
+TEST_CASE("BJT: a dual stored as identical dies is read, per transistor; a complementary pair "
+          "is not",
+          "[bjt-dies][extract][crossref][bjt]") {
+    const json rows = rows_by_key(kelvin::build_bjt_shard(fixture("bjt_dual_dies.ndjson")));
+    REQUIRE(rows.size() == 4);
+    CHECK_FALSE(rows.contains("onsemi|NSVEMC2DXV5T1G"));  // complementary: one PNP, one NPN die
+
+    const json& h1 = rows.at("Nexperia|NHUMH1");
+    CHECK(h1.at("vceo_rated") == 80.0);
+    CHECK(h1.at("ic_continuous") == 0.1);
+    CHECK(h1.at("polarity") == "npn");
+    CHECK(h1.at("power_dissipation") == 0.235);  // the per-transistor figure, not the package's
+    CHECK(h1.at("prebiased") == true);
+    CHECK(h1.at("die_configuration") == "dual");
+    CHECK(h1.at("internal_connection") == "independent");
+    const json& emg = rows.at("onsemi|EMG2DXV5T1G");
+    CHECK(emg.at("vceo_rated") == 50.0);
+    CHECK(emg.at("internal_connection") == "commonEmitter");
+    // A single-die record states no configuration.
+    CHECK(rows.at("Nexperia|NHDTC124ET").value("die_configuration", "") == "");
+
+    // Two identical duals: the topology rows pass.
+    const json same = rank("bjt", bjt_spec(h1), bjt_spec(rows.at("Nexperia|NHUMH1-Q")));
+    CHECK(verdict_of(same, "die_configuration") == "pass");
+    CHECK(verdict_of(same, "internal_connection") == "pass");
+    // A single transistor for the dual: its topology is unverified and the grade is no drop-in.
+    const json single = rank("bjt", bjt_spec(h1), bjt_spec(rows.at("Nexperia|NHDTC124ET")));
+    CHECK(verdict_of(single, "die_configuration") == "unverified");
+    CHECK(single.value("grade", "") != "drop_in");
 }
