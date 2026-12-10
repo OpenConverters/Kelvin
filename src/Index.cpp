@@ -252,6 +252,9 @@ constexpr char kCurveMagic[8] = {'K', 'E', 'L', 'V', 'C', 'R', 'V', '\1'};
 // v29 also carries an IGBT's continuous collector current points (IgbtRow.ic_points_tc /
 // ic_points_a; SAS igbt.json continuousCollectorCurrent [{value, temperature}]; ABT #3183), in
 // the same unreleased v29 revision.
+// v29 also carries a T_A-only MOSFET's ambient-referred drain currents with their ambient
+// temperatures (MosfetRow.id_ambient_ta / id_ambient_a; SAS mosfet.json
+// electrical.ambientRatings[].points[]; Alf 2026-12-09), in the same unreleased v29 revision.
 constexpr uint32_t kFormatVersion = 29;
 
 // Identity of the code that produces rows, so a cached shard can be recognised as
@@ -520,6 +523,8 @@ void row_io(Ar& ar, MosfetRow& r) {
     ar.dbl(r.trr);
     ar.boolean(r.is_production);
     ar.boolean(r.datasheet_usable);
+    ar.dblvec(r.id_ambient_ta);  // v29 (Alf 2026-12-09: ambient-referred Id of a T_A-only record)
+    ar.dblvec(r.id_ambient_a);   // v29
 }
 
 template <class Ar>

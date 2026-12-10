@@ -970,7 +970,63 @@ std::optional<MosfetRow> extract_mosfet(const json& env) {
     // stated. A stated non-positive Id, or a single-die record without one, stays unread.
     const bool id_unstated_on_dies =
         die_channel.has_value() && !elec->contains("continuousDrainCurrent");
-    if (!pos(id) && !id_unstated_on_dies) return std::nullopt;
+    // A T_A-only record (Alf 2026-12-09): SAS mosfet.json requires a whole part to rate its
+    // drain current either case-referred (continuousDrainCurrent) or, when the datasheet prints
+    // only ambient ratings, as at least one ambientRatings point carrying continuousDrainCurrent
+    // — and never writes an ambient figure into continuousDrainCurrent. The old gate demanded
+    // the case figure and dropped all 1,142 such records (2N7002 from Infineon and Central,
+    // Diodes, Nexperia, AOS, onsemi ...). They are read now; the ambient figure goes to
+    // id_ambient_ta / id_ambient_a (see MosfetRow), never to id_continuous. A record whose
+    // only drain-current ratings are transient (t <= 10 s, 123 records) is read with no Id.
+    struct AmbientIdPoint {
+        double ta, amps;
+        std::optional<double> vgs;
+    };
+    std::vector<AmbientIdPoint> amb_pts;
+    bool states_ambient_id = false;
+    if (!elec->contains("continuousDrainCurrent")) {
+        if (const json* ars = obj_get(*elec, "ambientRatings"); ars && ars->is_array()) {
+            for (const auto& a : *ars) {
+                const json* pts = obj_get(a, "points");
+                if (!pts || !pts->is_array()) continue;
+                const auto tb = get_str(a, "timeBase");
+                const bool transient = tb && *tb == "transient";
+                for (const auto& p : *pts) {
+                    const auto t = get_num(p, "ambientTemperature");
+                    const auto i = get_num(p, "continuousDrainCurrent");
+                    if (!i) continue;
+                    if (!t)
+                        throw std::runtime_error(*mpn + ": an ambientRatings point states a "
+                                                 "drain current at no ambient temperature");
+                    states_ambient_id = true;
+                    if (transient) continue;  // a t <= 10 s rating is not a continuous one
+                    const auto mag = rating_magnitude(i, p_channel);
+                    if (!pos(mag)) continue;  // a non-positive / wrong-signed figure: no rating
+                    std::optional<double> vg;
+                    if (auto v = get_num(p, "gateSourceVoltage")) vg = std::fabs(*v);
+                    amb_pts.push_back({*t, *mag, vg});
+                }
+            }
+        }
+    }
+    // Per ambient temperature: the full-drive points (the largest |Vgs| stated there, and the
+    // points stating no gate drive), and the smallest |I_D| among them.
+    std::map<double, double> id_amb;
+    {
+        std::map<double, double> full_vgs;
+        for (const auto& p : amb_pts)
+            if (p.vgs) {
+                auto [it, fresh] = full_vgs.emplace(p.ta, *p.vgs);
+                if (!fresh && *p.vgs > it->second) it->second = *p.vgs;
+            }
+        for (const auto& p : amb_pts) {
+            const auto fv = full_vgs.find(p.ta);
+            if (p.vgs && fv != full_vgs.end() && *p.vgs != fv->second) continue;
+            auto [it, fresh] = id_amb.emplace(p.ta, p.amps);
+            if (!fresh && p.amps < it->second) it->second = p.amps;
+        }
+    }
+    if (!pos(id) && !id_unstated_on_dies && !states_ambient_id) return std::nullopt;
 
     // Absent stays ABSENT (NaN in the row), never 0: see MosfetRow::qg_total. The selector's
     // Qg constraint is vacuous for a row without one, and the evidence tier counts it as
@@ -1036,6 +1092,10 @@ std::optional<MosfetRow> extract_mosfet(const json& env) {
     fill_dimensions(r, *di, *part);
     r.vds_rated = *vds;
     if (pos(id)) r.id_continuous = *id;
+    for (const auto& [ta, a] : id_amb) {  // sorted by ambient temperature
+        r.id_ambient_ta.push_back(ta);
+        r.id_ambient_a.push_back(a);
+    }
     r.rds_on = *rds;
     if (pos(qg)) r.qg_total = *qg;
     if (pos(coss_o)) r.coss = *coss_o;

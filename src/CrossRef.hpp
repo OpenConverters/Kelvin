@@ -1644,6 +1644,38 @@ inline std::map<double, double> igbt_ic_points(const json& p) {
     return out;
 }
 
+// A T_A-only MOSFET record's ambient-referred drain currents by ambient temperature (Alf
+// 2026-12-09; id_ambient_ta / id_ambient_a, parallel arrays), or nothing. A malformed pair is a
+// caller error and throws, as igbt_ic_points does.
+inline std::map<double, double> mosfet_id_ambient_points(const json& p) {
+    std::map<double, double> out;
+    const auto ti = p.find("id_ambient_ta"), ai = p.find("id_ambient_a");
+    const bool t_has = ti != p.end() && !ti->is_null(), a_has = ai != p.end() && !ai->is_null();
+    if (!t_has && !a_has) return out;
+    if (!t_has || !a_has || !ti->is_array() || !ai->is_array() || ti->size() != ai->size() ||
+        ti->empty())
+        throw std::invalid_argument("cross_reference: '" + str(p, "mpn") +
+                                    "' id_ambient_ta/id_ambient_a must be equal-length, "
+                                    "non-empty arrays");
+    for (size_t i = 0; i < ti->size(); ++i) {
+        if (!(*ti)[i].is_number() || !(*ai)[i].is_number())
+            throw std::invalid_argument("cross_reference: '" + str(p, "mpn") +
+                                        "' ambient Id points hold a non-numeric value");
+        out[(*ti)[i].get<double>()] = (*ai)[i].get<double>();
+    }
+    return out;
+}
+// "0.3 A at 25 degC, 0.24 A at 70 degC ambient"
+inline std::string ambient_id_text(const std::map<double, double>& pts) {
+    std::string t;
+    for (const auto& [ta, a] : pts) {
+        char b[64];
+        std::snprintf(b, sizeof b, "%s%.3g A at %g degC", t.empty() ? "" : ", ", a, ta);
+        t += b;
+    }
+    return t + " ambient";
+}
+
 // Score one candidate against the original. Returns a per-candidate JSON verdict.
 inline json score_candidate(const std::string& cat, const json& original, const json& cand,
                             const Options& opt) {
@@ -7220,6 +7252,61 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                 hot(sp, "the substitute", "the original's");
             }
         }
+        // A MOSFET whose record rates its drain current only at an AMBIENT temperature (Alf
+        // 2026-12-09; id_ambient / id_ambient_ta, read only when the record states no
+        // case-referred Id). A case-referred Id and an ambient-referred one are different
+        // ratings of different things (a T_C = 25 C figure is several times a board-mounted
+        // T_A = 25 C one for the same die), so they are never compared as one:
+        //  * both records state a case-referred Id: compared as before; an ambient figure is
+        //    not read for either;
+        //  * one states a case-referred Id, the other only an ambient one: the one-sided rule
+        //    below (UNVERIFIED, capped at minor_review), its note naming both figures;
+        //  * neither states a case-referred Id and both state ambient ones at a common
+        //    ambient temperature: compared on those (same basis) at the highest such
+        //    temperature (as the IGBT's Ic, ABT #3183), with a note saying so;
+        //  * neither states a case-referred Id, and no ambient temperature is common or only
+        //    one record states ambient ratings: UNVERIFIED, demoted and capped at
+        //    minor_review like a one-sided current rating, with a note naming what each
+        //    record states.
+        if (cat == "mosfet" && std::string(r.key) == "id" && !o && !s) {
+            const auto op = mosfet_id_ambient_points(original),
+                       sp = mosfet_id_ambient_points(cand);
+            std::optional<double> common_ta;
+            for (const auto& [ta, a] : op)
+                if (sp.count(ta) && (!common_ta || ta > *common_ta)) common_ta = ta;
+            if (common_ta) {
+                o = op.at(*common_ta);
+                s = sp.at(*common_ta);
+                char b[360];
+                std::snprintf(b, sizeof b,
+                              "continuous drain current (Id) compared on the ambient-referred "
+                              "ratings both records state, at T_A = %g degC (the highest ambient "
+                              "temperature both state; neither states a case-referred Id): %g A "
+                              "against the original's %g A — the board mounting each rating "
+                              "assumes is its own datasheet's",
+                              *common_ta, *s, *o);
+                notes.push_back(b);
+            } else if (!op.empty() || !sp.empty()) {
+                params.push_back({{"name", r.key}, {"verdict", UNVERIFIED}});
+                demote();
+                current_rating_one_sided = true;
+                auto states = [](const std::map<double, double>& pts) {
+                    return pts.empty() ? std::string("states no drain current rating")
+                                       : "states only ambient-referred ratings, " +
+                                             ambient_id_text(pts);
+                };
+                notes.push_back("continuous drain current (Id) not compared: the original " +
+                                states(op) + "; the substitute " + states(sp) +
+                                (!op.empty() && !sp.empty()
+                                     ? " — no ambient temperature is common to both, and "
+                                       "ratings at different ambient temperatures are not the "
+                                       "same rating"
+                                     : "") +
+                                "; confirm the drain current both carry from the datasheets "
+                                "before this swap");
+                continue;
+            }
+        }
         if (!o && !s) {
             both_unstated(r.key);  // owner 2026-11-14
             continue;
@@ -7263,7 +7350,14 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             std::string ambient;
             if (r.key == std::string("id")) {
                 const json& silent = o ? cand : original;
-                if (auto it = silent.find("id_ambient_curves"); it != silent.end() && it->is_array())
+                // A T_A-only record's own ambient Id points (Alf 2026-12-09) are the figures
+                // to name; the curves are read for records that state none.
+                if (const auto pts = mosfet_id_ambient_points(silent); !pts.empty())
+                    ambient = " (it states only ambient-referred ratings, " +
+                              ambient_id_text(pts) +
+                              " — not the same basis as a case-rated Id)";
+                if (auto it = silent.find("id_ambient_curves");
+                    ambient.empty() && it != silent.end() && it->is_array())
                     for (const auto& c : *it) {
                         const auto xs = c.find("x"), ys = c.find("y");
                         if (xs == c.end() || ys == c.end() || !xs->is_array() || !ys->is_array() ||

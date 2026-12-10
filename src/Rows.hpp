@@ -402,6 +402,20 @@ struct MosfetRow : RowBase {
     // NaN when unstated: only a multi-die record whose dies state no Id (see extract_mosfet,
     // owner 2026-11-13 V1). Never 0 — a filter or margin must read it as not stated.
     double id_continuous = kNaN();
+    // The AMBIENT-referred continuous drain current (Alf 2026-12-09), read only when the record
+    // states no case-referred one (no electrical.continuousDrainCurrent): SAS mosfet.json puts
+    // a rating printed at T_A (board-mounted, every SOT-23 / SO-8 / SC-70 sheet) in
+    // electrical.ambientRatings[].points[] and never in continuousDrainCurrent. 1,142 such
+    // records (Infineon / Central 2N7002 ...) were unreadable before. Two parallel arrays
+    // sorted by ambient temperature: id_ambient_ta [degC] and id_ambient_a = |I_D| [A] at it.
+    // At each temperature the figure is the SMALLEST |I_D| the record states there over its
+    // non-transient conditions (mountings), at its full gate drive (the largest |Vgs| a point
+    // there states; a point stating none is the datasheet's one rating): the record's
+    // guaranteed headline figure at that temperature. A transient (t <= 10 s) rating is not a
+    // continuous one and is not read. Empty when the record states no such point. NEVER a
+    // stand-in for id_continuous: a different basis, which the cross-reference compares only
+    // with another ambient rating at a temperature both state (CrossRef.hpp, "id").
+    std::vector<double> id_ambient_ta, id_ambient_a;
     // NaN when the record states none — NOT 0, which is what both of these used to hold for
     // an absent field. 0 C of gate charge and a 0 V worst-case threshold are physically
     // impossible and are the same bits a stated 0 would produce, so the browse row and every

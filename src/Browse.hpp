@@ -561,6 +561,18 @@ inline void scalar_extra_json(const IgbtRow& r, json& o) {
         o["ic_points_a"] = r.ic_points_a;
     }
 }
+// A T_A-only MOSFET's ambient-referred drain currents (Alf 2026-12-09) as the ranker's spec
+// shape: two parallel arrays (ambient temperature degC, |Id| A), or null when the record states a
+// case-referred Id or no ambient one. Never folded into id_continuous.
+inline void scalar_extra_json(const MosfetRow& r, json& o) {
+    if (r.id_ambient_ta.empty()) {
+        o["id_ambient_ta"] = nullptr;
+        o["id_ambient_a"] = nullptr;
+    } else {
+        o["id_ambient_ta"] = r.id_ambient_ta;
+        o["id_ambient_a"] = r.id_ambient_a;
+    }
+}
 inline void scalar_extra_json(const CapacitorRow& r, json& o) {
     o["esr_from_curve"] = r.esr_from_curve;  // the ESR / its 100 kHz were read off the curve
 }

@@ -229,7 +229,11 @@ export const XREF = [
       rth_jc: nz(r.rth_jc),
       // Body-diode reverse recovery (ABT #3133, kMosfet qrr / trr). Raw, NOT through nz(): a GaN
       // part's stated Qrr is 0. Absent -> null.
-      qrr: r.qrr ?? null, trr: r.trr ?? null }),
+      qrr: r.qrr ?? null, trr: r.trr ?? null,
+      // A T_A-only record's ambient-referred Id points (Alf 2026-12-09), raw arrays or null.
+      // Never folded into `id`: the ranker compares them only with another record's ambient
+      // ratings at a temperature both state.
+      id_ambient_ta: r.id_ambient_ta ?? null, id_ambient_a: r.id_ambient_a ?? null }),
     params: [
       { key: 'vds', label: 'Vds', row: 'vds_rated', unit: 'V' },
       { key: 'id', label: 'Id', row: 'id_continuous', unit: 'A' },
