@@ -4857,6 +4857,28 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                              "upgrade");
         }
     }
+    // An op-amp's architecture (AAS operationalAmplifier electrical.architecture: zeroDrift /
+    // currentFeedback, stated by 148 of 3,500 records, 2026-12-13) is not a compared identity
+    // as an ADC's is: a record without it says nothing. But what IS stated is disclosed when the
+    // other record does not state the same (ABT #3391: zero-drift OPA2188-Q1 for AD706, no
+    // word). Note only: no row, no demotion, no cap.
+    if (cat == "analog" && str(original, "subtype") == "operationalAmplifier") {
+        auto label = [](const std::string& a) {
+            return a == "zeroDrift" ? std::string("zero-drift")
+                   : a == "currentFeedback" ? std::string("current-feedback")
+                                            : a;
+        };
+        const std::string o_a = str(original, "architecture"), s_a = str(cand, "architecture");
+        if (o_a != s_a)
+            notes.push_back(
+                (o_a.empty() ? "the substitute's record states a " + label(s_a) +
+                                   " amplifier; the original's states no architecture"
+                 : s_a.empty() ? "the original's record states a " + label(o_a) +
+                                     " amplifier; the substitute's states no architecture"
+                               : "amplifier architecture differs: the original is " + label(o_a) +
+                                     ", the substitute " + label(s_a)) +
+                " — check the noise, recovery and feedback network against the datasheets");
+    }
     // An output stage nobody compared (ABT #3347 / #3364 / #3377 / #3418; rule R1): a push-pull
     // output cannot share a line with others or pull up to another rail, an open-collector one
     // needs its pull-up, and an ECL / CML one drives neither. Stated by one record only, the

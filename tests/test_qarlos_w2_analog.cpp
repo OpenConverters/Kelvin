@@ -171,3 +171,20 @@ TEST_CASE("ABT #3432: a substitute stating no GBW for an op-amp that does is at 
         CHECK(c->value("direction", "") == "unknown");
     }
 }
+
+// ABT #3391. OPA2188-Q1 states architecture zeroDrift, AD706 none: disclosed in a note, with no
+// row (the architecture is a compared identity for ADCs only).
+TEST_CASE("ABT #3391: an op-amp architecture only one record states is disclosed",
+          "[qarlos-3391][crossref][analog]") {
+    const json r = rows("qarlos_3391_opamps.ndjson");
+    REQUIRE(r.at("OPA2188-Q1").value("architecture", "") == "zeroDrift");
+    REQUIRE(r.at("AD706").value("architecture", "") == "");
+    for (const auto& [o, s] : {std::pair{"AD706", "OPA2188-Q1"}, std::pair{"OPA2188-Q1", "AD706"}}) {
+        const json x = xref(r, o, {s});
+        const json* c = cand(x, s);
+        REQUIRE(c != nullptr);
+        INFO(c->dump(1));
+        CHECK(has_note(*c, "zero-drift"));
+        CHECK(verdict_of(*c, "architecture") == "");
+    }
+}
