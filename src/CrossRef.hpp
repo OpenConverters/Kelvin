@@ -2745,6 +2745,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // noted, demoted and capped at minor_review (analog_primary_axis below). Timing is not
     // touched by this rule.
     bool analog_primary_one_sided = false;
+    // The supply range among them (ABT #3347): the direction is then unproven too, see
+    // out["direction"].
+    bool analog_supply_unverified = false;
     std::vector<std::string> analog_primary_noted;
     // An instrumentation amplifier's gain range not covered (owner 2026-11-21, B5): one note
     // for the two rows.
@@ -4353,6 +4356,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                              analog_primary_noted.end(),
                                              axis) == analog_primary_noted.end();
                 analog_primary_one_sided = true;
+                if (spec.key == "supply_min_V" || spec.key == "supply_max_V")
+                    analog_supply_unverified = true;
                 if (first) {
                     analog_primary_noted.push_back(axis);
                     auto stated = [&](const json& p) -> std::string {
@@ -4845,6 +4850,27 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                              "from the datasheet before calling this swap an "
                                              "upgrade");
         }
+    }
+    // An output stage nobody compared (ABT #3347 / #3364 / #3377 / #3418; rule R1): a push-pull
+    // output cannot share a line with others or pull up to another rail, an open-collector one
+    // needs its pull-up, and an ECL / CML one drives neither. Stated by one record only, the
+    // UNVERIFIED row had no word; stated by neither, there is no row at all, so a comparator
+    // original (the subtype whose output stage is the interface; 394 of 814 state it,
+    // 2026-12-13) is told so. Note only: no demotion, no cap.
+    if (cat == "analog") {
+        const std::string o_os = str(original, "output_stage"), s_os = str(cand, "output_stage");
+        if (o_os.empty() != s_os.empty())
+            notes.push_back(
+                (!o_os.empty() ? "the original's output stage is " + o_os +
+                                     "; the substitute's record states none"
+                               : "the substitute's output stage is " + s_os +
+                                     "; the original's record states none") +
+                " — whether the output drives the design's logic the same way is unknown; "
+                "confirm it from the datasheets");
+        else if (o_os.empty() && str(original, "subtype") == "comparator")
+            notes.push_back("neither record states its comparator's output stage (push-pull, "
+                            "open-drain, ECL ...) — confirm from the datasheets that the output "
+                            "levels suit the logic it drives");
     }
     if (cat == "analog") {
         bool any_established = false;
@@ -9931,6 +9957,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     //     2026-11-21, B2; analog_primary_one_sided), in-amp
     //     gain range (B5), isolator isolation voltage (B10),
     //     difference-amp fixed gain (B12)                     primary    note, cap minor_review
+    //     (the supply range also: direction 'unknown', ABT #3347)
+    //   analog output stage, one side only, or neither side
+    //     for a comparator (ABT #3347)                        secondary  note only
     //   analog: no non-identity electrical established
     //     (owner 2026-11-21, B1;
     //     analog_electricals_unverified)                      primary    note, cap minor_review
@@ -10065,7 +10094,12 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                             magnetic_rated_absent || timing_accuracy_unweighed || timing_jitter_unweighed ||
                                             crystal_cl_unverified || capacitor_life_unweighed ||
                                             analog_electricals_unweighed ||
-                                            analog_speed_unweighed) &&
+                                            analog_speed_unweighed ||
+                                            // A supply range on one record only (ABT #3347): a
+                                            // part that may not run on the rail is not shown to
+                                            // be level or ahead (HMC674LC3C for TL391B-Q1).
+                                            // Stated by neither record: unchanged.
+                                            analog_supply_unverified) &&
                                            (dir == "upgrade" || dir == "equivalent")) ||
                             // Isat stated by neither record (owner, 2026-11-13): 'upgrade' and
                             // 'equivalent' would both claim the comparison the match turns on, so
