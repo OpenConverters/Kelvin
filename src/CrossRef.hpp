@@ -6147,7 +6147,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // substitute whose pinout has fewer shutdown pins loses the function: FAIL, demoted, the fail
     // penalty and a note, and the direction can never read 'upgrade' or 'equivalent' (ABT #2803).
     // As many or more: PASS. A substitute that states no pinout: UNVERIFIED and a note (no
-    // demotion, no penalty, no cap) — whether it has the pins is unknown, not lost.
+    // demotion, no penalty, no cap) — whether it has the pins is unknown, not lost. An
+    // amplifier's enable pins are in the count (ABT #3287; Views.cpp).
     if (cat == "analog") {
         const auto o_n = num(original, "shutdown_pins"), s_n = num(cand, "shutdown_pins");
         if (o_n && *o_n > 0) {
@@ -6159,7 +6160,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                 notes.push_back(std::string(b) +
                                 "the substitute's record states no pinout, so whether it has "
                                 "them is unknown — confirm it from the datasheet if the design "
-                                "uses shutdown");
+                                "uses shutdown (an amplifier's enable pin counts as one)");
             } else if (*s_n < *o_n) {
                 params.push_back({{"name", "shutdown_pins"}, {"verdict", FAIL}});
                 demote();
@@ -6168,7 +6169,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                 std::snprintf(c, sizeof c, "the substitute's has %g", *s_n);
                 notes.push_back(std::string(b) + c +
                                 " — the shutdown function is lost; not a substitute where the "
-                                "design drives shutdown");
+                                "design drives shutdown (an amplifier's enable pin counts as "
+                                "one)");
             } else {
                 params.push_back({{"name", "shutdown_pins"}, {"verdict", PASS}});
             }

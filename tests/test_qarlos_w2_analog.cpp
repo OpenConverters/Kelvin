@@ -188,3 +188,14 @@ TEST_CASE("ABT #3391: an op-amp architecture only one record states is disclosed
         CHECK(verdict_of(*c, "architecture") == "");
     }
 }
+
+// ABT #3287. INA151 (difference amplifier, pin 8 EN) and OPA363 (op-amp, pin 8 Enable) state their
+// shutdown control as function 'enable': the row said 0 shutdown pins. A comparator's 'enable' pins
+// are latch enables (TLV3901 LE) and are not counted.
+TEST_CASE("ABT #3287: an amplifier's enable pin counts as a shutdown pin",
+          "[qarlos-3287][extract][analog]") {
+    const json r = rows("qarlos_3287_enable.ndjson");
+    CHECK(r.at("INA151").value("shutdown_pins", -1.0) == 1.0);
+    CHECK(r.at("OPA363").value("shutdown_pins", -1.0) == 1.0);
+    CHECK(r.at("TLV3901").value("shutdown_pins", -1.0) == 0.0);
+}

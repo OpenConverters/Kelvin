@@ -666,6 +666,7 @@ export const XREF = [
       default_output_state: r.default_output_state || null,
       // v27 (ABT #2949): the number of shutdown pins in a stated pinout, raw, NOT through nz():
       // 0 is a stated count (a pinout without shutdown); null when the record states no pinout.
+      // An amplifier's enable / disable pins count too (ABT #3287).
       // A substitute with fewer than the original FAILs a feature row (owner 2026-12-05).
       shutdown_pins: r.shutdown_pins ?? null,
       // v27 (ABT #3146): a converter's SFDR (dB), on the SNR's measurementFrequency basis; a
@@ -727,7 +728,7 @@ export const XREF = [
       { key: 'bandwidth', label: 'BW', row: 'bandwidth', unit: 'Hz' },
       { key: 'charge_injection', label: 'Qinj', row: 'charge_injection', unit: 'C' },
       { key: 'default_output_state', label: 'default out', row: 'default_output_state', str: true },
-      { key: 'shutdown_pins', label: 'SHDN pins', row: 'shutdown_pins', unit: '' },
+      { key: 'shutdown_pins', label: 'SHDN/EN pins', row: 'shutdown_pins', unit: '' },
       { key: 'sfdr_db', label: 'SFDR', row: 'sfdr', unit: 'dB' },
       { key: 'output_enable', label: 'OE', row: 'output_enable', str: true },
       { key: 'cmti', label: 'CMTI', row: 'cmti', unit: 'V/s' },

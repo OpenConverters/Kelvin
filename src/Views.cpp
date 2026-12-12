@@ -3393,10 +3393,21 @@ std::optional<AnalogRow> extract_analog(const json& env) {
     }
     // The shutdown pins in a stated pinout (ABT #2949): a count, 0 included, only when the record
     // states a pinout (PEAS datasheetInfo.pinout); a record without one says nothing about them.
+    // On an amplifier an enable (or disable) pin is the same control, named for its other level
+    // (ABT #3287: INA151's EN pin, function 'enable', read as 0 shutdown pins). Amplifier
+    // subtypes only: a comparator's 'enable' pins are its latch enables (TLV3901 LE, TLV3607
+    // LE/HYS), and a switch's, multiplexer's or isolator's gate its channels (OE, EN).
     if (const json* po = obj_get(*di, "pinout"); po && po->is_array() && !po->empty()) {
+        static const std::set<std::string> amplifiers{
+            "operationalAmplifier", "instrumentationAmplifier", "differenceAmplifier",
+            "programmableGainAmplifier", "buffer"};
+        const bool amplifier = amplifiers.count(node->subtype) > 0;
         double n = 0.0;
-        for (const auto& pin : *po)
-            if (pin.is_object() && get_str(pin, "function").value_or("") == "shutdown") n += 1.0;
+        for (const auto& pin : *po) {
+            if (!pin.is_object()) continue;
+            const std::string f = get_str(pin, "function").value_or("");
+            if (f == "shutdown" || (amplifier && (f == "enable" || f == "disable"))) n += 1.0;
+        }
         r.shutdown_pins = n;
         // The pinout's pin count (ABT #3125): the numbered leads, set only when they run 1..N
         // with every number present. A thermal pad (function 'thermalPad') is not a lead, nor is
