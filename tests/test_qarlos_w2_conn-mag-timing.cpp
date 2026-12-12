@@ -1,0 +1,165 @@
+// Qarlos rounds 42-44, wave 2, the connector / timing / magnetic batch: ABT #3342 + #3462 (pitch note
+// row count), #3426 (ceramic resonator resonant impedance), #3284 (board-to-board mated height),
+// #3379 (magnetic rows after an unstated Isat), #3452 (dual metric / imperial chip codes). Real
+// catalogue records, copied verbatim from the v29 public data into
+// tests/fixtures/qarlos_<ticket>_*.ndjson. Each is extracted into a shard, serialised and read back,
+// browsed (the row the web receives), turned into the ranker spec the way web/src/crossref.js builds
+// it, and ranked.
+#include <string>
+
+#include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+
+#include "Browse.hpp"
+#include "CrossRef.hpp"
+#include "Index.hpp"
+
+using nlohmann::json;
+
+namespace {
+std::string fixture(const char* f) { return std::string(KELVIN_TEST_DIR) + "/fixtures/" + f; }
+
+json nz(const json& v) { return v.is_number() && v.get<double>() > 0 ? v : json(nullptr); }
+json num_at(const json& r, const char* k) { return r.contains(k) ? nz(r[k]) : json(nullptr); }
+json raw(const json& r, const char* k) {
+    return r.contains(k) && !r[k].is_null() ? r[k] : json(nullptr);
+}
+json str_or_null(const json& r, const char* k) {
+    const std::string v = r.contains(k) && r[k].is_string() ? r[k].get<std::string>() : "";
+    return v.empty() ? json(nullptr) : json(v);
+}
+
+// web/src/crossref.js base().
+json base(const json& r) {
+    json s;
+    s["mpn"] = r.at("mpn");
+    s["length_m"] = num_at(r, "lengthM");
+    s["width_m"] = num_at(r, "widthM");
+    s["height_m"] = num_at(r, "heightM");
+    s["case_code"] = r.value("caseCode", "");
+    s["mount"] = r.value("mount", "");
+    s["lead_pitch_m"] = num_at(r, "leadPitchM");
+    s["is_production"] = raw(r, "is_production");
+    s["lifecycle_status"] = raw(r, "lifecycleStatus");
+    s["provenance_retracted"] = r.value("provenanceRetracted", false);
+    s["provenance_inferred_only"] = r.value("provenanceInferredOnly", false);
+    s["retracted_fields"] = r.contains("provenanceRetractedFields") &&
+                                    r["provenanceRetractedFields"].is_array()
+                                ? r["provenanceRetractedFields"]
+                                : json::array();
+    s["retraction_reason"] = r.value("provenanceRetractionReason", "");
+    s["box_axes_ambiguous"] = r.value("boxAxesAmbiguous", false);
+    return s;
+}
+
+// web/src/crossref.js XREF connector spec().
+json connector_spec(const json& r) {
+    json s = base(r);
+    s["family"] = r.value("family", "");
+    s["positions"] = num_at(r, "positions");
+    s["polarity"] = str_or_null(r, "polarity");
+    s["interface_standard"] = str_or_null(r, "interface_standard");
+    s["pitch_mm"] = r.contains("pitch") && r["pitch"].is_number() && r["pitch"].get<double>() > 0
+                        ? json(r["pitch"].get<double>() * 1e3)
+                        : json(nullptr);
+    s["rows"] = num_at(r, "rows");
+    s["rated_current_A"] = num_at(r, "rated_current");
+    s["rated_voltage_V"] = num_at(r, "rated_voltage");
+    s["current_ambient_curve"] = raw(r, "current_ambient_curve");
+    s["temp_min_C"] = raw(r, "temp_min_c");
+    s["temp_max_C"] = raw(r, "temp_max_c");
+    s["contact_plating"] = str_or_null(r, "contact_plating");
+    s["termination"] = str_or_null(r, "termination");
+    s["mounting"] = str_or_null(r, "mount");
+    s["orientation"] = str_or_null(r, "orientation");
+    const std::string pl = r.value("pluggable", "");
+    s["pluggable"] = pl == "true" ? json(true) : pl == "false" ? json(false) : json(nullptr);
+    for (const char* k : {"actuator_type", "shell_size", "coding", "coupling_type"})
+        s[k] = str_or_null(r, k);
+    s["mating_cycles"] = num_at(r, "mating_cycles");
+    s["tail_length_m"] = num_at(r, "tail_length");
+    s["dielectric_withstanding_V"] = num_at(r, "dielectric_withstanding_voltage");
+    s["levels"] = num_at(r, "levels");
+    s["stack_height_m"] = num_at(r, "stack_height");
+    return s;
+}
+
+// mpn -> browse row, from a connector shard serialised and read back.
+json rows_by_mpn(const char* f) {
+    // The base shard and its curve shard, both read back, as the web loads them (a connector
+    // row's curve slot is detached until its curve shard is attached).
+    const auto built = kelvin::build_connector_shard(fixture(f));
+    auto sh = kelvin::deserialize_connector_shard(kelvin::serialize_shard(built));
+    kelvin::attach_curve_shard(sh, kelvin::serialize_curve_shard(built));
+    json m = json::object();
+    const json page = kelvin::browse::browse_rows(sh, json{{"limit", 100}, {"curves", true}});
+    for (const auto& r : page.at("rows")) m[r.at("mpn").get<std::string>()] = r;
+    return m;
+}
+
+std::string verdict_of(const json& c, const std::string& name) {
+    for (const auto& p : c.at("params"))
+        if (p.value("name", "") == name) return p.value("verdict", "");
+    return "";
+}
+bool has_note(const json& c, const std::string& needle) {
+    if (!c.contains("notes") || !c["notes"].is_array()) return false;
+    for (const auto& n : c["notes"])
+        if (n.get<std::string>().find(needle) != std::string::npos) return true;
+    return false;
+}
+// The original ranked against each substitute on its own, as the web passes it.
+json rank_in(const char* category, const json& orig, const json& sub) {
+    kelvin::crossref::Options opt;
+    opt.original_verified = true;
+    opt.max_results = 12;
+    const json r = kelvin::crossref::cross_reference(category, orig, json::array({sub}), opt);
+    REQUIRE(r.at("candidates").size() == 1);
+    return r.at("candidates").at(0);
+}
+json rank_one(const json& orig, const json& sub) { return rank_in("connector", orig, sub); }
+}  // namespace
+
+// ABT #3342 / #3462 (R4): WAGO 2231-106/037-000 (6 positions, 5 mm) and Samtec TW-18-02-F-Q-140-090
+// (72 positions, 2 mm) state no row count; their substitutes Amphenol 10158453-06LF (5.7 mm) and
+// 67997-172HLF (2.54 mm) state 2 rows. The pitch FAILs on the neighbouring contact alone, but the
+// note worked out an end-pin offset over the SUBSTITUTE's rows as if it were the original's.
+TEST_CASE("ABT #3342 #3462: the pitch note does not lend the substitute's row count to the original",
+          "[qarlos-3342][qarlos-3462][crossref][connector]") {
+    const json rows = rows_by_mpn("qarlos_3342_connector_rows.ndjson");
+    REQUIRE(rows.size() == 4);
+    const struct { const char *orig, *sub, *neighbour; } pairs[] = {
+        {"2231-106/037-000", "10158453-06LF", "0.7 mm"},
+        {"TW-18-02-F-Q-140-090", "67997-172HLF", "0.54 mm"}};
+    for (const auto& p : pairs) {
+        const json orig = connector_spec(rows.at(p.orig)), sub = connector_spec(rows.at(p.sub));
+        // Premise: only the substitute states its rows.
+        REQUIRE(orig.at("rows").is_null());
+        REQUIRE(sub.at("rows") == 2.0);
+        const json c = rank_one(orig, sub);
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "pitch_mm") == "fail");
+        CHECK(verdict_of(c, "rows") == "unverified");
+        CHECK(c.at("footprint") == "different_land_pattern");
+        CHECK(c.at("grade") == "major_review");
+        CHECK_FALSE(has_note(c, "positions per row"));
+        CHECK(has_note(c, std::string("the neighbouring contact sits ") + p.neighbour));
+
+        // With the row count on the original's own record the end-pin figure is supported.
+        json o2 = orig;
+        o2["rows"] = 2.0;
+        CHECK(has_note(rank_one(o2, sub), "positions per row"));
+    }
+
+    // A difference within 0.1 mm per contact that only adds up along the row: still a FAIL
+    // (the substitute's arrangement, or another one), and the figure is named as the
+    // substitute's own row.
+    const json orig = connector_spec(rows.at("TW-18-02-F-Q-140-090"));
+    json near = connector_spec(rows.at("67997-172HLF"));
+    near["pitch_mm"] = 2.05;
+    const json c = rank_one(orig, near);
+    INFO(c.dump(1));
+    CHECK(verdict_of(c, "pitch_mm") == "fail");
+    CHECK_FALSE(has_note(c, "positions per row"));
+    CHECK(has_note(c, "the substitute's own rows of 36"));
+}

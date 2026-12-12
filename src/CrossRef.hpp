@@ -1543,6 +1543,10 @@ struct ConnectorPitchFit {
     // The records' own per-row count was below 2 and per_row is the lower bound of 2 (two
     // contacts a stated pitch apart), not a stated row length (ABT #3192).
     bool per_row_is_bound = false;
+    // Only the SUBSTITUTE's record states a row count (ABT #3342, #3462). The verdict stands: the
+    // original either has those rows, and the offset below is its offset, or has others, and the
+    // pin fields differ anyway. The note may not present the count as the original's (R4).
+    bool row_from_substitute = false;
     double offset_mm = 0.0;         // end-pin offset over that row
     bool rows_differ = false;       // both records state rows, and they differ
     double o_rows = 0.0, s_rows = 0.0;
@@ -1587,6 +1591,7 @@ inline ConnectorPitchFit connector_pitch_fit(const json& original, const json& c
         "pitch " + mm(*o_p * 1e-3) + " -> " + mm(*s_p * 1e-3) + " mm";
     if (per_row > 0.0) {
         f.per_row = per_row;
+        f.row_from_substitute = !o_r && s_r;
         f.offset_mm = (per_row - 1.0) * d;
         f.verdict = f.offset_mm <= kConnectorPinFieldLimitMm ? PASS : FAIL;
         return f;
@@ -7959,9 +7964,21 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             // bound, not a row length any record states: the note names only the neighbouring
             // contact (R4, ABT #3192: Amphenol 10131318-021210RLF, 2 positions in 2 rows, was
             // said to have "2 positions per row").
-            if (connector_pitch.per_row_is_bound)
+            // A row count only the substitute states says nothing about the original's row (ABT
+            // #3342: WAGO 2231-106/037-000, 6 positions and no row count, took the 2-row
+            // 10158453-06LF with "over 3 positions per row ... 1.4 mm"; #3462): the neighbouring
+            // contact is certain when it is already off its pad; otherwise the figure is given
+            // as the substitute's own row.
+            const double neighbour_mm = std::fabs(*s_pitch - *o_pitch);
+            if (connector_pitch.per_row_is_bound ||
+                (connector_pitch.row_from_substitute && neighbour_mm > kConnectorPinFieldLimitMm))
                 note += "; the neighbouring contact sits " +
-                        mm(std::fabs(*s_pitch - *o_pitch) * 1e-3) + " mm off its pad";
+                        mm(neighbour_mm * 1e-3) + " mm off its pad";
+            else if (connector_pitch.row_from_substitute)
+                note += "; over the substitute's own rows of " +
+                        std::to_string(static_cast<long>(connector_pitch.per_row)) +
+                        " the last contact sits " + mm(connector_pitch.offset_mm * 1e-3) +
+                        " mm off, and the original's record does not state its row count";
             else if (n && *n >= 2.0)
                 note += (connector_pitch.per_row > 0.0 ? "; over " : "; in a single row of ") +
                         std::to_string(static_cast<long>(*n)) +
