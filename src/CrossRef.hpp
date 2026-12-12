@@ -3326,7 +3326,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     //    none) -> UNVERIFIED (qg and a qg_basis row), a note giving both values and voltages,
     //    no direction, no penalty (Qg is a secondary electrical: no demotion, no cap);
     //  * neither states a Vgs -> compared as stated, exactly as before (no basis is on record
-    //    for either side, so none is skewed against another).
+    //    for either side, so none is skewed against another), with a note saying that neither
+    //    does (ABT #3382: IPP011N03LF2S -> SiR532DP, #3459: CSD16556Q5B -> IQEH84NE2LM7UCG were
+    //    graded on Qg with no word about its basis). No demotion, no cap.
     bool qg_basis_unverified = false;
     if (cat == "mosfet") {
         const auto oq = num(original, "qg"), sq = num(cand, "qg");
@@ -3344,6 +3346,15 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                           "Qg grows with the gate voltage it is charged to; confirm the "
                           "substitute's Qg at the original's drive from the datasheets",
                           *oq * 1e9, ob, *sq * 1e9, sb);
+            notes.push_back(buf);
+        } else if (oq && sq && !ov && !sv) {
+            char buf[400];
+            std::snprintf(buf, sizeof buf,
+                          "total gate charge (original %.3g nC, substitute %.3g nC) is compared as "
+                          "stated: neither record states the Vgs it is specified at, and Qg grows "
+                          "with that voltage; confirm from the datasheets that both are at the "
+                          "same Vgs",
+                          *oq * 1e9, *sq * 1e9);
             notes.push_back(buf);
         }
     }
