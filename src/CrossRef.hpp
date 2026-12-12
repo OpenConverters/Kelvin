@@ -4823,10 +4823,15 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // An amplifier's speed stated by the original and not by the substitute (ABT #3076:
     // ADA4857-2, 410 MHz / 2800 V/us, took TL103W, whose record states neither, as 'minor_review
     // / upgrade' with no word on either). Rule R1: one side unstated is UNVERIFIED with a note
-    // naming the original's figure — no demotion, no cap. Rule R4: 'upgrade' / 'equivalent' would
+    // naming the original's figure — no demotion; the gain-bandwidth product caps at minor_review
+    // (analog_gbw_unverified, ABT #3432), the slew rate does not. Rule R4: 'upgrade' / 'equivalent' would
     // claim the substitute is not behind on the very axes it was never weighed on, so either
     // reads 'unknown', as for the magnetic rated current the substitute does not state.
     bool analog_speed_unweighed = false;
+    // The original's gain-bandwidth product is not on the substitute's record (ABT #3432:
+    // LM224PT, 1.3 MHz, took ADA4084-4S and OP484S as drop_in): an amplifier is chosen on it, so
+    // the swap is not shown to be a drop-in. Capped at minor_review.
+    bool analog_gbw_unverified = false;
     if (cat == "analog") {
         for (const auto& p : params) {
             const std::string name = p.value("name", "");
@@ -4835,6 +4840,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             const auto o = num(original, name.c_str());
             if (!o || num(cand, name.c_str())) continue;
             analog_speed_unweighed = true;
+            if (name == "gbw") analog_gbw_unverified = true;
             char b[200];
             if (name == "gbw")
                 std::snprintf(b, sizeof b,
@@ -9958,6 +9964,10 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     //     gain range (B5), isolator isolation voltage (B10),
     //     difference-amp fixed gain (B12)                     primary    note, cap minor_review
     //     (the supply range also: direction 'unknown', ABT #3347)
+    //   analog gain-bandwidth product the original states
+    //     and the substitute does not (ABT #3432;
+    //     analog_gbw_unverified)                              primary    note, cap minor_review,
+    //                                                                    direction 'unknown'
     //   analog output stage, one side only, or neither side
     //     for a comparator (ABT #3347)                        secondary  note only
     //   analog: no non-identity electrical established
@@ -10050,6 +10060,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                     analog_architecture_unverified ||
                                     analog_configuration_unverified ||
                                     analog_primary_one_sided || analog_electricals_unverified ||
+                                    analog_gbw_unverified ||
                                     bjt_bias_unverified ||
                                     timebase_prog_order || current_rating_one_sided ||
                                     hard_rating_unverified ||

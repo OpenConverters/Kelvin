@@ -153,3 +153,21 @@ TEST_CASE("ABT #3347: a one-sided supply range leaves the direction unknown, and
         CHECK(has_note(*c, "output stage"));
     }
 }
+
+// ABT #3432. LM224PT states a 1.3 MHz gain-bandwidth product; ADA4084-4S and OP484S state none and
+// came back drop_in / recommended. Capped at minor_review.
+TEST_CASE("ABT #3432: a substitute stating no GBW for an op-amp that does is at most minor_review",
+          "[qarlos-3432][crossref][analog]") {
+    const json r = rows("qarlos_3432_opamps.ndjson");
+    REQUIRE(r.at("LM224PT").value("gain_bandwidth", 0.0) == 1.3e6);
+    const json x = xref(r, "LM224PT", {"ADA4084-4S", "OP484S"});
+    for (const char* m : {"ADA4084-4S", "OP484S"}) {
+        REQUIRE(r.at(m).at("gain_bandwidth").is_null());
+        const json* c = cand(x, m);
+        REQUIRE(c != nullptr);
+        INFO(c->dump(1));
+        CHECK(verdict_of(*c, "gbw") == "unverified");
+        CHECK(c->value("grade", "") == "minor_review");
+        CHECK(c->value("direction", "") == "unknown");
+    }
+}
