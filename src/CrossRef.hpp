@@ -3831,6 +3831,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // and no cap, but 'upgrade' / 'equivalent' would claim a life comparison that was never
     // made, so the direction reads 'unknown' (owner 2026-11-30, KEMET PEH536SCG3680M3).
     bool capacitor_life_unweighed = false;
+    // Two stated dielectric codes that differ and have no known order (ABT #3354).
+    bool dielectric_order_unknown = false;
     // ── PARAM_SPECS verdicts (the shared Heaviside table) ────────────────────
     for (const ParamSpec& spec : params_for(cat)) {
         // The supply current (current_consumption, v22) is a supply parameter like the range:
@@ -9270,11 +9272,25 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             // axis (owner, 2026-11-09): noted, but no demotion and no grade cap.
             const std::string ok = dielectric_key(str(original, "dielectric_code")),
                               sk = dielectric_key(str(cand, "dielectric_code"));
-            bool unverified = false;
+            bool unverified = false, differs = false;
             for (const auto& p : params)
-                if (p.value("name", "") == "dielectric_code" &&
-                    p.value("verdict", "") == std::string(UNVERIFIED))
-                    unverified = true;
+                if (p.value("name", "") == "dielectric_code") {
+                    const std::string v = p.value("verdict", "");
+                    unverified = v == UNVERIFIED;
+                    differs = v == WARN;
+                }
+            // Two different codes that neither decode nor rank (ABT #3354): the WARN says they
+            // differ, and the two codes do not say which is the more stable, so the row gets its
+            // note and the direction cannot claim the substitute is level or ahead. KEMET
+            // C0805C273J8JAC7800 (U2J) took Murata GRM2191X1H273JA01D (SL) as an 'upgrade' with
+            // no word on the dielectric.
+            if (differs) {
+                dielectric_order_unknown = true;
+                notes.push_back("dielectric codes differ (" + ok + " -> " + sk +
+                                ") and the two codes do not establish which is the more "
+                                "temperature-stable — compare their temperature characteristics "
+                                "in the datasheets");
+            }
             if (!ok.empty() && !sk.empty() && ok != sk && unverified) {
                 notes.push_back("dielectric codes differ (" + ok + " -> " + sk +
                                 ") and their temperature characteristics could not be compared "
@@ -10459,6 +10475,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                             magnetic_rated_absent || timing_accuracy_unweighed || timing_jitter_unweighed ||
                                             timing_impedance_unweighed ||
                                             crystal_cl_unverified || capacitor_life_unweighed ||
+                                            dielectric_order_unknown ||
                                             analog_electricals_unweighed ||
                                             analog_speed_unweighed || diode_trr_unweighed ||
                                             // A supply range on one record only (ABT #3347): a

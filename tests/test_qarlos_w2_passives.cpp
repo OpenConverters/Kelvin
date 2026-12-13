@@ -157,7 +157,12 @@ std::string verdict_of(const json& c, const std::string& name) {
         if (p.value("name", "") == name) return p.value("verdict", "");
     return "";
 }
-std::size_t note_count(const json& c) { return c.contains("notes") ? c["notes"].size() : 0; }
+bool has_note(const json& c, const std::string& needle) {
+    if (!c.contains("notes") || !c["notes"].is_array()) return false;
+    for (const auto& n : c["notes"])
+        if (n.get<std::string>().find(needle) != std::string::npos) return true;
+    return false;
+}
 std::string notes_of(const json& c) { return c.contains("notes") ? c["notes"].dump(1) : ""; }
 json rank_one(const char* cat, const json& o, const json& s) {
     const json r = kelvin::crossref::cross_reference(cat, o, json::array({s}));
@@ -192,4 +197,22 @@ TEST_CASE("ABT #3424: only a stated standard chip code contradicts a wide-termin
     CHECK_FALSE(chip_terminal_sides_differ("0805", "1206"));
     CHECK_FALSE(chip_terminal_sides_differ("", "0508"));
     CHECK_FALSE(chip_terminal_sides_differ("0204", "0402"));  // a MELF code for a resistor
+}
+
+// ABT #3354: U2J against SL, two codes the decoders and the rank map give no order.
+TEST_CASE("ABT #3354: two dielectric codes of unknown order are noted and claim no direction",
+          "[qarlos][crossref][capacitor][w2][qarlos-3354]") {
+    const auto rows = capacitor_rows("qarlos_3354_capacitor_dielectric.ndjson");
+    const json o = capacitor_spec(row(rows, "C0805C273J8JAC7800"));
+    const json s = capacitor_spec(row(rows, "GRM2191X1H273JA01D"));
+    const json c = rank_one("capacitor", o, s);
+    INFO(notes_of(c));
+    REQUIRE(o.at("dielectric_code") == "U2J");
+    REQUIRE(s.at("dielectric_code") == "SL");
+    CHECK(verdict_of(c, "dielectric_code") == "warn");
+    CHECK(has_note(c, "dielectric codes differ"));
+    CHECK(c.value("direction", "") == "unknown");
+    CHECK(c.value("grade", "") == "minor_review");
+    // The note is the differing pair's alone: the original against itself carries none.
+    CHECK_FALSE(has_note(rank_one("capacitor", o, o), "dielectric codes differ"));
 }
