@@ -243,3 +243,57 @@ TEST_CASE("ABT #3425: a 'disproven' provenance entry withdraws the fields it cov
         CHECK(r.at("qg_vgs") == 10.0);
     }
 }
+
+// ABT #3401. An original with no mount, package or dimensions took through-hole parts that state
+// no mount as drop_in, while the same part from a maker stating tht was capped.
+TEST_CASE("ABT #3401: a through-hole package and no stated mount is not a drop_in for an original "
+          "of unknown mount",
+          "[qarlos-3401][crossref][diode][mosfet]") {
+    auto check = [](const char* cat, const json& orig, const json& sub) {
+        REQUIRE(orig.at("mount") == "");
+        REQUIRE(orig.at("case_code") == "");
+        const json c =
+            only_candidate(kelvin::crossref::cross_reference(cat, orig, json::array({sub})));
+        INFO(c.dump(1));
+        int rows = 0;
+        for (const auto& p : c.at("params")) rows += p.value("name", "") == "mounting";
+        CHECK(rows == 1);
+        CHECK(verdict_of(c, "mounting") == "unverified");
+        CHECK(c.value("grade", "") == "minor_review");
+        CHECK(has_note(c, "mount type not established"));
+    };
+    const json d =
+        rows_by_key(kelvin::build_diode_shard(fixture("qarlos_3401_diode_leaded_no_mount.ndjson")));
+    REQUIRE(d.size() == 4);
+    // onsemi states tht: the same ladder through the stated-mount gate, and one row only.
+    for (const char* k : {"Panjit|MBR1060", "Taiwan Semiconductor|MBR1060", "onsemi|MBR1060"})
+        check("diode", diode_spec(d.at("Microchip|JAN1N6842U3")), diode_spec(d.at(k)));
+    const json m = rows_by_key(
+        kelvin::build_mosfet_shard(fixture("qarlos_3401_mosfet_leaded_no_mount.ndjson")));
+    REQUIRE(m.size() == 4);
+    check("mosfet", mosfet_spec(m.at("Unknown|AM4417P-T1-PF")),
+          mosfet_spec(m.at("Infineon|IPP200N15N3")));
+    check("mosfet", mosfet_spec(m.at("Infineon|IPB60R190P6")),
+          mosfet_spec(m.at("Infineon|IPZA60R099CM8")));
+}
+
+// The catalogue's own spellings.
+TEST_CASE("ABT #3401: packages that are through-hole by their JEDEC outline",
+          "[qarlos-3401][crossref][dimensions]") {
+    using kelvin::crossref::through_hole_by_outline;
+    for (const char* p :
+         {"TO-220", "TO220", "TO220F", "ITO-220AB", "TO-220SIS", "TO-220 FullPAK 2L", "TO-247-3",
+          "TO\xE2\x88\x92" "247\xE2\x88\x92" "2LD", "PG-TO247-4", "TO-262AA", "I2PAK (PG-TO262-3)",
+          "IPAK short leads", "TO-251 (I-PAK)", "TO-251-3", "DO-41 (DO-204AL)", "DO-204AC (DO-15)",
+          "DO-201AD", "Axial Lead / DO-41"}) {
+        INFO(p);
+        CHECK(through_hole_by_outline(p));
+    }
+    for (const char* p :
+         {"", "TO-220SM(W)", "ITO-220S", "I2PAK-3 / D2PAK-3 STRAIGHT LEAD", "D2PAK", "DPAK",
+          "TO-252AA (DPAK)", "TO-263-3", "HU3PAK", "DO-214AC (SMA)", "DO-218AB", "SOT-227",
+          "TO-277A", "Module"}) {
+        INFO(p);
+        CHECK_FALSE(through_hole_by_outline(p));
+    }
+}

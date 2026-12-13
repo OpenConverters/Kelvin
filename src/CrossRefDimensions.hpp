@@ -955,6 +955,51 @@ inline bool is_leaded(const std::string& package) {
     return false;
 }
 
+// A diode / MOSFET package that is through-hole BY DEFINITION of its JEDEC outline (ABT #3401):
+// the flange-mounted straight-lead headers TO-220 (with its isolated ITO-220 / FullPAK forms),
+// TO-247, TO-262 (I2PAK, the straight-lead form of the TO-263) and TO-251 (IPAK, the straight-lead
+// form of the TO-252), and the axial-lead bodies DO-41 (DO-204AL), DO-15 (DO-204AC) and DO-201.
+// The catalogue agrees: of the 1,559 diode and MOSFET records that name one of these outlines and
+// state a mount, every one states tht (refresh of 2026-12-03). Any spelling of the dash is read
+// ("TO220", "TO-220", "I-PAK"). Left unclassified, as ambiguous: a string that also names a
+// surface-mount outline ("I2PAK-3 / D2PAK-3 STRAIGHT LEAD"), and TO-220S / TO-220SM, which are
+// gull-wing forms ("TO-220SM(W)" records state smt); TO-220SIS is a FullPAK and stays.
+// Separate from leaded_tokens() on purpose: those feed the reject gate of the other families.
+inline bool through_hole_by_outline(const std::string& package) {
+    if (is_smd(package)) return false;
+    const std::string p = dims_detail::upper(package);
+    auto alnum = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0; };
+    auto digit = [](char c) { return std::isdigit(static_cast<unsigned char>(c)) != 0; };
+    std::string code;              // letters and digits of p
+    std::vector<std::size_t> at;   // their positions in p
+    for (std::size_t i = 0; i < p.size(); ++i)
+        if (alnum(p[i])) {
+            code += p[i];
+            at.push_back(i);
+        }
+    if (code.find("TO252") != std::string::npos || code.find("TO263") != std::string::npos)
+        return false;
+    bool found = false;
+    for (const char* name : {"TO220", "TO247", "TO262", "TO251", "I2PAK", "IPAK", "DO41", "DO15",
+                             "DO201"}) {
+        const std::string n(name);
+        const bool pak = n.back() == 'K', to = n[0] == 'T';
+        for (std::size_t k = code.find(n); k != std::string::npos; k = code.find(n, k + 1)) {
+            const std::size_t b = at[k], e = at[k + n.size() - 1] + 1;
+            // A whole name: not the tail of another word ("D2PAK", "DIPAK"), bar the I of
+            // ITO-220 / ITO-247, and not the head of a longer number ("DO-150").
+            const bool starts = b == 0 || !alnum(p[b - 1]) ||
+                                (to && p[b - 1] == 'I' && (b == 1 || !alnum(p[b - 2])));
+            const bool ends = e >= p.size() || !(pak ? alnum(p[e]) : digit(p[e]));
+            if (!starts || !ends) continue;
+            if (n == "TO220" && e < p.size() && p[e] == 'S' && p.compare(e, 3, "SIS") != 0)
+                return false;
+            found = true;
+        }
+    }
+    return found;
+}
+
 // True when the two package strings are opposite mount types (a hard reject).
 // Both must classify — an unreadable string never triggers a rejection.
 inline bool mount_type_incompatible(const std::string& original, const std::string& substitute) {

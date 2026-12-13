@@ -9941,6 +9941,25 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                         "from the datasheet before calling this swap an upgrade");
     }
 
+    // ── a through-hole substitute for an original of no known mount (ABT #3401) ─
+    // Diodes and MOSFETs take the explicit-mount rule above, so a package never set the mount, and
+    // an original that states no land lifts the footprint cap: JAN1N6842U3 (no mount, package or
+    // dimensions) took the TO-220AC MBR1060 of Panjit and Taiwan Semiconductor as a drop_in with
+    // no mounting row, while onsemi's MBR1060, which states tht, was minor_review. A package that
+    // is through-hole by its JEDEC outline says the same thing as that stated tht: the #2824
+    // ladder's one-sided mount (UNVERIFIED, noted, capped at minor_review). It never rejects: an
+    // unstated mount stays UNVERIFIED (owner 2026-11-29).
+    if (opt.check_footprint && (cat == "diode" || cat == "mosfet") &&
+        out.value("footprint", "") == "unknown" && normalize_mount(o_mt).empty() &&
+        normalize_mount(s_mt).empty() && !through_hole_by_outline(o_pkg) &&
+        through_hole_by_outline(s_pkg)) {
+        params.push_back({{"name", "mounting"}, {"verdict", UNVERIFIED}});
+        mount_unverified = true;
+        notes.push_back("mount type not established (original: not stated, substitute: "
+                        "through-hole, from its package " + s_pkg +
+                        ") — confirm SMD vs through-hole from the datasheets");
+    }
+
     // ── retracted sources (ABT #2035) ────────────────────────────────────────
     // Every source the substitute's record cites has been retracted (VLIN1626-02G: a
     // category browse page naming no order code). What the row says may be right, but
