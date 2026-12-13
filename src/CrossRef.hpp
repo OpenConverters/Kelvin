@@ -380,6 +380,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "tj_max") return {"thermal.junctionTemperatureMax"};
         if (name == "rth_jc") return {"thermal.thermalResistanceJunctionCase"};
         if (name == "eoff") return {"electrical.turnOffEnergy"};
+        if (name == "short_circuit_time") return {"electrical.shortCircuitTime"};
         if (name == "process") return {"part.technology"};
         return {};
     }
@@ -4127,6 +4128,34 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                               "the original's is not in its record; confirm both from the "
                               "datasheets",
                               *s_e * 1e3);
+            notes.push_back(buf);
+        }
+        // IGBT short-circuit withstand time (ABT #3285, rule R1 2026-12-08): AFGY120T65SPD-B4's
+        // 6 us was read by nothing, so no substitute was ever checked for it. A shorter time
+        // WARNs, one stated by one record only is UNVERIFIED; both say so in a note.
+        if (cat == "igbt" && spec.key == "short_circuit_time" &&
+            (verdict == UNVERIFIED || verdict == WARN)) {
+            const auto o_t = num(original, "short_circuit_time"),
+                       s_t = num(cand, "short_circuit_time");
+            char buf[400];
+            if (verdict == WARN && o_t && s_t)
+                std::snprintf(buf, sizeof buf,
+                              "shorter short-circuit withstand time: %g us against the original's "
+                              "%g us — check that the driver's short-circuit protection turns the "
+                              "device off within it, and that both times are at the same test "
+                              "conditions (Vce, Vge, Tj), from the datasheets",
+                              *s_t * 1e6, *o_t * 1e6);
+            else if (o_t)
+                std::snprintf(buf, sizeof buf,
+                              "the original's short-circuit withstand time is %g us; the "
+                              "substitute's record states none — confirm it from the datasheet",
+                              *o_t * 1e6);
+            else
+                std::snprintf(buf, sizeof buf,
+                              "short-circuit withstand time stated by the substitute only (%g "
+                              "us); the original's record states none — confirm both from the "
+                              "datasheets",
+                              *s_t * 1e6);
             notes.push_back(buf);
         }
         // Diode reverse leakage (lead 2026-12-08, R1; ABT #3166): a higher Ir WARNs, one stated

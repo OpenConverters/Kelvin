@@ -84,6 +84,7 @@ json igbt_spec(const json& r) {
     s["technology"] = r.value("technology", "");
     s["rth_jc"] = num_at(r, "rth_jc");
     s["eoff"] = num_at(r, "eoff");
+    s["short_circuit_time"] = num_at(r, "short_circuit_time");
     s["ic_points_tc"] = raw(r, "ic_points_tc");
     s["ic_points_a"] = raw(r, "ic_points_a");
     s["tj_max"] = raw(r, "tj_max");
@@ -314,4 +315,36 @@ TEST_CASE("ABT #3294: a BJT power dissipation stated by one record only is noted
     INFO(w.dump(1));
     CHECK(verdict_of(w, "power_dissipation") == "fail");
     CHECK(has_note(w, "lower power dissipation rating: 0.6 W against the original's 36 W"));
+}
+
+// ABT #3285: electrical.shortCircuitTime was read by nothing, so a substitute was never checked for
+// the original's short-circuit withstand time. Rule R1 (2026-12-08).
+TEST_CASE("ABT #3285: the IGBT short-circuit withstand time is compared",
+          "[qarlos-3285][crossref][igbt][short_circuit]") {
+    const json rows = igbt_rows("qarlos_3285_igbt_short_circuit.ndjson", 4);
+    // Premise: the extractor carries it where stated, null where not.
+    REQUIRE(rows.at("AFGY120T65SPD-B4").at("short_circuit_time") == 6e-6);
+    REQUIRE(rows.at("AFGHL40T120RLD").at("short_circuit_time") == 9e-6);
+    REQUIRE(rows.at("AFGHL25T120RHD").at("short_circuit_time") == 8e-6);
+    REQUIRE(rows.at("STGP30H65DFB2").at("short_circuit_time").is_null());
+
+    // Shorter: WARN, both times in the note. Longer: pass, nothing said.
+    const json w = rank_igbt(rows, "AFGHL40T120RLD", "AFGHL25T120RHD");
+    INFO(w.dump(1));
+    CHECK(verdict_of(w, "short_circuit_time") == "warn");
+    CHECK(has_note(w, "shorter short-circuit withstand time: 8 us against the original's 9 us"));
+    const json p = rank_igbt(rows, "AFGHL25T120RHD", "AFGHL40T120RLD");
+    INFO(p.dump(1));
+    CHECK(verdict_of(p, "short_circuit_time") == "pass");
+    CHECK_FALSE(has_note(p, "short-circuit withstand time"));
+
+    // One side only: UNVERIFIED, noted.
+    const json o = rank_igbt(rows, "AFGY120T65SPD-B4", "STGP30H65DFB2");
+    INFO(o.dump(1));
+    CHECK(verdict_of(o, "short_circuit_time") == "unverified");
+    CHECK(has_note(o, "the original's short-circuit withstand time is 6 us"));
+    const json s = rank_igbt(rows, "STGP30H65DFB2", "AFGY120T65SPD-B4");
+    INFO(s.dump(1));
+    CHECK(verdict_of(s, "short_circuit_time") == "unverified");
+    CHECK(has_note(s, "short-circuit withstand time stated by the substitute only (6 us)"));
 }

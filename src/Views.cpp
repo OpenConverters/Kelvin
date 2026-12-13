@@ -2420,6 +2420,8 @@ std::optional<IgbtRow> extract_igbt(const json& env) {
         r.vce_sat_ic = *ic_sat;
     // Turn-off energy (ABT #2958). Unstated stays NaN: unknown, never 0.
     if (auto eoff = get_num(*refs->elec, "turnOffEnergy"); pos(eoff)) r.eoff = *eoff;
+    // Short-circuit withstand time (ABT #3285). Unstated stays NaN: unknown, never 0.
+    if (auto tsc = get_num(*refs->elec, "shortCircuitTime"); pos(tsc)) r.short_circuit_time = *tsc;
     r.technology = get_str(*refs->part, "technology").value_or("");
     auto st = get_str(*refs->mi, "status");
     r.is_production = st && *st == "production";

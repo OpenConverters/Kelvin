@@ -837,6 +837,9 @@ struct IgbtRow : RowBase {
     // #2958). NaN when unstated. SAS states no test conditions (Vce, Ic, Rg, Tj) for it, so
     // none is carried.
     double eoff = kNaN();
+    // s — the short-circuit withstand time (electrical.shortCircuitTime; ABT #3285). NaN when
+    // unstated. SAS states no test conditions (Vce, Vge, Tj) for it, so none is carried.
+    double short_circuit_time = kNaN();
     std::string technology;  // Si / SiC (part.technology)
     bool is_production = false;
     // v29 (Alf 2026-12-08, ABT #3183): every continuous collector current the record states

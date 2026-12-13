@@ -887,6 +887,12 @@ inline const std::vector<ParamSpec>& params_for(const std::string& category) {
         // as stated.
         {"eoff", D::Lower, std::numeric_limits<double>::infinity(), std::nullopt, false, false,
          nullptr},
+        // The short-circuit withstand time (ABT #3285; rule R1, 2026-12-08): longer or equal
+        // passes, ANY shorter one WARNs (a zero floor: no FAIL band; it is not one of the IGBT's
+        // primary limits), named in a note with both times. Stated by one record only ->
+        // UNVERIFIED with a note; by neither -> no row (CrossRef.hpp). SAS states no test
+        // conditions (Vce, Vge, Tj) for it; the two times are compared as stated.
+        {"short_circuit_time", D::Higher, 0.0, std::nullopt, false, false, nullptr},
     };
     // A BJT (owner 2026-11-15), on the IGBT / MOSFET pattern: Vceo / Ic are critical_ratings
     // (CrossRef.hpp); the polarity is an identity like the MOSFET channel (an NPN is never a
@@ -1391,6 +1397,7 @@ inline std::string param_label(const std::string& key) {
         {"vce_sat", "collector-emitter saturation voltage"},
         {"rth_jc", "junction-to-case thermal resistance Rth(j-c)"},
         {"eoff", "turn-off energy Eoff"},
+        {"short_circuit_time", "short-circuit withstand time"},
         {"hfe_min", "minimum DC current gain (hFE)"},
         {"transition_frequency", "transition frequency (fT)"},
         {"vcbo", "collector-base voltage rating (Vcbo)"},
