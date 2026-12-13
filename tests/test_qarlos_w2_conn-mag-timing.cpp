@@ -297,3 +297,60 @@ TEST_CASE("ABT #3284: a board-to-board connector's mated height is carried and c
     CHECK(verdict_of(c, "mated_height_m") == "fail");
     CHECK(verdict_of(c, "stack_height_m").empty());
 }
+
+namespace {
+// web/src/crossref.js XREF magnetic spec(), without the measured curves (the fixtures state none).
+json magnetic_spec(const json& r) {
+    json s = base(r);
+    s["value_si"] = num_at(r, "inductance");
+    s["saturation_current"] = num_at(r, "saturation_current");
+    s["device_type"] = r.value("device_type", "");
+    s["saturation_points"] = r.contains("saturation_points") && r["saturation_points"].is_array() &&
+                                     !r["saturation_points"].empty()
+                                 ? r["saturation_points"]
+                                 : json(nullptr);
+    for (const char* k : {"rated_current", "dcr", "srf"}) s[k] = num_at(r, k);
+    s["temp_min_C"] = raw(r, "temp_min_c");
+    s["temp_max_C"] = raw(r, "temp_max_c");
+    s["tolerance_minus_pct"] = raw(r, "inductance_tol_minus_pct");
+    s["tolerance_plus_pct"] = raw(r, "inductance_tol_plus_pct");
+    s["shielded"] = str_or_null(r, "shielded");
+    s["automotive"] = str_or_null(r, "automotive");
+    return s;
+}
+json magnetic_rows_by_mpn(const char* f) {
+    const auto built = kelvin::build_magnetic_shard(fixture(f));
+    auto sh = kelvin::deserialize_magnetic_shard(kelvin::serialize_shard(built));
+    json m = json::object();
+    const json page = kelvin::browse::browse_rows(sh, json{{"limit", 100}});
+    for (const auto& r : page.at("rows")) m[r.at("mpn").get<std::string>()] = r;
+    return m;
+}
+}  // namespace
+
+// ABT #3379: Murata LQP15MN1N5W02D states no saturation current and is rejected for it against
+// Abracon AIMC-Q0603-1N5S-T (Isat 1 A). Its 0.28 A rated current against 1 A, and its narrower
+// operating range, were known and shown nowhere. Disclosure only: the rejection is unchanged.
+TEST_CASE("ABT #3379: a magnetic rejected on an unstated Isat still shows its known shortfalls",
+          "[qarlos-3379][crossref][magnetic]") {
+    const json rows = magnetic_rows_by_mpn("qarlos_3379_magnetic_isat_absent.ndjson");
+    REQUIRE(rows.size() == 2);
+    const json orig = magnetic_spec(rows.at("AIMC-Q0603-1N5S-T"));
+    const json sub = magnetic_spec(rows.at("LQP15MN1N5W02D"));
+    REQUIRE(orig.at("rated_current") == 1.0);
+    REQUIRE(sub.at("rated_current") == 0.28);
+    REQUIRE(sub.at("saturation_current").is_null());
+    REQUIRE(sub.at("dcr").is_null());
+
+    const json c = rank_in("magnetic", orig, sub);
+    INFO(c.dump(1));
+    CHECK(verdict_of(c, "saturation_current") == "unverified");
+    CHECK(verdict_of(c, "rated_current") == "fail");
+    CHECK(verdict_of(c, "dcr") == "unverified");
+    CHECK(verdict_of(c, "temp_max_C") == "fail");
+    CHECK(has_note(c, "rated current (0.28 A against 1 A)"));
+    // The decision itself is the one taken before.
+    CHECK(c.at("status") == "no_substitute");
+    CHECK(c.at("grade") == "no_substitute");
+    CHECK(c.at("direction") == "unknown");
+}

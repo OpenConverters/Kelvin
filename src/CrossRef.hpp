@@ -4717,6 +4717,47 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             notes.push_back("substitute's record carries no " + param_label(spec.key) +
                             " — the original states one, so this comparison could not be made; "
                             "confirm it from the datasheet before this swap");
+            // A magnetic is rejected here on its first table row, so the rows below it were never
+            // shown: LQP15MN1N5W02D (0.28 A) for AIMC-Q0603-1N5S-T (1 A) named only the absent
+            // saturation current (ABT #3379). The remaining rows are graded by the same table
+            // and disclosed, with one note for the shortfalls both records establish. Disclosure
+            // only: the rejection, its reason, the penalty and the direction are unchanged.
+            if (hard_gate && cat == "magnetic") {
+                const auto& specs = params_for(cat);
+                std::string behind;
+                for (size_t i = static_cast<size_t>(&spec - specs.data()) + 1; i < specs.size();
+                     ++i) {
+                    const ParamSpec& rest = specs[i];
+                    const auto ov = curve_override.find(rest.key);
+                    if (ov == curve_override.end() && !detail::present(original, rest.key) &&
+                        !detail::present(cand, rest.key))
+                        continue;
+                    const std::string v = ov != curve_override.end()
+                                              ? ov->second.outcome.verdict
+                                              : compare_param(rest, original, cand).verdict;
+                    params.push_back({{"name", rest.key}, {"verdict", v}});
+                    if (v != WARN && v != FAIL) continue;
+                    auto ro = detail::jnum(original, rest.key), rs = detail::jnum(cand, rest.key);
+                    if (ov != curve_override.end()) {
+                        ro = ov->second.o;
+                        rs = ov->second.s;
+                    }
+                    behind += (behind.empty() ? "" : "; ") + param_label(rest.key);
+                    if (ro && rs) {
+                        const char* unit = rest.key == "dcr"             ? " ohm"
+                                           : rest.key == "rated_current" ? " A"
+                                           : rest.key == "srf"           ? " Hz"
+                                                                         : " degC";
+                        char buf[96];
+                        std::snprintf(buf, sizeof buf, " (%g%s against %g%s)", *rs, unit, *ro,
+                                      unit);
+                        behind += buf;
+                    }
+                }
+                if (!behind.empty())
+                    notes.push_back("the substitute is also behind the original on what both "
+                                    "records state: " + behind);
+            }
             if (hard_gate) return reject("a parameter the match turns on is absent from the "
                                          "substitute's record — cannot be verified", true);
             penalty += opt.gate_weight * kVerdictFailPenalty;
