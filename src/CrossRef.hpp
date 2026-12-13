@@ -5050,6 +5050,11 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // (analog_gbw_unverified, ABT #3432), the slew rate does not. Rule R4: 'upgrade' / 'equivalent' would
     // claim the substitute is not behind on the very axes it was never weighed on, so either
     // reads 'unknown', as for the magnetic rated current the substitute does not state.
+    // A BJT's power dissipation rating, stated by the original and not by the substitute (ABT
+    // #3294): whether the substitute carries the heat is not known, so 'upgrade' and
+    // 'equivalent' read 'unknown', as for direction_blind. No cap.
+    const bool bjt_power_unweighed = cat == "bjt" && num(original, "power_dissipation") &&
+                                     !num(cand, "power_dissipation");
     bool analog_speed_unweighed = false;
     // The original's gain-bandwidth product is not on the substitute's record (ABT #3432:
     // LM224PT, 1.3 MHz, took ADA4084-4S and OP484S as drop_in): an amplifier is chosen on it, so
@@ -6165,7 +6170,11 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         // both ratings and the size of the drop, because the verdict alone does not say how
         // much thermal capability went. One the original states and the substitute's record
         // does not is UNVERIFIED and noted, no demotion and no cap.
-        if (cat == "mosfet") {
+        // BJTs too (ABT #3294): 2SC5703 (a 2.9 x 2.8 mm SMD, no rating on record) was an
+        // 'upgrade' for the 36 W BD437G with nothing said. A rating only the substitute's record
+        // states is noted as well (rule R1), and a BJT whose original states one the substitute
+        // does not is given no reassuring direction (bjt_power_unweighed, below).
+        if (cat == "mosfet" || cat == "bjt") {
             const auto o_p = num(original, "power_dissipation"),
                        s_p = num(cand, "power_dissipation");
             const std::string v = verdict_of("power_dissipation");
@@ -6191,6 +6200,13 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                               "the original's power dissipation rating is %g W; the "
                               "substitute's record states none",
                               *o_p);
+                notes.push_back(std::string(b) + " — confirm it from the datasheet");
+            } else if (cat == "bjt" && v == UNVERIFIED && !o_p && s_p) {
+                char b[160];
+                std::snprintf(b, sizeof b,
+                              "power dissipation rating stated by the substitute only (%g W); "
+                              "the original's record states none",
+                              *s_p);
                 notes.push_back(std::string(b) + " — confirm it from the datasheet");
             }
         }
@@ -10577,7 +10593,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                             crystal_cl_unverified || capacitor_life_unweighed ||
                                             dielectric_order_unknown ||
                                             analog_electricals_unweighed ||
-                                            analog_speed_unweighed || diode_trr_unweighed ||
+                                            analog_speed_unweighed || diode_trr_unweighed || bjt_power_unweighed ||
                                             // A supply range on one record only (ABT #3347): a
                                             // part that may not run on the rail is not shown to
                                             // be level or ahead (HMC674LC3C for TL391B-Q1).

@@ -287,3 +287,31 @@ TEST_CASE("ABT #3323: hFE minimums within 10x on different currents stay unverif
     CHECK(verdict_of(a, "hfe_min") == "unverified");
     CHECK_FALSE(has_note(a, "minimum DC current gain"));
 }
+
+// ABT #3294: the 36 W BD437G took 2SC5703, whose record states no power dissipation, as an
+// 'upgrade' with nothing said about it.
+TEST_CASE("ABT #3294: a BJT power dissipation stated by one record only is noted, no 'upgrade'",
+          "[qarlos-3294][crossref][bjt][power]") {
+    const json rows = bjt_rows("qarlos_3294_bjt_power.ndjson", 5);
+    REQUIRE(rows.at("BD437G").at("power_dissipation") == 36.0);
+    REQUIRE(rows.at("2SC5703").at("power_dissipation").is_null());
+    const json c = rank_bjt(rows, "BD437G", "2SC5703");
+    INFO(c.dump(1));
+    CHECK(verdict_of(c, "power_dissipation") == "unverified");
+    CHECK(has_note(c, "the original's power dissipation rating is 36 W"));
+    CHECK(c.at("direction") != "upgrade");
+    CHECK(c.at("direction") != "equivalent");
+
+    // Stated by the substitute only: noted too.
+    REQUIRE(rows.at("MJ11028G").at("power_dissipation").is_null());
+    const json s = rank_bjt(rows, "MJ11028G", "BUV21G");
+    INFO(s.dump(1));
+    CHECK(verdict_of(s, "power_dissipation") == "unverified");
+    CHECK(has_note(s, "power dissipation rating stated by the substitute only (250 W)"));
+
+    // Both stated, the substitute lower: the note names both.
+    const json w = rank_bjt(rows, "BD437G", "ZXTN26070CV");
+    INFO(w.dump(1));
+    CHECK(verdict_of(w, "power_dissipation") == "fail");
+    CHECK(has_note(w, "lower power dissipation rating: 0.6 W against the original's 36 W"));
+}
