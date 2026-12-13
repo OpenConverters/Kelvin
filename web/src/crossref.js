@@ -517,6 +517,7 @@ export const XREF = [
       { key: 'rectified_output_current', label: 'Io bridge', row: 'rectified_output_current', unit: 'A' },
       { key: 'vf', label: 'Vf', row: 'vf_typ', unit: 'V' },
       { key: 'qrr', label: 'Qrr', row: 'qrr', unit: 'C' },
+      { key: 'trr', label: 'trr', row: 'trr', unit: 's' },
       { key: 'vz_tolerance_pct', label: 'Vbr tol', row: 'vz_tolerance', unit: '%', scale: 100 },
       { key: 'power_dissipation', label: 'Pd', row: 'power_dissipation', unit: 'W' },
       { key: 'clamping_voltage', label: 'Vc', row: 'clamping_voltage', unit: 'V' },

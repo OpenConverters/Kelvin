@@ -297,3 +297,49 @@ TEST_CASE("ABT #3401: packages that are through-hole by their JEDEC outline",
         CHECK_FALSE(through_hole_by_outline(p));
     }
 }
+
+// ABT #3442. The original states trr, the substitute does not: trr read 'unverified' with no
+// note, and the pair came back 'recommended' / 'upgrade'.
+TEST_CASE("ABT #3442: a trr the substitute does not state is noted, and not recommended for a "
+          "fast-switching original",
+          "[qarlos-3442][crossref][diode]") {
+    const json rows =
+        rows_by_key(kelvin::build_diode_shard(fixture("qarlos_3442_diode_trr_one_sided.ndjson")));
+    REQUIRE(rows.size() == 11);
+    auto rank = [&](const char* o, const char* s) {
+        return only_candidate(kelvin::crossref::cross_reference(
+            "diode", diode_spec(rows.at(o)), json::array({diode_spec(rows.at(s))})));
+    };
+    struct Pair { const char* orig; const char* sub; const char* technology; };
+    for (const Pair& p :
+         {Pair{"Panjit|UF101G", "Littelfuse|MRF121G", "ultrafast"},
+          Pair{"Vishay|UF4002", "Littelfuse|MRF121G", "ultrafast"},
+          Pair{"Taiwan Semiconductor|FR303G-K", "Vishay|RGP30D-E3/54", "fastRecovery"},
+          Pair{"Vishay|BAV100-GS08", "Vishay|LL4148-GS08", "switching"}}) {
+        REQUIRE(rows.at(p.orig).at("technology") == p.technology);
+        const json c = rank(p.orig, p.sub);
+        INFO(p.orig << " " << c.dump(1));
+        CHECK(verdict_of(c, "trr") == "unverified");
+        CHECK(has_note(c, "trr stated by the original only"));
+        CHECK(c.value("status", "") == "partial");
+        CHECK(c.value("direction", "") == "unknown");
+    }
+    // A general-purpose rectifier: the note alone.
+    {
+        const json c = rank("Central Semiconductor|CMR2-02", "Bourns|CD214B-S3D");
+        INFO(c.dump(1));
+        CHECK(has_note(c, "trr stated by the original only"));
+        CHECK(c.value("status", "") == "recommended");
+        CHECK(c.value("direction", "") == "upgrade");
+    }
+    // Qrr stated by the original only: the note, without a demotion.
+    {
+        const json c = rank("onsemi|FFSH10120A", "STMicroelectronics|STPSC10H12");
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "qrr") == "unverified");
+        CHECK(has_note(c, "Qrr stated by the original only"));
+        CHECK(c.value("status", "") == "recommended");
+    }
+    // The other way round: the original's is the missing one.
+    CHECK(has_note(rank("Littelfuse|MRF121G", "Vishay|UF4002"), "trr stated by the substitute only"));
+}

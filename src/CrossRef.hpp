@@ -1942,6 +1942,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // axis the match turns on was never compared, so 'upgrade' / 'equivalent' would be a claim
     // about a comparison not made — the direction is 'unknown' (owner, 2026-11-13).
     bool isat_unstated_both = false;
+    // The trr of an ultrafast / fast-recovery / switching diode, missing from the substitute's
+    // record (ABT #3442): demoted, and the direction 'unknown'.
+    bool diode_trr_unweighed = false;
     auto note_direction = [&](Dir dir, std::optional<double> o, std::optional<double> s) {
         if (!o || !s || *o <= 0 || *s <= 0) return;
         const double ratio = *s / *o;
@@ -4115,6 +4118,39 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                               "datasheets",
                               *s_i * 1e6);
             notes.push_back(buf);
+        }
+        // Diode reverse recovery (ABT #3442: UF101G, trr 50 ns -> MRF121G, no trr, was
+        // 'recommended' with no note): a trr or Qrr stated by one record only says so in a note
+        // naming the value (a stated 0 is a real figure). Missing on the substitute of a
+        // fast-switching original, by its typed technology, the trr is the axis the part was
+        // chosen for: never 'recommended', and no 'upgrade' / 'equivalent' claim. No grade cap
+        // (precedent: BJT hFE(min), ABT #2939).
+        if (cat == "diode" && (spec.key == "trr" || spec.key == "qrr") && verdict == UNVERIFIED) {
+            const bool q = spec.key == "qrr";
+            const char* what = q ? "reverse-recovery charge Qrr" : "reverse-recovery time trr";
+            const char* unit = q ? "nC" : "ns";
+            const auto o_v = num(original, spec.key.c_str()), s_v = num(cand, spec.key.c_str());
+            char buf[400];
+            if (o_v && !s_v) {
+                std::snprintf(buf, sizeof buf,
+                              "%s stated by the original only (%.4g %s) — the substitute's is "
+                              "unknown, so whether it recovers more slowly is not established; "
+                              "confirm it from its datasheet",
+                              what, *o_v * 1e9, unit);
+                notes.push_back(buf);
+                static const std::set<std::string> kFastSwitching{"ultrafast", "fastRecovery",
+                                                                  "switching"};
+                if (!q && kFastSwitching.count(str(original, "technology"))) {
+                    diode_trr_unweighed = true;
+                    demote();
+                }
+            } else if (s_v && !o_v) {
+                std::snprintf(buf, sizeof buf,
+                              "%s stated by the substitute only (%.4g %s) — the original's is not "
+                              "in its record; confirm both from the datasheets",
+                              what, *s_v * 1e9, unit);
+                notes.push_back(buf);
+            }
         }
         // A capacitor's dissipation factor (ABT #3217): a higher tan delta WARNs (no FAIL band,
         // a secondary loss axis), one stated by one record only is UNVERIFIED; both say so in a
@@ -10311,6 +10347,10 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     //   operating-temperature range (resistor, magnetic)      secondary  note only
     //   resistor TCR                                          secondary  note only
     //   diode Tj max                                          secondary  note only
+    //   diode trr absent, original ultrafast / fastRecovery /
+    //     switching (ABT #3442; diode_trr_unweighed)          secondary  note, demoted,
+    //                                                                    direction 'unknown'
+    //   diode trr (other types) / Qrr one-sided               secondary  note only
     //   diode junction capacitance absent (owner kept cap)   missing_required -> major_review
     //   diode Cj bias basis differs / unstated (cj basis)     secondary  note only
     //   resistor maximum working voltage                      secondary  note only
@@ -10398,7 +10438,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                             timing_impedance_unweighed ||
                                             crystal_cl_unverified || capacitor_life_unweighed ||
                                             analog_electricals_unweighed ||
-                                            analog_speed_unweighed ||
+                                            analog_speed_unweighed || diode_trr_unweighed ||
                                             // A supply range on one record only (ABT #3347): a
                                             // part that may not run on the rail is not shown to
                                             // be level or ahead (HMC674LC3C for TL391B-Q1).
