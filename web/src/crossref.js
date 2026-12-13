@@ -291,6 +291,9 @@ export const XREF = [
       // as "an identity parameter differs" against an LVDS original — an unknown
       // reported as a mismatch, the same trap as the connector strings (ABT #505).
       esr: nz(r.esr), output_type: r.output_type || null, mode: r.mode || null,
+      // v30 (ABT #3426): electrical.resonantImpedance, ohm, a ceramic resonator's ESR-equivalent:
+      // a higher one warns; one side only is unverified with a note. null when unstated.
+      resonant_impedance: nz(r.resonant_impedance),
       // v20: the control pin's function (none / outputEnable / standby / triState), a hard
       // identity key in the ranker; blank -> null for the same reason as output_type.
       enable_function: r.enable_function || null,
@@ -316,6 +319,7 @@ export const XREF = [
       { key: 'load_capacitance_pF', label: 'CL', row: 'load_capacitance', unit: 'F' },
       { key: 'built_in_capacitance', label: 'C built-in', row: 'built_in_capacitance', unit: 'F' },
       { key: 'esr', label: 'ESR', row: 'esr', unit: 'Ω' },
+      { key: 'resonant_impedance', label: 'Z res', row: 'resonant_impedance', unit: 'Ω' },
       { key: 'tolerance_ppm', label: 'tol', row: 'frequency_tolerance', unit: 'ppm', scale: 1e6 },
       { key: 'supply_min_V', label: 'Vdd min', row: 'vsupply_min', unit: 'V' },
       { key: 'supply_max_V', label: 'Vdd max', row: 'vsupply_max', unit: 'V' },

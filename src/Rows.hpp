@@ -1206,6 +1206,11 @@ struct TimingRow : RowBase {
     // since it was ported, but no row filled it, so it never ran (owner 2026-11-13, S3). NaN
     // when unstated; a stated 0 is left unset like the supply voltages (set_if_pos).
     double current_consumption = kNaN();
+    // v30 (ABT #3426): electrical.resonantImpedance, ohm — a ceramic resonator's maximum resonant
+    // impedance, its ESR-equivalent (TDAS). Stated by 682 of the 700 ceramic-resonator records
+    // (2026-12-13) and by no other technology; none of them states equivalentSeriesResistance.
+    // Not carried, no resonator impedance was ever compared. NaN when unstated.
+    double resonant_impedance = kNaN();
     bool is_production = false;
 };
 

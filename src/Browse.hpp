@@ -402,6 +402,7 @@ inline const FieldTable<TimingRow>& fields<TimingRow>() {
          {"frequency_min", &TimingRow::frequency_min},   // v22: programmable range
          {"frequency_max", &TimingRow::frequency_max},
          {"current_consumption", &TimingRow::current_consumption},
+         {"resonant_impedance", &TimingRow::resonant_impedance},  // v30 (ABT #3426)
          {"body_length", &TimingRow::length_m},
          {"body_width", &TimingRow::width_m},
          {"body_height", &TimingRow::height_m}},  // v22: supply current

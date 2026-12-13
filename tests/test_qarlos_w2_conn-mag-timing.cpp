@@ -163,3 +163,84 @@ TEST_CASE("ABT #3342 #3462: the pitch note does not lend the substitute's row co
     CHECK_FALSE(has_note(c, "positions per row"));
     CHECK(has_note(c, "the substitute's own rows of 36"));
 }
+
+namespace {
+// web/src/crossref.js XREF timing spec().
+json timing_spec(const json& r) {
+    json s = base(r);
+    const auto scaled = [&](const char* k, double f) {
+        const json v = raw(r, k);
+        return v.is_null() ? v : json(v.get<double>() * f);
+    };
+    s["subtype"] = r.value("device_type", "");
+    s["technology"] = r.value("technology", "");
+    s["device_type"] = r.value("device_type", "");
+    s["frequency"] = num_at(r, "frequency");
+    s["frequency_range_min"] = num_at(r, "frequency_min");
+    s["frequency_range_max"] = num_at(r, "frequency_max");
+    s["load_capacitance"] = num_at(r, "load_capacitance");
+    s["load_capacitance_pF"] = scaled("load_capacitance", 1e12);
+    s["built_in_capacitance"] = num_at(r, "built_in_capacitance");
+    s["esr"] = num_at(r, "esr");
+    s["resonant_impedance"] = num_at(r, "resonant_impedance");
+    s["output_type"] = str_or_null(r, "output_type");
+    s["mode"] = str_or_null(r, "mode");
+    s["enable_function"] = str_or_null(r, "enable_function");
+    s["supply_min_V"] = num_at(r, "vsupply_min");
+    s["supply_max_V"] = num_at(r, "vsupply_max");
+    s["current_consumption"] = num_at(r, "current_consumption");
+    s["tolerance_ppm"] = scaled("frequency_tolerance", 1e6);
+    s["stability_ppm"] = scaled("frequency_stability", 1e6);
+    s["rms_phase_jitter"] = num_at(r, "rms_phase_jitter");
+    s["temp_min_C"] = raw(r, "temp_min_c");
+    s["temp_max_C"] = raw(r, "temp_max_c");
+    return s;
+}
+json timing_rows_by_mpn(const char* f) {
+    const auto sh = kelvin::deserialize_timing_shard(
+        kelvin::serialize_shard(kelvin::build_timing_shard(fixture(f))));
+    json m = json::object();
+    const json page = kelvin::browse::browse_rows(sh, json{{"limit", 100}});
+    for (const auto& r : page.at("rows")) m[r.at("mpn").get<std::string>()] = r;
+    return m;
+}
+}  // namespace
+
+// ABT #3426: Murata CSTNE11M0G520000R0 states a 30 ohm maximum resonant impedance, a ceramic
+// resonator's ESR-equivalent, and nothing carried it. Rule R1: higher WARNs with a note, one side
+// only is unverified with a note, lower or equal passes.
+TEST_CASE("ABT #3426: a ceramic resonator's resonant impedance is carried and compared",
+          "[qarlos-3426][crossref][timing]") {
+    const json rows = timing_rows_by_mpn("qarlos_3426_resonator_impedance.ndjson");
+    REQUIRE(rows.size() == 6);
+    const auto spec = [&](const char* mpn) { return timing_spec(rows.at(mpn)); };
+    const json orig = spec("CSTNE11M0G520000R0"), same = spec("AWSZT-11.00CV-T");
+    const json low = spec("CSTNE12M0G520000R0"), high = spec("AWSCR-12.00CELA-C10-T3");
+    const json stated = spec("AWSZT-16.00CV-T"), none = spec("C16M000000S004");
+    CHECK(orig.at("resonant_impedance") == 30.0);
+    CHECK(same.at("resonant_impedance") == 30.0);
+    CHECK(low.at("resonant_impedance") == 30.0);
+    CHECK(high.at("resonant_impedance") == 40.0);
+    CHECK(stated.at("resonant_impedance") == 40.0);
+    CHECK(none.at("resonant_impedance").is_null());
+
+    CHECK(verdict_of(rank_in("timeBase", orig, same), "resonant_impedance") == "pass");
+
+    const json h = rank_in("timeBase", low, high);
+    INFO(h.dump(1));
+    CHECK(verdict_of(h, "resonant_impedance") == "warn");
+    CHECK(has_note(h, "resonant impedance"));
+    CHECK(h.at("status") != "recommended");
+    CHECK(h.at("grade") != "drop_in");
+    CHECK(verdict_of(rank_in("timeBase", high, low), "resonant_impedance") == "pass");
+
+    const json u = rank_in("timeBase", stated, none);
+    INFO(u.dump(1));
+    CHECK(verdict_of(u, "resonant_impedance") == "unverified");
+    CHECK(has_note(u, "resonant impedance"));
+    CHECK(u.at("direction") != "upgrade");
+    CHECK(u.at("direction") != "equivalent");
+    const json v = rank_in("timeBase", none, stated);
+    CHECK(verdict_of(v, "resonant_impedance") == "unverified");
+    CHECK(has_note(v, "resonant impedance"));
+}

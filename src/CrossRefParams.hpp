@@ -1288,6 +1288,12 @@ inline const std::vector<ParamSpec>& params_for(const std::string& category) {
         {"stability_ppm", D::Lower, 1.0, std::nullopt, false, false, nullptr},
         {"aging_ppm_y", D::Lower, 2.0, std::nullopt, false, false, nullptr},
         {"esr", D::Lower, 1.5, std::nullopt, false, false, nullptr},
+        // A ceramic resonator's maximum resonant impedance (TDAS electrical.resonantImpedance,
+        // ohm; ABT #3426): lower or equal passes, ANY higher value WARNs with a note naming both
+        // figures (R1: not a primary limit, so an infinite ceiling and no FAIL). Stated by one
+        // record only -> UNVERIFIED with a note, no cap; by neither -> no row.
+        {"resonant_impedance", D::Lower, std::numeric_limits<double>::infinity(), std::nullopt,
+         false, false, nullptr},
         // An oscillator's RMS phase jitter (TDAS electrical.rmsPhaseJitter, s; ABT #3115:
         // AK1BDBR1-156.2500T3, 35 fs, was offered parts the judge read at 300-500 fs, and the
         // field never reached the ranker). Lower or equal passes; ANY higher value WARNs (no FAIL
@@ -1369,6 +1375,7 @@ inline std::vector<ParamReport> evaluate_params(const std::string& category,
 inline std::string param_label(const std::string& key) {
     static const std::vector<std::pair<std::string, std::string>> kLabels = {
         {"esr", "ESR"},
+        {"resonant_impedance", "resonant impedance"},
         {"ripple_current", "RMS ripple current rating"},
         {"saturation_current", "saturation current"},
         {"impedance_100mhz", "impedance at 100 MHz"},

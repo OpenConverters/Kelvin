@@ -467,6 +467,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "built_in_capacitance") return {"electrical.builtInCapacitance"};
         if (name == "esr") return {"electrical.equivalentSeriesResistance"};
         if (name == "rms_phase_jitter") return {"electrical.rmsPhaseJitter"};  // ABT #3115
+        if (name == "resonant_impedance") return {"electrical.resonantImpedance"};  // ABT #3426
         if (name == "supply_min_V" || name == "supply_max_V" || name == "current_consumption")
             return {"electrical.supply"};
         if (name == "technology") return {"electrical.technology"};
@@ -1917,6 +1918,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // the same rule as the accuracy above — note only, grade untouched, 'upgrade' / 'equivalent'
     // -> 'unknown' (XLL736408.000000I came back 'equivalent' for the 125 fs AX7DAF1-408.0000T).
     bool timing_jitter_unweighed = false;
+    // The same rule for a ceramic resonator's resonant impedance (ABT #3426).
+    bool timing_impedance_unweighed = false;
     // A crystal's load capacitance stated by one record only (ABT #2656). CL is one of the
     // timing family's hard-gate specs (web/src/crossref.js hardKeys) — a crystal oscillates on
     // its marked frequency only AT its CL — so an unchecked CL takes the rule the other
@@ -4515,6 +4518,39 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                 notes.push_back(std::string(buf) +
                                 " — less start-up (negative-resistance) margin in the original's "
                                 "oscillator circuit; confirm the margin with the substitute");
+            }
+        }
+        // A ceramic resonator's resonant impedance (ABT #3426, R1): a higher figure WARNs
+        // (kTimeBase), one stated by one record only is UNVERIFIED (no cap, no demotion); both
+        // say so in a note naming the stated values.
+        if (cat == "timeBase" && spec.key == "resonant_impedance" &&
+            (verdict == WARN || verdict == UNVERIFIED)) {
+            const auto o_z = num(original, "resonant_impedance"),
+                       s_z = num(cand, "resonant_impedance");
+            char buf[320];
+            if (verdict == WARN && o_z && s_z) {
+                std::snprintf(buf, sizeof buf,
+                              "higher resonant impedance: the substitute's maximum is %g ohm "
+                              "against the original's %g ohm — less start-up margin in the "
+                              "original's oscillator circuit; confirm the margin with the "
+                              "substitute",
+                              *s_z, *o_z);
+                notes.push_back(buf);
+            } else if (o_z && !s_z) {
+                std::snprintf(buf, sizeof buf,
+                              "the original's maximum resonant impedance is %g ohm; the "
+                              "substitute's record states none — whether the oscillator keeps its "
+                              "start-up margin is unknown; confirm it from the datasheet",
+                              *o_z);
+                notes.push_back(buf);
+                timing_impedance_unweighed = true;
+            } else if (s_z && !o_z) {
+                std::snprintf(buf, sizeof buf,
+                              "the substitute's maximum resonant impedance is %g ohm; the "
+                              "original's record states none — confirm the original's from its "
+                              "datasheet",
+                              *s_z);
+                notes.push_back(buf);
             }
         }
         // An oscillator's RMS phase jitter (ABT #3115): a higher figure WARNs (kTimeBase), and the
@@ -10173,6 +10209,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     out["direction"] = (cand_retracted || ((direction_blind || field_retraction_blind || orig_retracted_blind || isat_basis_blind || surge_blind ||
                                             current_basis_blind || !magnetic_unweighed.empty() ||
                                             magnetic_rated_absent || timing_accuracy_unweighed || timing_jitter_unweighed ||
+                                            timing_impedance_unweighed ||
                                             crystal_cl_unverified || capacitor_life_unweighed ||
                                             analog_electricals_unweighed ||
                                             analog_speed_unweighed ||
