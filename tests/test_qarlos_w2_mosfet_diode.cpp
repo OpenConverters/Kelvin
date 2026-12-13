@@ -167,3 +167,51 @@ TEST_CASE("ABT #3382 / #3459: Qg stated at no Vgs by either record keeps its ver
         CHECK(c.value("grade", "") == "minor_review");  // the grade before the note
     }
 }
+
+// ABT #3395. SiA923AEDJ's gate is rated 8 V; AONS21113's 2.2 mOhm is specified at 10 V, a drive
+// the original's circuit cannot apply. rds_on read 'pass' with no note.
+TEST_CASE("ABT #3395: an Rds(on) specified above the original's maximum Vgs is unverified",
+          "[qarlos-3395][crossref][mosfet]") {
+    const json rows = rows_by_key(
+        kelvin::build_mosfet_shard(fixture("qarlos_3395_rds_on_above_gate_rating.ndjson")));
+    REQUIRE(rows.size() == 2);
+    const json orig = mosfet_spec(rows.at("Vishay|SiA923AEDJ"));
+    const json sub = mosfet_spec(rows.at("Alpha & Omega Semiconductor|AONS21113"));
+    REQUIRE(orig.at("vgs_max") == 8.0);
+    REQUIRE(orig.at("rds_on_vgs").is_null());
+    REQUIRE(sub.at("rds_on_vgs") == 10.0);
+    auto rank = [](const json& o, const json& s) {
+        return only_candidate(
+            kelvin::crossref::cross_reference("mosfet", o, json::array({s})));
+    };
+    {
+        const json c = rank(orig, sub);
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "rds_on") == "unverified");
+        CHECK(verdict_of(c, "rds_on_basis") == "unverified");
+        CHECK(has_note(c, "maximum gate-source voltage of 8 V"));
+    }
+    // The cap and the demotion, with nothing else in the way: the original's own spec, then the
+    // same spec with its Rds(on) stated at 10 V. No live pair isolates them (every real one found
+    // is already 'partial' for another axis), so these substitute specs are DERIVED, not records.
+    {
+        const json same = rank(orig, orig);
+        INFO(same.dump(1));
+        REQUIRE(same.value("status", "") == "recommended");
+        REQUIRE(same.value("grade", "") == "drop_in");
+        json at10 = orig;
+        at10["rds_on_vgs"] = 10.0;
+        const json c = rank(orig, at10);
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "rds_on") == "unverified");
+        CHECK(c.value("status", "") == "partial");
+        CHECK(c.value("grade", "") == "minor_review");
+        // A worse Rds(on) keeps its own verdict.
+        json worse = at10;
+        worse["rds_on"] = orig.at("rds_on").get<double>() * 3.0;
+        CHECK(verdict_of(rank(orig, worse), "rds_on") == "fail");
+        // A shared basis is exempt, whatever the gate rating says.
+        CHECK(verdict_of(rank(at10, at10), "rds_on") == "pass");
+        CHECK(verdict_of(rank(at10, at10), "rds_on_basis") == "");
+    }
+}

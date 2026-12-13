@@ -3359,6 +3359,41 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         }
     }
 
+    // ── MOSFET Rds(on) specified above the original's gate rating ────────────
+    // A circuit built around the original never drives the gate above the original's maximum
+    // Vgs, so a substitute's Rds(on) specified at a higher Vgs is a figure that circuit cannot
+    // reach, and Rds(on) only rises as Vgs falls (ABT #3395: SiA923AEDJ, Vgs max 8 V ->
+    // AONS21113, Rds(on) at 10 V, read rds_on 'pass' with no note). A verdict that would PASS is
+    // then UNVERIFIED, noted, demoted and capped at minor_review; a WARN / FAIL stands, the
+    // lower drive can only make it worse. Exempt: a common basis, i.e. the original's own
+    // Rds(on) stated at that Vgs or higher (GaN parts quote it above their continuous rating).
+    bool rds_on_over_gate_rating = false;
+    if (cat == "mosfet") {
+        const auto o_r = num(original, "rds_on"), s_r = num(cand, "rds_on");
+        const auto o_gm = num(original, "vgs_max"), s_at = num(cand, "rds_on_vgs"),
+                   o_at = num(original, "rds_on_vgs");
+        const bool common_basis =
+            o_at && s_at && (*s_at <= *o_at || same_stated_value(*o_at, *s_at));
+        if (o_r && s_r && o_gm && s_at && *s_at > *o_gm && !same_stated_value(*s_at, *o_gm) &&
+            !common_basis &&
+            compare_numeric(spec_for("rds_on"), *o_r, *s_r).verdict == std::string(PASS)) {
+            rds_on_over_gate_rating = true;
+            // With the original's Rds(on) Vgs stated, the gate-drive block below pushes the
+            // rds_on_basis row (a WARN); one row per name.
+            if (!o_at) params.push_back({{"name", "rds_on_basis"}, {"verdict", UNVERIFIED}});
+            demote();
+            char buf[400];
+            std::snprintf(buf, sizeof buf,
+                          "the substitute's Rds(on) is specified at Vgs = %g V, above the "
+                          "original's maximum gate-source voltage of %g V — a gate drive within "
+                          "the original's rating does not reach it and Rds(on) is higher at a "
+                          "lower Vgs, so Rds(on) is UNVERIFIED; confirm it at the circuit's "
+                          "gate drive from the substitute's datasheet",
+                          *s_at, *o_gm);
+            notes.push_back(buf);
+        }
+    }
+
     // ── MOSFET Coss basis (the Vds the capacitances are stated at) ───────────
     // Coss falls by orders of magnitude with Vds, so two Coss figures compare only at a common
     // drain-source voltage — the diode Cj bias rule, applied to Vds (Qarlos r11 seed 24240811:
@@ -3881,6 +3916,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                  varistor_clamp_basis_unverified) ||
                                 (cat == "mosfet" && spec.key == "coss" && coss_basis_unverified) ||
                                 (cat == "mosfet" && spec.key == "qg" && qg_basis_unverified) ||
+                                (cat == "mosfet" && spec.key == "rds_on" &&
+                                 rds_on_over_gate_rating) ||
                                 (cat == "diode" && spec.key == "vf" && vf_basis_unverified) ||
                                 (spec.key == "vce_sat" && vce_sat_basis_unverified) ||
                                 (spec.key == "hfe_min" && hfe_basis_unverified) ||
@@ -10275,6 +10312,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     //   MOSFET Vgs(th) max, Coss, Qg and other secondary
     //     electricals (table verdicts)                        secondary  note only
     //   MOSFET Coss Vds basis differs / unstated (coss basis) secondary  note only
+    //   MOSFET Rds(on) specified above the original's Vgs max
+    //     (ABT #3395; rds_on_over_gate_rating)                primary    note, cap minor_review
     //   magnetic / bead SRF, DCR one-sided                    secondary  direction 'unknown'
     // Identity rows of a connector, the land, and the ratings in the owner's list are
     // primary; every other axis is secondary.
@@ -10300,6 +10339,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                     cable_core_unverified || turns_ratio_unstated_both ||
                                     zener_iz_unverified || zener_vz_unverified ||
                                     crystal_cl_unverified || igbt_config_unverified ||
+                                    rds_on_over_gate_rating ||
                                     !orig_unstated_primary.empty() ||
                                     !both_unstated_primary.empty() || cand_no_physical_data ||
                                     ac_rating_unverified || varistor_surge_waveform_unstated ||
