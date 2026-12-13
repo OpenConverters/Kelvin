@@ -1365,6 +1365,16 @@ inline const std::vector<std::vector<std::string>>& transistor_case_groups() {
         // SMD): its folded form "SOT323" is "SOT32" + the TO-126 pin count 3, but it is a
         // member of the SC70 group, so it never reaches the pin-count rule below.
         g.push_back({"TO126", "TO225AA", "TO225", "SOT32"});
+        // TO-3 = TO-204AA, and onsemi's parametric "TO-204-2" is that outline (ABT #3365; 22 BJT
+        // records): the MJ11012 / MJ15001 datasheets draw it as CASE 1-07, "referenced TO-204AA
+        // outline shall apply", with 0.97-1.09 mm pins 10.92 mm apart and mounting holes 30.15 mm
+        // apart. Central's "TO-3 (REV: R2)" drawing (2N5883-5886.PDF; 77 records) has the same
+        // holes: pins 0.90-1.15 mm, spacing 10.67-11.18, mounting 29.90-30.40. onsemi's
+        // "TO-204-2 / TO-3-2" (7 records: MJ11028-33, BUV21, BUV22) is CASE 197A-05, whose pins
+        // are 1.45-1.60 mm: they do not enter a TO-204AA board's holes, so that string is NOT
+        // folded in. No entry in transistor_case_pin_counts for the same reason: its pair form
+        // would fold "TO-204-2 / TO-3-2" here.
+        g.push_back({"TO3", "TO204AA", "TO2042"});
         return g;
     }();
     return kGroups;

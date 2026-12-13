@@ -152,3 +152,28 @@ TEST_CASE("ABT #3352: SC-73 and SOT223 are one BJT land pattern",
     CHECK(canonical_transistor_case("SC-73") == canonical_transistor_case("SOT-223-4 / TO-261-4"));
     CHECK(canonical_transistor_case("SC-73") != canonical_transistor_case("SC-74"));
 }
+
+// ABT #3365: onsemi's "TO-204-2" (CASE 1-07, TO-204AA) is the TO-3; its "TO-204-2 / TO-3-2"
+// (CASE 197A-05) has 1.45-1.60 mm pins that do not enter the TO-3's holes and stays apart.
+TEST_CASE("ABT #3365: TO-204-2 is the TO-3 land, the thick-pin TO-204-2 / TO-3-2 is not",
+          "[qarlos-3365][crossref][bjt][footprint]") {
+    const json rows = bjt_rows("qarlos_3365_bjt_to204.ndjson", 4);
+    REQUIRE(rows.at("2N5886").at("caseCode") == "TO-3");
+    REQUIRE(rows.at("MJ11016G").at("caseCode") == "TO-204-2");
+    REQUIRE(rows.at("MJ11032G").at("caseCode") == "TO-204-2 / TO-3-2");
+
+    const json same = rank_bjt(rows, "2N5886", "MJ11016G");
+    INFO(same.dump(1));
+    CHECK(verdict_of(same, "footprint") == "pass");
+    CHECK(same.value("footprint", "") == "fits");
+    for (const char* s : {"MJ11032G", "BUV22G"}) {
+        const json c = rank_bjt(rows, "2N5886", s);
+        INFO(c.dump(1));
+        CHECK(c.value("footprint", "") == "different_case");
+        CHECK(verdict_of(c, "footprint") == "warn");
+    }
+    using kelvin::crossref::canonical_transistor_case;
+    CHECK(canonical_transistor_case("TO-204AA") == canonical_transistor_case("TO-3"));
+    CHECK(canonical_transistor_case("TO-3P") != canonical_transistor_case("TO-3"));
+    CHECK(canonical_transistor_case("TO-3P-3") != canonical_transistor_case("TO-3"));
+}
