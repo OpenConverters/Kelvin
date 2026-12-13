@@ -180,6 +180,59 @@ test.describe('kelvin site', () => {
     expect(errors).toEqual([])
   })
 
+  test('cross-ref table sorts by its columns and keeps the notes out of the way', async ({ page }) => {
+    const errors = []
+    page.on('pageerror', (e) => errors.push(String(e)))
+    await page.goto('/#/crossref/mosfet')
+    await page.locator('.mpn-search').fill('CSD18536')
+    await page.locator('.hit', { hasText: 'CSD18536KCS' }).first().click({ timeout: 30_000 })
+    await expect(page.getByTestId('mfr-list').locator('.mfr-row').first()).toBeVisible({ timeout: 15_000 })
+    await page.getByRole('button', { name: 'mark all others' }).click()
+    await page.getByRole('button', { name: 'Find cross references' }).click()
+    const table = page.getByTestId('xref-table')
+    const dataRows = table.locator('tbody tr:not(.notes-row)')
+    await expect(dataRows.first()).toBeVisible({ timeout: 30_000 })
+    // notes: none shown until asked for, then in full, then hidden again
+    await expect(table.locator('.notes-row')).toHaveCount(0)
+    const toggle = table.locator('.note-toggle').first()
+    await expect(toggle).toHaveText(/^\d+ notes?$/)
+    await toggle.click()
+    await expect(table.locator('.notes-row li').first()).toBeVisible()
+    await toggle.click()
+    await expect(table.locator('.notes-row')).toHaveCount(0)
+    // the ranking is the default order; each header sorts asc, desc, then back to it
+    const ranks = () => dataRows.locator('td.rank').allTextContents()
+    const ranked = await ranks()
+    expect(ranked).toEqual([...ranked].sort())
+    const mpns = () => dataRows.locator('.mpn-link').allTextContents()
+    const byName = (a, b) => a.localeCompare(b, 'en', { numeric: true })
+    const mpnHead = table.getByRole('columnheader', { name: 'MPN' })
+    await mpnHead.click()
+    await expect(mpnHead).toHaveAttribute('aria-sort', 'ascending')
+    const asc = await mpns()
+    expect(asc).toEqual([...asc].sort(byName))
+    await mpnHead.click()
+    await expect(mpnHead).toHaveAttribute('aria-sort', 'descending')
+    const desc = await mpns()
+    expect(desc).toEqual([...desc].sort((a, b) => byName(b, a)))
+    await mpnHead.click()
+    expect(await ranks()).toEqual(ranked)
+    // a spec column: values in order by magnitude, rows that state none last both ways
+    const col = await table.locator('thead th').evaluateAll((h) => h.findIndex((x) => /qg/i.test(x.textContent)))
+    expect(col).toBeGreaterThan(3)
+    const PREFIX = { p: 1e-12, n: 1e-9, '\u00b5': 1e-6, u: 1e-6, m: 1e-3, k: 1e3 }
+    const num = (t) => { const m = /([\d.]+)\s*([pn\u00b5umk]?)/.exec(t); return m ? Number(m[1]) * (PREFIX[m[2]] ?? 1) : null }
+    for (const sign of [1, -1]) {
+      await table.locator('thead th').nth(col).click()
+      const v = (await dataRows.locator(`td:nth-child(${col + 1})`).allTextContents()).map((t) => num(t.trim()))
+      const stated = v.filter((x) => x !== null)
+      expect(stated.length).toBeGreaterThan(5)
+      expect(v.slice(0, stated.length)).toEqual(stated)
+      for (let i = 1; i < stated.length; i++) expect((stated[i] - stated[i - 1]) * sign).toBeGreaterThanOrEqual(0)
+    }
+    expect(errors).toEqual([])
+  })
+
   test('stats tab opens the all-families overview, a family opens its survey', async ({ page }) => {
     await page.goto('/')
     await page.locator('nav.modes').getByRole('button', { name: 'Stats' }).click()

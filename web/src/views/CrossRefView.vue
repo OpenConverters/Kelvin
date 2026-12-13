@@ -140,9 +140,8 @@ function penaltyText(c) {
   if (c.status === 'no_substitute') return '—'
   return c.penalty.toFixed(2)
 }
-// Engine notes are full sentences joined in one string per candidate. Show each as a short
-// label (the text before its first colon, dash or semicolon, capped at a word boundary), the
-// full sentences on demand, and collapse a row whose notes repeat the previous row's.
+// Engine notes are full sentences joined in one string per candidate. The table only shows how
+// many a row has (Alf 2026-12-13: no warning chips); the full sentences open on demand.
 const openNotes = reactive({})
 function noteItems(notes) {
   const out = []
@@ -152,27 +151,56 @@ function noteItems(notes) {
   }
   return out
 }
-function noteHead(t) {
-  let h = t.split(/:\s| — |; /)[0].trim()
-  if (h.length > 60) h = h.slice(0, h.lastIndexOf(' ', 57)) + '…'
-  return h
-}
-function noteHeads(notes) {
-  const out = []
-  for (const t of noteItems(notes)) { const h = noteHead(t); if (!out.includes(h)) out.push(h) }
-  return out
-}
-function sameNotesAs(i) {
-  const rows = result.value?.ranked ?? []
-  if (i === 0) return null
-  const key = (c) => noteItems(c.notes).join('\n')
-  const mine = key(rows[i])
-  let j = i - 1
-  if (key(rows[j]) !== mine) return null
-  while (j > 0 && key(rows[j - 1]) === mine) j--
-  return j
-}
+const candKey = (c) => c._key ?? c.mpn
 watch(result, () => { for (const k of Object.keys(openNotes)) delete openNotes[k] })
+
+// ── column sort ──────────────────────────────────────────────────────────────
+// The ranker's order is the default and stays the '#' of every row. A header click sorts
+// ascending, a second one descending, a third returns to the ranking. A value the record does
+// not state sorts last in both directions: it is unknown, not small.
+const sort = ref({ field: null, dir: 'asc' })
+watch(() => fam.value.key, () => { sort.value = { field: null, dir: 'asc' } })
+function clickSort(field) {
+  const s = sort.value
+  if (s.field !== field) sort.value = { field, dir: 'asc' }
+  else if (s.dir === 'asc') sort.value = { field, dir: 'desc' }
+  else sort.value = { field: null, dir: 'asc' }
+}
+const sortClass = (field) => (sort.value.field === field ? `sorted-${sort.value.dir}` : '')
+const ariaSort = (field) => (sort.value.field !== field ? 'none' : sort.value.dir === 'asc' ? 'ascending' : 'descending')
+const GRADE_ORDER = ['drop_in', 'minor_review', 'major_review', 'redesign', 'no_substitute']
+const FOOTPRINT_ORDER = ['fits', 'smaller', 'different_case', 'one_size_larger', 'overflows', 'different_land_pattern']
+function sortValue(e, field) {
+  const { c, rank } = e
+  if (field === 'rank') return rank
+  if (field === 'mpn') return dispMpn(c)
+  if (field === 'manufacturer') return dispMfr(c) || null
+  if (field === 'status') { const i = GRADE_ORDER.indexOf(c.grade); return i < 0 ? null : i }
+  if (field === 'fit') { const i = FOOTPRINT_ORDER.indexOf(c.footprint); return i < 0 ? null : i }
+  if (field === 'penalty') return c.status === 'no_substitute' ? null : c.penalty
+  const p = fam.value.params.find((x) => x.key === field)
+  const row = rowOf(c)
+  if (p.openRow && row?.[p.openRow] === true) return Infinity // stated open: an infinite resistance
+  const v = row?.[p.row]
+  if (p.list) return Array.isArray(v) && v.length ? v[0] : null
+  return v === '' || v === undefined || Number.isNaN(v) ? null : v
+}
+const shownRows = computed(() => {
+  const rows = (result.value?.ranked ?? []).map((c, i) => ({ c, rank: i + 1 }))
+  const { field, dir } = sort.value
+  if (!field) return rows
+  const sign = dir === 'asc' ? 1 : -1
+  return rows
+    .map((e) => ({ e, v: sortValue(e, field) }))
+    .sort((a, b) => {
+      if (a.v === null || b.v === null) return (a.v === null) - (b.v === null) || a.e.rank - b.e.rank
+      const d = typeof a.v === 'string' || typeof b.v === 'string'
+        ? String(a.v).localeCompare(String(b.v), 'en', { numeric: true })
+        : a.v === b.v ? 0 : a.v < b.v ? -1 : 1
+      return d * sign || a.e.rank - b.e.rank
+    })
+    .map((x) => x.e)
+})
 
 const STATUS_LABEL = { recommended: 'recommended', partial: 'partial', no_substitute: 'no substitute' }
 // Grade answers "what work does this swap cost me?" — the question the industry
@@ -359,28 +387,33 @@ function openPart(r) {
             <table class="xref-tbl" data-testid="xref-table">
               <thead>
                 <tr>
-                  <th class="mono">#</th>
-                  <th>MPN</th>
-                  <th>Manufacturer</th>
-                  <th>Status</th>
-                  <th v-for="p in fam.params" :key="p.key" class="num">
-                    {{ p.label }}<span class="orig-ref mono">{{ cellValue(original, p) }}</span>
+                  <th v-for="h in [['rank', '#'], ['mpn', 'MPN'], ['manufacturer', 'Manufacturer'], ['status', 'Status']]" :key="h[0]"
+                      class="sortable" :class="[sortClass(h[0]), { mono: h[0] === 'rank' }]" :aria-sort="ariaSort(h[0])"
+                      tabindex="0" @click="clickSort(h[0])" @keydown.enter="clickSort(h[0])">{{ h[1] }}</th>
+                  <th v-for="p in fam.params" :key="p.key" class="num sortable" :class="sortClass(p.key)" :aria-sort="ariaSort(p.key)"
+                      tabindex="0" @click="clickSort(p.key)" @keydown.enter="clickSort(p.key)">
+                    <span class="th-label">{{ p.label }}</span><span class="orig-ref mono">{{ cellValue(original, p) }}</span>
                   </th>
-                  <th title="does the substitute fit the original's board space?">fit</th>
-                  <th class="num" title="total penalty — lower is better (0 = ideal)">penalty</th>
+                  <th class="sortable" :class="sortClass('fit')" :aria-sort="ariaSort('fit')" tabindex="0" title="does the substitute fit the original's board space?"
+                      @click="clickSort('fit')" @keydown.enter="clickSort('fit')">fit</th>
+                  <th class="num sortable" :class="sortClass('penalty')" :aria-sort="ariaSort('penalty')" tabindex="0" title="total penalty — lower is better (0 = ideal)"
+                      @click="clickSort('penalty')" @keydown.enter="clickSort('penalty')">penalty</th>
                   <th></th>
                 </tr>
               </thead>
               <tbody>
-                <template v-for="(c, i) in result.ranked" :key="c._key ?? c.mpn">
+                <template v-for="{ c, rank } in shownRows" :key="candKey(c)">
                 <tr :class="`row-${c.status}`">
-                  <td class="mono rank">{{ String(i + 1).padStart(2, '0') }}</td>
+                  <td class="mono rank">{{ String(rank).padStart(2, '0') }}</td>
                   <td><button class="mpn-link mono" type="button" @click="openPart(rowOf(c))">{{ dispMpn(c) }}</button></td>
                   <td class="mfr-cell">{{ dispMfr(c) }}</td>
                   <td>
                     <span class="chip" :class="`gr-${c.grade}`" :title="GRADE_TITLE[c.grade] ?? ''">{{ GRADE_LABEL[c.grade] ?? c.status }}</span>
                     <span v-if="c.direction && c.direction !== 'equivalent'" class="dir" :class="`dir-${c.direction}`"
                           :title="DIRECTION_TITLE[c.direction]">{{ DIRECTION_LABEL[c.direction] }}</span>
+                    <button v-if="c.notes?.length" type="button" class="note-toggle" :aria-expanded="!!openNotes[candKey(c)]"
+                            title="the ranker's reasons and the checks it could not make"
+                            @click="openNotes[candKey(c)] = !openNotes[candKey(c)]">{{ openNotes[candKey(c)] ? 'hide notes' : `${noteItems(c.notes).length} note${noteItems(c.notes).length > 1 ? 's' : ''}` }}</button>
                   </td>
                   <td v-for="p in fam.params" :key="p.key" class="num mono" :class="`v-${verdictOf(c, p.key)}`"
                       :title="`${p.label}: ${verdictOf(c, p.key)}`">
@@ -398,22 +431,13 @@ function openPart(r) {
                     >◉</button>
                   </td>
                 </tr>
-                <!-- the engine's own reasons for a demotion — footprint, automotive
-                     grade, DC bias, lifecycle. Shown inline so a "partial" is never
-                     unexplained. -->
-                <tr v-if="c.notes?.length" class="notes-row">
+                <!-- the engine's own reasons for a demotion, in full, only when asked for -->
+                <tr v-if="c.notes?.length && openNotes[candKey(c)]" class="notes-row">
                   <td></td>
-                  <td :colspan="fam.params.length + 5" class="note">
-                    <template v-if="!openNotes[i] && sameNotesAs(i) !== null">
-                      <span class="note-same">same notes as #{{ String(sameNotesAs(i) + 1).padStart(2, '0') }}</span>
-                    </template>
-                    <template v-else-if="!openNotes[i]">
-                      <span v-for="(h, k) in noteHeads(c.notes)" :key="k" class="note-chip">{{ h }}</span>
-                    </template>
-                    <ul v-else class="note-list">
+                  <td :colspan="fam.params.length + 6" class="note">
+                    <ul class="note-list">
                       <li v-for="(n, k) in noteItems(c.notes)" :key="k">{{ n }}</li>
                     </ul>
-                    <button type="button" class="note-toggle" @click="openNotes[i] = !openNotes[i]">{{ openNotes[i] ? 'less' : 'details' }}</button>
                   </td>
                 </tr>
                 </template>
@@ -505,6 +529,10 @@ function openPart(r) {
   border-bottom: 1px solid var(--line); white-space: nowrap;
 }
 .xref-tbl th.num, .xref-tbl td.num { text-align: right; }
+.xref-tbl th.sortable { cursor: pointer; user-select: none; }
+.xref-tbl th.sortable:hover { color: var(--k-hi); }
+.xref-tbl th.sorted-asc:not(:has(.th-label))::after, .xref-tbl th.sorted-asc .th-label::after { content: ' ▲'; color: var(--k); }
+.xref-tbl th.sorted-desc:not(:has(.th-label))::after, .xref-tbl th.sorted-desc .th-label::after { content: ' ▼'; color: var(--k); }
 .orig-ref { display: block; font-size: calc(9px + var(--fs-bump, 0px)); color: #4a5b6e; text-transform: none; letter-spacing: 0; }
 .xref-tbl td { padding: 6px 10px; border-bottom: 1px solid var(--line-soft); white-space: nowrap; }
 .rank { color: var(--k-deep); font-size: calc(11px + var(--fs-bump, 0px)); }
@@ -540,16 +568,11 @@ function openPart(r) {
    no longer stretches the table to thousands of pixels */
 .notes-row td.note { white-space: normal; overflow-wrap: anywhere; }
 .note { font-size: calc(10px + var(--fs-bump, 0px)); color: var(--warm); }
-.note-chip {
-  display: inline-block; margin: 0 6px 4px 0; padding: 1px 7px;
-  border: 1px solid rgba(255, 179, 71, 0.35); border-radius: 999px; line-height: 1.5;
-}
-.note-same { color: var(--ink-dim); margin-right: 8px; }
 .note-list { margin: 2px 0 4px; padding-left: 16px; line-height: 1.45; }
 .note-list li + li { margin-top: 2px; }
 .note-toggle {
-  background: none; border: 0; padding: 0 2px; cursor: pointer;
-  font-size: inherit; color: var(--k); text-decoration: underline; text-underline-offset: 2px;
+  background: none; border: 0; padding: 0 2px; margin-left: 8px; cursor: pointer;
+  font-size: calc(10px + var(--fs-bump, 0px)); color: var(--ink-dim); text-decoration: underline; text-underline-offset: 2px;
 }
 .pin { padding: 1px 7px; border-radius: 999px; font-size: calc(12px + var(--fs-bump, 0px)); }
 .legend { font-size: calc(10px + var(--fs-bump, 0px)); color: var(--ink-dim); margin: 10px 0 0; }
