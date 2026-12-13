@@ -1,0 +1,154 @@
+// Qarlos rounds 42-44, the second fix wave, BJT / IGBT batch (2026-12-13). Real catalogue records,
+// copied verbatim from tools/qarlos/bench/refresh-1203/public-data/{bjts,igbts}.ndjson into
+// tests/fixtures/qarlos_<id>_*.ndjson. Each is extracted into a shard by the real shard builder,
+// read back through browse_rows (the row the web receives), turned into the ranker spec the way
+// web/src/crossref.js builds it, and ranked.
+#include <string>
+
+#include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+
+#include "Browse.hpp"
+#include "CrossRef.hpp"
+#include "Index.hpp"
+
+using nlohmann::json;
+
+namespace {
+std::string fixture(const char* f) { return std::string(KELVIN_TEST_DIR) + "/fixtures/" + f; }
+
+json nz(const json& v) { return v.is_number() && v.get<double>() > 0 ? v : json(nullptr); }
+json num_at(const json& r, const char* k) { return r.contains(k) ? nz(r[k]) : json(nullptr); }
+json raw(const json& r, const char* k) {
+    return r.contains(k) && !r[k].is_null() ? r[k] : json(nullptr);
+}
+
+// web/src/crossref.js base().
+json base(const json& r) {
+    json s;
+    s["mpn"] = r.at("mpn");
+    s["length_m"] = num_at(r, "lengthM");
+    s["width_m"] = num_at(r, "widthM");
+    s["height_m"] = num_at(r, "heightM");
+    s["case_code"] = r.value("caseCode", "");
+    s["mount"] = r.value("mount", "");
+    s["lead_pitch_m"] = num_at(r, "leadPitchM");
+    s["is_production"] = raw(r, "is_production");
+    s["lifecycle_status"] = raw(r, "lifecycleStatus");
+    s["provenance_retracted"] = r.value("provenanceRetracted", false);
+    s["provenance_inferred_only"] = r.value("provenanceInferredOnly", false);
+    s["retracted_fields"] = r.contains("provenanceRetractedFields") &&
+                                    r["provenanceRetractedFields"].is_array()
+                                ? r["provenanceRetractedFields"]
+                                : json::array();
+    s["retraction_reason"] = r.value("provenanceRetractionReason", "");
+    s["box_axes_ambiguous"] = r.value("boxAxesAmbiguous", false);
+    return s;
+}
+
+// web/src/crossref.js XREF bjt spec().
+json bjt_spec(const json& r) {
+    json s = base(r);
+    s["vceo"] = num_at(r, "vceo_rated");
+    s["ic"] = num_at(r, "ic_continuous");
+    s["hfe_min"] = num_at(r, "hfe_min");
+    s["hfe_ic"] = num_at(r, "hfe_ic");
+    s["transition_frequency"] = num_at(r, "transition_frequency");
+    s["power_dissipation"] = num_at(r, "power_dissipation");
+    s["polarity"] = r.contains("polarity") && r["polarity"].is_string() &&
+                            !r["polarity"].get<std::string>().empty()
+                        ? r["polarity"]
+                        : json(nullptr);
+    s["vce_sat"] = num_at(r, "vce_sat");
+    s["vce_sat_ic"] = num_at(r, "vce_sat_ic");
+    s["tj_max"] = raw(r, "tj_max");
+    s["technology"] = r.value("technology", "");
+    s["qualification"] = r.value("qualification", "");
+    s["prebiased"] = r.contains("prebiased") && r["prebiased"].is_boolean() ? r["prebiased"]
+                                                                            : json(nullptr);
+    s["bias_r1"] = num_at(r, "bias_r1");
+    s["bias_r2"] = num_at(r, "bias_r2");
+    s["bias_r2_open"] = r.value("bias_r2_open", false);
+    s["vcbo"] = num_at(r, "vcbo_rated");
+    s["hfe_max"] = num_at(r, "hfe_max");
+    return s;
+}
+
+// web/src/crossref.js XREF igbt spec().
+json igbt_spec(const json& r) {
+    json s = base(r);
+    s["vces"] = num_at(r, "vces_rated");
+    s["ic"] = num_at(r, "ic_continuous");
+    s["vce_sat"] = num_at(r, "vce_sat");
+    s["vce_sat_ic"] = num_at(r, "vce_sat_ic");
+    s["technology"] = r.value("technology", "");
+    s["rth_jc"] = num_at(r, "rth_jc");
+    s["eoff"] = num_at(r, "eoff");
+    s["ic_points_tc"] = raw(r, "ic_points_tc");
+    s["ic_points_a"] = raw(r, "ic_points_a");
+    s["tj_max"] = raw(r, "tj_max");
+    return s;
+}
+
+template <class Shard>
+json rows_by_mpn(const Shard& sh) {
+    json m = json::object();
+    const json page = kelvin::browse::browse_rows(sh, json{{"limit", 100}});
+    for (const auto& r : page.at("rows")) m[r.at("mpn").template get<std::string>()] = r;
+    return m;
+}
+
+std::string verdict_of(const json& c, const std::string& name) {
+    for (const auto& p : c.at("params"))
+        if (p.value("name", "") == name) return p.value("verdict", "");
+    return "";
+}
+bool has_note(const json& c, const std::string& needle) {
+    if (!c.contains("notes") || !c["notes"].is_array()) return false;
+    for (const auto& n : c["notes"])
+        if (n.get<std::string>().find(needle) != std::string::npos) return true;
+    return false;
+}
+
+json bjt_rows(const char* file, size_t n) {
+    const json rows = rows_by_mpn(kelvin::build_bjt_shard(fixture(file)));
+    REQUIRE(rows.size() == n);
+    return rows;
+}
+json rank_bjt(const json& rows, const char* o, const char* s) {
+    const json r = kelvin::crossref::cross_reference("bjt", bjt_spec(rows.at(o)),
+                                                     json::array({bjt_spec(rows.at(s))}));
+    REQUIRE(r.at("candidates").size() == 1);
+    return r["candidates"][0];
+}
+json igbt_rows(const char* file, size_t n) {
+    const json rows = rows_by_mpn(kelvin::build_igbt_shard(fixture(file)));
+    REQUIRE(rows.size() == n);
+    return rows;
+}
+json rank_igbt(const json& rows, const char* o, const char* s) {
+    const json r = kelvin::crossref::cross_reference("igbt", igbt_spec(rows.at(o)),
+                                                     json::array({igbt_spec(rows.at(s))}));
+    REQUIRE(r.at("candidates").size() == 1);
+    return r["candidates"][0];
+}
+}  // namespace
+
+// ABT #3352, #3378: SC-73 is the JEITA name of the SOT223 outline; the two were "a different land
+// pattern". Both pairs now keep the land.
+TEST_CASE("ABT #3352: SC-73 and SOT223 are one BJT land pattern",
+          "[qarlos-3352][qarlos-3378][crossref][bjt][footprint]") {
+    const json rows = bjt_rows("qarlos_3352_bjt_sc73.ndjson", 4);
+    REQUIRE(rows.at("PBSS302PZ").at("caseCode") == "SC-73");
+    REQUIRE(rows.at("PBSS4021PZ").at("caseCode") == "SC-73");
+    for (const auto& [o, s] : {std::pair{"FZT1147A", "PBSS302PZ"},
+                               std::pair{"ZXTP19020DG", "PBSS4021PZ"}}) {
+        const json c = rank_bjt(rows, o, s);
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "footprint") == "pass");
+        CHECK(c.value("footprint", "") == "fits");
+    }
+    using kelvin::crossref::canonical_transistor_case;
+    CHECK(canonical_transistor_case("SC-73") == canonical_transistor_case("SOT-223-4 / TO-261-4"));
+    CHECK(canonical_transistor_case("SC-73") != canonical_transistor_case("SC-74"));
+}

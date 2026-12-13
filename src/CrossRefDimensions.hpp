@@ -1242,7 +1242,11 @@ inline const std::vector<std::vector<std::string>>& mosfet_case_groups() {
         {"TO247", "TO2473", "TO247AC", "TO247AD", "PGTO2473", "TO247N"},
         {"TO2474", "TO2474L", "TO2474PIN", "PGTO2474"},
         {"SOT23", "TO236", "TO236AB", "SOT233"},
-        {"SOT223", "TO261", "TO261AA", "SOT2234", "TO2614"},
+        // SC-73 is the JEITA registration of the same outline (ABT #3352, #3378): Nexperia's
+        // package information sheet SOT223.pdf prints "JEITA package outline code SC-73" and
+        // "Package outline SC-73 (SOT223)". Its 172 BJT records state the case as "SC-73", and
+        // FZT1147A "SOT223" -> PBSS302PZ "SC-73" was "a different land pattern".
+        {"SOT223", "TO261", "TO261AA", "SOT2234", "TO2614", "SC73"},
         {"SO8", "SOIC8"},
         {"SC70", "SOT323"},
         // TOLLA is Alpha & Omega's TOLL variant (ABT #3231): AOS's "TOLLA PACKAGE OUTLINE"
