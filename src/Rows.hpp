@@ -709,6 +709,14 @@ struct CapacitorRow : RowBase {
     // not tell: 6,084 electrolytics state assembly THT with a shapeType "Snap-in". NotStated when
     // the two slots name none of the three, or name two different ones.
     TerminalForm terminal_form = TerminalForm::NotStated;
+    // ABT #3392: the automotive qualification the record states, one of the fixed values
+    // "AEC-Q200", "Automotive" (a market label naming no AEC-Q qualification) and
+    // "Non-automotive" (a stated general / mobile application), or "" = not stated, never
+    // "commercial". CAS has no part.qualification: it is mapped once, at extraction, from
+    // datasheetInfo.application and the exact "AEC-Q200" entry of part.safetyClass.approvals.
+    // Samsung CL31E155KOH6PNE ("Automotive, AEC-Q200") took KEMET C1206C155K3NAC7800 as a
+    // drop_in with no automotive-grade word.
+    std::string qualification;
     // v20: the qualified reliability level the record states (PEAS qualifiedReliability on
     // part: specification, the failure-rate grade letter as the specification letters it,
     // and the failure rate in 1/s). "" / NaN when not stated. A MIL-PRF-55681 grade S part

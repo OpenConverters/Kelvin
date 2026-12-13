@@ -89,6 +89,7 @@ json capacitor_spec(const json& r) {
     s["capacitance_max"] = num_at(r, "capacitance_max");
     s["lead_form"] = str_or_null(r, "lead_form");
     s["terminal_form"] = str_or_null(r, "terminal_form");
+    s["qualification"] = r.value("qualification", "");
     s["qualified_spec"] = str_or_null(r, "qualified_spec");
     s["qualified_grade"] = str_or_null(r, "qualified_grade");
     s["qualified_failure_rate"] = raw(r, "qualified_failure_rate");
@@ -304,4 +305,63 @@ TEST_CASE("ABT #3339 / #3406: the terminal form is read from assembly and shapeT
         CHECK(r->terminal_form == k.want);
     }
     CHECK_THROWS(kelvin::parse_terminal_form("bolt"));
+}
+
+// ABT #3392: Samsung CL31E155KOH6PNE (application "Automotive, AEC-Q200") -> KEMET
+// C1206C155K3NAC7800, whose record states no application.
+TEST_CASE("ABT #3392: a capacitor's stated automotive qualification is held",
+          "[qarlos][crossref][capacitor][w2][qarlos-3392]") {
+    const auto rows = capacitor_rows("qarlos_3392_capacitor_qualification.ndjson");
+    const json o = capacitor_spec(row(rows, "CL31E155KOH6PNE"));
+    const json s = capacitor_spec(row(rows, "C1206C155K3NAC7800"));
+    REQUIRE(o.at("qualification") == "AEC-Q200");
+    REQUIRE(s.at("qualification") == "");
+    // Silent: unverified, demoted, noted; the grade is not capped (ABT #2966, #3199).
+    const json c = rank_one("capacitor", o, s);
+    INFO(notes_of(c));
+    CHECK(verdict_of(c, "automotive_grade") == "unverified");
+    CHECK(has_note(c, "UNVERIFIED"));
+    CHECK(c.value("status", "") == "partial");
+    CHECK(c.value("grade", "") == "drop_in");
+    // In-test variants: the same substitute stating a grade.
+    json general = s, aec = s;
+    general["qualification"] = "Non-automotive";
+    aec["qualification"] = "AEC-Q200";
+    const json f = rank_one("capacitor", o, general);
+    CHECK(verdict_of(f, "automotive_grade") == "fail");
+    CHECK(f.value("grade", "") == "major_review");
+    CHECK(verdict_of(rank_one("capacitor", o, aec), "automotive_grade") == "");
+    // An original that states nothing holds nothing.
+    CHECK(verdict_of(rank_one("capacitor", s, general), "automotive_grade") == "");
+}
+
+// The mapping. The record is the fixture's first, its application / approvals rewritten to values
+// the catalogue holds; in-test variants, not catalogue records.
+TEST_CASE("ABT #3392: the qualification is mapped from the stated application and approvals",
+          "[qarlos][extract][capacitor][w2][qarlos-3392]") {
+    std::ifstream in(fixture_path("qarlos_3392_capacitor_qualification.ndjson"));
+    std::string line;
+    REQUIRE(std::getline(in, line));
+    auto qualification = [&](const json& application, const json& approvals) {
+        json rec = json::parse(line);
+        json& di = rec["capacitor"]["manufacturerInfo"]["datasheetInfo"];
+        di.erase("application");
+        if (!application.is_null()) di["application"] = application;
+        if (!approvals.is_null()) di["part"]["safetyClass"] = {{"approvals", approvals}};
+        const auto r = kelvin::extract_capacitor(rec);
+        REQUIRE(r.has_value());
+        return r->qualification;
+    };
+    const json none = nullptr;
+    CHECK(qualification("AEC-Q200", none) == "AEC-Q200");
+    CHECK(qualification("Infotainment, AEC-Q200", none) == "AEC-Q200");
+    CHECK(qualification("Auto. (Powertrain/Safety),Auto. (Body/Info) & High Reliability", none) ==
+          "Automotive");
+    CHECK(qualification("General, Standard", none) == "Non-automotive");
+    CHECK(qualification("Mobile Devices", none) == "Non-automotive");
+    CHECK(qualification("Normal, Normal", none) == "Non-automotive");
+    CHECK(qualification(none, none) == "");
+    CHECK(qualification(none, json::array({"AEC-Q200", "ENEC", "UL", "cUL"})) == "AEC-Q200");
+    // The truncated approval 127 KEMET records hold names no qualification.
+    CHECK(qualification(none, json::array({"ENEC", "UL", "cUL", "CQC", "AEC-"})) == "");
 }

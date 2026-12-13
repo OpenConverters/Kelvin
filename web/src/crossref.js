@@ -136,6 +136,9 @@ export const XREF = [
       // ABT #3339 / #3406: the terminal form the record states ("leaded" / "snap-in" / "screw",
       // src/TerminalForm.hpp); null when it states none.
       terminal_form: r.terminal_form || null,
+      // ABT #3392: the automotive qualification the record states ("AEC-Q200" / "Automotive" /
+      // "Non-automotive"; '' = not stated = an UNVERIFIED grade, never read as commercial).
+      qualification: r.qualification ?? '',
       qualified_spec: r.qualified_spec || null, qualified_grade: r.qualified_grade || null,
       qualified_failure_rate: r.qualified_failure_rate ?? null,
       // v25 (owner 2026-11-21, C8): the body height's stated maximum (m); null unstated.

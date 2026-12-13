@@ -1947,6 +1947,39 @@ std::optional<CapacitorRow> extract_capacitor(const json& env) {
             else if (assembly == "tht" && !snap_shape && lead_shape)
                 r.terminal_form = TerminalForm::Leaded;
         }
+    // The automotive qualification (ABT #3392), mapped here once to the fixed values documented on
+    // CapacitorRow::qualification. The application is a comma-separated list of the vendor's own
+    // words (12 values over 28,689 records): Nichicon "AEC-Q200", Samsung "Automotive, AEC-Q200" /
+    // "General, Standard", Taiyo Yuden "Auto. (Body/Info) & High Reliability,..." / "General
+    // Equipment,...,Mobile Devices". Entries are compared whole, so a label that denies the
+    // qualification is not read as naming it; a list with none of these words states no grade.
+    {
+        bool aec = false, automotive = false, general = false;
+        auto entry = [&](std::string e) {
+            const auto b = e.find_first_not_of(" \t"), l = e.find_last_not_of(" \t");
+            e = b == std::string::npos ? std::string() : e.substr(b, l - b + 1);
+            for (auto& c : e) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (e == "aec-q200") aec = true;
+            else if (e == "automotive" || e.rfind("auto. (", 0) == 0) automotive = true;
+            else if (e == "general" || e == "general equipment" || e == "mobile devices" ||
+                     e == "normal")
+                general = true;
+        };
+        const std::string application = get_str(*di, "application").value_or("");
+        for (size_t at = 0; at <= application.size();) {
+            const size_t comma = std::min(application.find(',', at), application.size());
+            entry(application.substr(at, comma - at));
+            at = comma + 1;
+        }
+        if (const json* sc = obj_get(*part, "safetyClass"); sc && sc->is_object())
+            if (const json* approvals = obj_get(*sc, "approvals"); approvals && approvals->is_array())
+                for (const auto& a : *approvals)
+                    if (a.is_string() && a.get<std::string>() == "AEC-Q200") aec = true;
+        r.qualification = aec          ? "AEC-Q200"
+                          : automotive ? "Automotive"
+                          : general    ? "Non-automotive"
+                                       : "";
+    }
     // The body height's stated MAXIMUM (v25, owner 2026-11-21, C8): read from the same drawing
     // object height_m resolved from (the nested `dimensions`, else `mechanical`), and kept only
     // while height_m is still that field's own height (a diameter rule may have replaced it).

@@ -318,6 +318,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "safety_class") return {"part.safetyClass"};
         if (name == "qualified_reliability") return {"part.qualifiedReliability"};
         if (name == "lead_form" || name == "terminal_form") return {"mechanical.shape"};
+        if (name == "automotive_grade") return {"application", "part.safetyClass"};
         if (name == "temp_max_C") return {"thermal.operatingTemperature", "thermal.temperature"};
         if (name == "endurance_h")
             return {"lifetime.lifetimeEndurance", "thermal.operatingTemperature",
@@ -9787,7 +9788,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // automotive" is a guess, and the gap belongs to the catalogue. Likewise a label that
     // says "Automotive" without naming AEC-Q states a market, not a qualification, so it is
     // unknown too. "-" is a placeholder, i.e. silence. Families without the field keep the
-    // MPN decode as their only evidence (Murata GRM is a stated commercial series there).
+    // MPN decode as their only evidence. Capacitors carry the key (ABT #3392; mapped at extraction
+    // from the stated application and approvals), so a silent capacitor record is UNKNOWN too and
+    // only a stated general-purpose application is commercial.
     // A resistor is the exception (ABT #2966): RAS part has no qualification field at all, so no
     // resistor record can state a grade, and the MPN decode knows only the automotive series
     // (YAGEO AC). An MPN it does not recognise says nothing about the part, so a resistor the

@@ -607,6 +607,7 @@ void row_io(Ar& ar, CapacitorRow& r) {
     uint32_t terminal_form = static_cast<uint32_t>(r.terminal_form);
     ar.u32(terminal_form);  // NEW FIELD (ABT #3339 / #3406), needs the next format version
     r.terminal_form = terminal_form_from_u32(terminal_form);
+    ar.str(r.qualification);  // NEW FIELD (ABT #3392), needs the next format version
 }
 
 template <class Ar>

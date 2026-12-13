@@ -184,7 +184,8 @@ inline const FieldTable<CapacitorRow>& fields<CapacitorRow>() {
          {"safety_class", &CapacitorRow::safety_class},
          {"lead_form", &CapacitorRow::lead_form},
          {"qualified_spec", &CapacitorRow::qualified_spec},
-         {"qualified_grade", &CapacitorRow::qualified_grade}},
+         {"qualified_grade", &CapacitorRow::qualified_grade},
+         {"qualification", &CapacitorRow::qualification}},  // ABT #3392
         {{"is_production", &CapacitorRow::is_production}},
         {}};
     return t;
