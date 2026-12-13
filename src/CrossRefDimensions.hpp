@@ -1890,6 +1890,18 @@ inline bool same_standard_chip_code(const std::string& a, const std::string& b) 
     return dims_detail::chip_imperial().count(na) > 0;
 }
 
+// Whether two stated case codes establish a different TERMINAL SIDE (ABT #3424): one is a
+// wide-terminal code (terminations along the long sides) and the other a standard EIA chip code
+// (terminations on the short sides). RMWA0508FT3R24 ("0508") is the 2.0 x 1.25 mm box of
+// SG73S2AATTD3R24F ("0805"), with its pads on the other two sides. Either code unreadable as a
+// chip code establishes nothing.
+inline bool chip_terminal_sides_differ(const std::string& a, const std::string& b) {
+    const std::string na = canonical_chip_case(a), nb = canonical_chip_case(b);
+    const auto& standard = dims_detail::chip_imperial();
+    return (wide_terminal_chip_code(na) && standard.count(nb) > 0) ||
+           (wide_terminal_chip_code(nb) && standard.count(na) > 0);
+}
+
 // ── Tantalum case identity: KEMET codes and stated bodies (owner 2026-11-13, L1) ──
 // KEMET writes its EIA tantalum bodies with codes of its own: "1411" for the 3528 B body
 // (2,995 records, all 3.5 x 2.8 mm) and "2817" for the 7343 D body (6,578 tantalum records,

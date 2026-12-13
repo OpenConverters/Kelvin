@@ -8251,6 +8251,28 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         const std::string o_mcls = mount_class(o_mt, o_pkg), s_mcls = mount_class(s_mt, s_pkg);
         const bool leaded_pair = cat != "connector" && (o_mcls == "leaded" || s_mcls == "leaded");
         const bool pitches_decide = leaded_pair && o_lp && s_lp;
+        // A wide-terminal chip code against a standard one, both stated (ABT #3424): the bodies can
+        // be the same box and the case gate below then called it an ordinary different case
+        // (WARN), but the terminations sit on the other two sides, so the pads cannot be made to
+        // match: a different land pattern (FAIL), like a different lead pitch. A side with no case
+        // code is the UNVERIFIED wide-terminal rule further down.
+        if ((cat == "resistor" || cat == "capacitor" || cat == "varistor") &&
+            !out.contains("footprint")) {
+            const std::string oc = str(original, "case_code"), sc = str(cand, "case_code");
+            if (chip_terminal_sides_differ(oc, sc)) {
+                out["footprint"] = "different_land_pattern";
+                params.push_back({{"name", "footprint"}, {"verdict", FAIL}});
+                demote();
+                penalty += opt.footprint_weight * kVerdictFailPenalty;
+                const bool sub_wide = wide_terminal_chip_code(canonical_chip_case(sc));
+                notes.push_back(std::string("terminal sides differ (") + oc + " -> " + sc +
+                                "): the " + (sub_wide ? "substitute" : "original") +
+                                "'s case is a wide-terminal chip with its terminations along the "
+                                "long sides, the " + (sub_wide ? "original" : "substitute") +
+                                "'s has them on the short sides — a different land pattern, not a "
+                                "drop-in");
+            }
+        }
         if (!out.contains("footprint") && !pitches_decide) {
             const std::string oc = str(original, "case_code"), sc = str(cand, "case_code");
             const bool magnetic_case = cat == "magnetic" || cat == "chipBead";

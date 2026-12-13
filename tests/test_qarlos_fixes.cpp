@@ -9005,7 +9005,9 @@ TEST_CASE("qarlos r30 BB3: Walsin 2512(6432) is the 2512 chip", "[qarlos][crossr
             CHECK(c["footprint"] != "different_case");
             CHECK(verdict_of(c, "footprint") != "warn");
         } else {
-            CHECK(c["footprint"] == "different_case");  // a 1218 is not a 2512
+            // a 1218 is not a 2512; its terminals are on the long sides (ABT #3424; this check
+            // updated from "different_case" with Alf's approval, 2026-12-13)
+            CHECK(c["footprint"] == "different_land_pattern");
         }
     }
     CHECK(seen_erj);

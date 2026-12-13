@@ -1,0 +1,195 @@
+// Passives (capacitor, resistor) cross-reference fixes from the Qarlos audit, rounds 42-44. Every
+// case runs on REAL catalogue records, copied verbatim from the 2026-12-03 refresh public data into
+// tests/fixtures/qarlos_<ticket>_*.ndjson: extracted into a shard, written and read back (the shard
+// format), browsed with curves (the row the web receives), turned into the ranker spec the way
+// web/src/crossref.js builds it, and ranked. Any in-test variant of a record says so.
+#include <filesystem>
+#include <map>
+#include <string>
+
+#include <unistd.h>
+
+#include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+
+#include "Browse.hpp"
+#include "CrossRef.hpp"
+#include "Index.hpp"
+
+using nlohmann::json;
+
+namespace {
+std::string fixture_path(const std::string& f) {
+    return std::string(KELVIN_TEST_DIR) + "/fixtures/" + f;
+}
+std::string tmp_path(const std::string& f) {
+    return (std::filesystem::temp_directory_path() /
+            (std::to_string(static_cast<long>(::getpid())) + "_" + f))
+        .string();
+}
+
+json nz(const json& v) { return v.is_number() && v.get<double>() > 0 ? v : json(nullptr); }
+json raw(const json& r, const char* k) {
+    return r.contains(k) && !r[k].is_null() ? r[k] : json(nullptr);
+}
+json num_at(const json& r, const char* k) { return r.contains(k) ? nz(r[k]) : json(nullptr); }
+json str_or_null(const json& r, const char* k) {
+    const std::string v = r.contains(k) && r[k].is_string() ? r[k].get<std::string>() : "";
+    return v.empty() ? json(nullptr) : json(v);
+}
+
+// web/src/crossref.js base().
+json base(const json& r) {
+    json s;
+    s["mpn"] = r.at("mpn");
+    s["length_m"] = num_at(r, "lengthM");
+    s["width_m"] = num_at(r, "widthM");
+    s["height_m"] = num_at(r, "heightM");
+    s["case_code"] = r.value("caseCode", "");
+    s["mount"] = r.value("mount", "");
+    s["lead_pitch_m"] = num_at(r, "leadPitchM");
+    s["is_production"] = raw(r, "is_production");
+    s["lifecycle_status"] = raw(r, "lifecycleStatus");
+    s["provenance_retracted"] = r.value("provenanceRetracted", false);
+    s["provenance_inferred_only"] = r.value("provenanceInferredOnly", false);
+    s["retracted_fields"] = r.contains("provenanceRetractedFields") &&
+                                    r["provenanceRetractedFields"].is_array()
+                                ? r["provenanceRetractedFields"]
+                                : json::array();
+    s["retraction_reason"] = r.value("provenanceRetractionReason", "");
+    s["box_axes_ambiguous"] = r.value("boxAxesAmbiguous", false);
+    return s;
+}
+
+// web/src/crossref.js XREF capacitor spec().
+json capacitor_spec(const json& r) {
+    json s = base(r);
+    s["value_si"] = num_at(r, "capacitance");
+    s["voltage"] = num_at(r, "v_rated");
+    s["esr"] = num_at(r, "esr");
+    s["ripple_current"] = num_at(r, "ripple_current_rms");
+    s["technology"] = r.value("technology", "");
+    s["dielectric_code"] = r.value("dielectric_code", "");
+    s["family"] = r.value("family", "");
+    s["voltage_ac"] = num_at(r, "v_rated_ac");
+    s["esr_frequency"] = num_at(r, "esr_frequency");
+    s["temp_min_C"] = raw(r, "temp_min_c");
+    s["temp_max_C"] = raw(r, "temp_max_c");
+    s["ripple_current_frequency"] = num_at(r, "ripple_current_frequency");
+    s["ripple_current_temperature"] = raw(r, "ripple_current_temperature");
+    s["safety_class"] = str_or_null(r, "safety_class");
+    for (const char* k : {"esr_curve", "impedance_curve", "capacitance_frequency_curve",
+                          "esl_curve", "capacitance_bias_curve", "ripple_f_curve",
+                          "ripple_t_curve"})
+        s[k] = raw(r, k);
+    s["esr_from_curve"] = r.value("esr_from_curve", false);
+    s["capacitance_min"] = num_at(r, "capacitance_min");
+    s["capacitance_max"] = num_at(r, "capacitance_max");
+    s["lead_form"] = str_or_null(r, "lead_form");
+    s["qualified_spec"] = str_or_null(r, "qualified_spec");
+    s["qualified_grade"] = str_or_null(r, "qualified_grade");
+    s["qualified_failure_rate"] = raw(r, "qualified_failure_rate");
+    s["height_max"] = num_at(r, "height_max");
+    s["endurance_h"] = num_at(r, "lifetime_endurance");
+    s["dissipation_factor"] = num_at(r, "dissipation_factor");
+    s["dissipation_factor_frequency"] = num_at(r, "dissipation_factor_frequency");
+    return s;
+}
+
+// web/src/crossref.js XREF resistor spec().
+json resistor_spec(const json& r) {
+    json s = base(r);
+    s["value_si"] = num_at(r, "resistance");
+    s["power_rating"] = num_at(r, "power_rating");
+    s["tolerance_pct"] = r.contains("tolerance") && r["tolerance"].is_number() &&
+                                 r["tolerance"].get<double>() > 0
+                             ? json(r["tolerance"].get<double>() * 100)
+                             : json(nullptr);
+    s["family"] = r.value("family", "");
+    s["power_rating_temperature"] = raw(r, "power_rating_temperature");
+    s["derating_temperature"] = raw(r, "derating_temperature");
+    s["derating_amplitude"] = raw(r, "derating_amplitude");
+    s["technology"] = r.value("technology", "");
+    s["tcr"] = raw(r, "tcr");
+    s["temp_min_C"] = raw(r, "temp_min_c");
+    s["temp_max_C"] = raw(r, "temp_max_c");
+    s["current_sense"] = r.value("current_sense", false) == true;
+    s["pulse_withstanding"] = r.value("pulse_withstanding", false) == true;
+    s["max_voltage_V"] = num_at(r, "max_voltage");
+    s["number_of_elements"] = num_at(r, "number_of_elements");
+    s["internal_connection"] = str_or_null(r, "internal_connection");
+    return s;
+}
+
+// mpn -> browse row (with curves), from a shard written to disk and read back.
+template <class Row, class Read>
+std::map<std::string, json> rows_of(const kelvin::Shard<Row>& built, const std::string& fixture,
+                                    Read read) {
+    const std::string out = tmp_path("kelvin_test_w2_" + fixture + ".kidx");
+    kelvin::write_shard(out, built);
+    const auto sh = read(out);
+    std::map<std::string, json> m;
+    const json b = kelvin::browse::browse_rows(sh, json{{"limit", 200}, {"curves", true}});
+    for (const auto& r : b.at("rows")) m[r.at("mpn").get<std::string>()] = r;
+    std::filesystem::remove(out);
+    return m;
+}
+std::map<std::string, json> capacitor_rows(const std::string& fixture) {
+    return rows_of(kelvin::build_capacitor_shard(fixture_path(fixture)), fixture,
+                   [](const std::string& p) { return kelvin::read_capacitor_shard(p); });
+}
+std::map<std::string, json> resistor_rows(const std::string& fixture) {
+    return rows_of(kelvin::build_resistor_shard(fixture_path(fixture)), fixture,
+                   [](const std::string& p) { return kelvin::read_resistor_shard(p); });
+}
+const json& row(const std::map<std::string, json>& rows, const std::string& mpn) {
+    auto it = rows.find(mpn);
+    if (it == rows.end()) throw std::runtime_error("fixture row missing: " + mpn);
+    return it->second;
+}
+const json& only_cand(const json& result, const std::string& mpn) {
+    for (const auto& c : result.at("candidates"))
+        if (c.value("mpn", "") == mpn) return c;
+    throw std::runtime_error("candidate missing: " + mpn);
+}
+std::string verdict_of(const json& c, const std::string& name) {
+    for (const auto& p : c.at("params"))
+        if (p.value("name", "") == name) return p.value("verdict", "");
+    return "";
+}
+std::size_t note_count(const json& c) { return c.contains("notes") ? c["notes"].size() : 0; }
+std::string notes_of(const json& c) { return c.contains("notes") ? c["notes"].dump(1) : ""; }
+json rank_one(const char* cat, const json& o, const json& s) {
+    const json r = kelvin::crossref::cross_reference(cat, o, json::array({s}));
+    return only_cand(r, s.at("mpn").get<std::string>());
+}
+}  // namespace
+
+// ABT #3424: RMWA0508FT3R24 (0508, terminations along the long sides) against SG73S2AATTD3R24F
+// (0805): the same 2.0 x 1.25 mm box, the pads on the other two sides.
+TEST_CASE("ABT #3424: a wide-terminal chip against a standard one is a different land pattern",
+          "[qarlos][crossref][resistor][w2][qarlos-3424]") {
+    const auto rows = resistor_rows("qarlos_3424_resistor_wide_terminal.ndjson");
+    const json o = resistor_spec(row(rows, "SG73S2AATTD3R24F"));
+    const json s = resistor_spec(row(rows, "RMWA0508FT3R24"));
+    for (const auto& [a, b] : {std::pair<json, json>{o, s}, {s, o}}) {
+        const json c = rank_one("resistor", a, b);
+        INFO(notes_of(c));
+        CHECK(c.value("footprint", "") == "different_land_pattern");
+        CHECK(verdict_of(c, "footprint") == "fail");
+        CHECK(c.value("grade", "") == "major_review");
+    }
+    // The same wide-terminal code on both sides keeps its land.
+    CHECK(rank_one("resistor", s, s).value("footprint", "") == "fits");
+}
+
+TEST_CASE("ABT #3424: only a stated standard chip code contradicts a wide-terminal one",
+          "[qarlos][crossref][w2][qarlos-3424]") {
+    using kelvin::crossref::chip_terminal_sides_differ;
+    CHECK(chip_terminal_sides_differ("0805", "0508"));
+    CHECK(chip_terminal_sides_differ("0306 (0816 Metric)", "0603 (1608 Metric)"));
+    CHECK_FALSE(chip_terminal_sides_differ("0508", "0612"));
+    CHECK_FALSE(chip_terminal_sides_differ("0805", "1206"));
+    CHECK_FALSE(chip_terminal_sides_differ("", "0508"));
+    CHECK_FALSE(chip_terminal_sides_differ("0204", "0402"));  // a MELF code for a resistor
+}
