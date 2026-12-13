@@ -892,6 +892,11 @@ struct BjtRow : RowBase {
     // never 0). Not carried, Central 2N3020 (V_CBO 140 V) took onsemi BC63916-D27Z (100 V) with
     // nothing said about the lower rating.
     double vcbo_rated = kNaN();
+    // v30 (ABT #3032): SAS bjt.json part.darlington, a Darlington pair presented as one
+    // transistor. `darlington_stated` is false when the record states neither: unknown, never
+    // "single" (about 3,900 of 6,455 records state nothing, some of them known Darlingtons).
+    bool darlington = false;
+    bool darlington_stated = false;
     // v27 (ABT #3187): the guaranteed MAXIMUM DC current gain, SAS bjt.json
     // electrical.dcCurrentGain.maximum (the gain group's upper bound), at hfe_ic like hfe_min.
     // NaN unless the record states a maximum: a bare-number or nominal-only gain states none.

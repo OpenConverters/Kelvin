@@ -1412,6 +1412,7 @@ inline std::string param_label(const std::string& key) {
         {"isolation_voltage_V", "withstand isolation voltage"},
         {"architecture", "conversion architecture"},
         {"configuration", "switch / multiplexer configuration"},
+        {"darlington", "Darlington / single transistor"},
         {"bias_r1", "built-in base resistor R1"},
         {"bias_r2", "built-in base-emitter resistor R2"},
         {"surge_current", "non-repetitive surge current (IFSM)"},

@@ -396,6 +396,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "tj_max") return {"thermal.junctionTemperatureMax"};
         if (name == "polarity") return {"part.subType"};
         if (name == "configuration") return {"electrical.biasResistors"};
+        if (name == "darlington") return {"part.darlington"};
         if (name == "bias_r1") return {"electrical.biasResistors.baseResistance"};
         if (name == "bias_r2") return {"electrical.biasResistors.baseEmitterResistance"};
         return {};
@@ -2706,6 +2707,48 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                      network(cand) +
                                      "); the original's record does not say whether it is — "
                                      "confirm from the datasheet");
+        }
+    }
+    // A Darlington pair presented as one transistor against a single transistor (SAS bjt.json
+    // part.darlington; rule of 2026-12-06, ABT #3032): another device class — two base-emitter
+    // drops to turn on, a saturation voltage near 1 V, a gain in the thousands. Stated
+    // and different, either way round: FAIL and a note, as for the pre-biased parts above. Stated
+    // by one record only: UNVERIFIED and a note, never inferred from the gain or the part
+    // number; only a stated Darlington against an unknown is capped below drop_in (a single
+    // transistor is the ordinary case, and most records state nothing). The gain and
+    // saturation rows keep their own verdicts.
+    bool bjt_darlington_unverified = false;
+    if (cat == "bjt") {
+        auto darlington = [](const json& j) -> std::optional<bool> {
+            auto it = j.find("darlington");
+            if (it == j.end() || !it->is_boolean()) return std::nullopt;
+            return it->get<bool>();
+        };
+        auto kind = [](bool d) {
+            return std::string(d ? "a Darlington transistor" : "a single transistor (not a Darlington)");
+        };
+        const auto od = darlington(original), sd = darlington(cand);
+        if (od && sd) {
+            const bool same = *od == *sd;
+            params.push_back({{"name", "darlington"}, {"verdict", same ? PASS : FAIL}});
+            if (!same) {
+                demote();
+                penalty += opt.gate_weight * kVerdictFailPenalty;
+                notes.push_back("the original is " + kind(*od) + "; the substitute is " +
+                                kind(*sd) +
+                                " — base-emitter voltage, saturation voltage and gain differ by "
+                                "design; not a drop-in");
+            }
+        } else if (od || sd) {
+            params.push_back({{"name", "darlington"}, {"verdict", UNVERIFIED}});
+            if (od.value_or(false) || sd.value_or(false)) bjt_darlington_unverified = true;
+            notes.push_back(
+                od ? "the original is " + kind(*od) +
+                         "; the substitute's record does not say whether it is a Darlington — "
+                         "confirm from the datasheet"
+                   : "the substitute is " + kind(*sd) +
+                         "; the original's record does not say whether it is a Darlington — "
+                         "confirm from the datasheet");
         }
     }
     // Si / SiC / GaN differ in gate-drive requirements — a driver redesign, not
@@ -6789,6 +6832,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     if (analog_configuration_unverified) demote();
     if (analog_primary_one_sided) demote();
     if (bjt_bias_unverified) demote();
+    if (bjt_darlington_unverified) demote();
     if (timebase_supply_unverified)
         notes.push_back("the original runs from " + supply_range(original) +
                         "; the substitute's record states no supply range, so the rail could "
@@ -10097,8 +10141,10 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // (BU426A / BUV47, obsolete, were minor_review for PBHV8540X under the same note as the
     // NRND TTC014). The note names the stated status, so a reader is told the part is
     // discontinued, NRND, or preview/prototype rather than a generic "not production". The
-    // other stated non-production values (nrnd, preview, prototype: PEAS manufacturerInfo.status)
-    // keep the WARN. "obsolete" is the only discontinued value the schema's enum carries.
+    // other stated non-production values (nrnd, lastTimeBuy, preview, prototype: PEAS
+    // manufacturerInfo.status) keep the WARN. "lastTimeBuy" (PEAS-RFC 0009) is an announced
+    // discontinuation with final orders still accepted: it can still be bought, so it is not the
+    // FAIL of "obsolete", but its note says it is going away (ABT #3616).
     if (opt.check_lifecycle) {
         auto warn_not_production = [&](const std::string& stated) {
             params.push_back({{"name", "lifecycle"}, {"verdict", WARN}});
@@ -10108,6 +10154,11 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                 ? std::string("substitute is NRND (not recommended for new "
                                               "designs) — still made, but its manufacturer "
                                               "advises against new designs with it")
+                            : stated == "lastTimeBuy"
+                                ? std::string("substitute is in its last-time-buy period — its "
+                                              "manufacturer has announced its discontinuation and "
+                                              "still accepts final orders; do not rely on it for "
+                                              "long-term production")
                                 : "substitute's stated status is '" + stated +
                                       "', not production — confirm it can be ordered in "
                                       "volume before this swap");
@@ -10576,6 +10627,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                     analog_primary_one_sided || analog_electricals_unverified ||
                                     analog_gbw_unverified ||
                                     bjt_bias_unverified ||
+                                    bjt_darlington_unverified ||
                                     timebase_prog_order || current_rating_one_sided ||
                                     hard_rating_unverified ||
                                     cable_core_unverified || turns_ratio_unstated_both ||

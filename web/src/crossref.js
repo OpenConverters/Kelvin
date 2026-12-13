@@ -791,6 +791,9 @@ export const XREF = [
       prebiased: typeof r.prebiased === 'boolean' ? r.prebiased : null,
       bias_r1: nz(r.bias_r1), bias_r2: nz(r.bias_r2),
       bias_r2_open: r.bias_r2_open === true,
+      // v30 (ABT #3032): Darlington pair or single transistor as stated; null when the record
+      // states neither (unknown, never read as single).
+      darlington: r.darlington_stated === true ? r.darlington : null,
       // v27 (ABT #3093): the collector-base voltage rating V_CBO; null when unstated.
       vcbo: nz(r.vcbo_rated),
       // v27 (ABT #3187): the stated maximum hFE (the gain group's upper bound); null when unstated.

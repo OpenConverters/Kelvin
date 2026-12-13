@@ -261,7 +261,9 @@ constexpr char kCurveMagic[8] = {'K', 'E', 'L', 'V', 'C', 'R', 'V', '\1'};
 // ABT #3426), a board-to-board connector's mated heights (ConnectorRow.mated_heights; CONAS
 // mating.matesWith[].matedHeight; ABT #3284), a capacitor's terminal form and stated qualification
 // (CapacitorRow.terminal_form / qualification; ABT #3339, #3406, #3392) and an IGBT's short-circuit
-// withstand time (IgbtRow.short_circuit_time; SAS igbt.json electrical.shortCircuitTime; ABT #3285).
+// withstand time (IgbtRow.short_circuit_time; SAS igbt.json electrical.shortCircuitTime; ABT #3285),
+// and whether a BJT is a Darlington pair (BjtRow.darlington / darlington_stated; SAS bjt.json
+// part.darlington; ABT #3032), in the same unreleased v30 revision.
 // v29 shards are live, so every one must be rebuilt and every engine redeployed together.
 constexpr uint32_t kFormatVersion = 30;
 
@@ -679,6 +681,8 @@ void row_io(Ar& ar, BjtRow& r) {
     ar.boolean(r.is_production);
     ar.str(r.die_configuration);     // v29 (Alf 2026-12-09: duals read from their dies)
     ar.str(r.internal_connection);   // v29
+    ar.boolean(r.darlington);        // v30 (ABT #3032: part.darlington)
+    ar.boolean(r.darlington_stated); // v30
 }
 
 template <class Ar>

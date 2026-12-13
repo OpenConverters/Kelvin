@@ -69,6 +69,7 @@ json bjt_spec(const json& r) {
     s["bias_r1"] = num_at(r, "bias_r1");
     s["bias_r2"] = num_at(r, "bias_r2");
     s["bias_r2_open"] = r.value("bias_r2_open", false);
+    s["darlington"] = r.value("darlington_stated", false) ? r.at("darlington") : json(nullptr);
     s["vcbo"] = num_at(r, "vcbo_rated");
     s["hfe_max"] = num_at(r, "hfe_max");
     return s;
@@ -347,4 +348,59 @@ TEST_CASE("ABT #3285: the IGBT short-circuit withstand time is compared",
     INFO(s.dump(1));
     CHECK(verdict_of(s, "short_circuit_time") == "unverified");
     CHECK(has_note(s, "short-circuit withstand time stated by the substitute only (6 us)"));
+}
+
+// ABT #3032 (#2630, #3293): SAS bjt.json part.darlington. Records verbatim from TAS data/bjts.ndjson
+// (2026-12-13, the commit after e124f33).
+TEST_CASE("ABT #3032: a Darlington against a single transistor fails, an unstated one is unverified",
+          "[qarlos-3032][crossref][bjt][darlington]") {
+    const json rows = bjt_rows("qarlos_3032_bjt_darlington.ndjson", 8);
+    // Premise: true, false and not stated are three different things in the row.
+    REQUIRE(rows.at("D40C1").at("darlington") == true);
+    REQUIRE(rows.at("2N3020").at("darlington_stated") == true);
+    REQUIRE(rows.at("2N3020").at("darlington") == false);
+    REQUIRE(rows.at("BD681G").at("darlington_stated") == false);
+
+    // The reported pair, and the other way round.
+    for (const auto& [o, s] : {std::pair{"D40C1", "BD135G"}, std::pair{"2N3020", "BSP52"}}) {
+        const json c = rank_bjt(rows, o, s);
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "darlington") == "fail");
+        CHECK(has_note(c, "a Darlington transistor"));
+        CHECK(has_note(c, "a single transistor (not a Darlington)"));
+        CHECK(c.at("grade") != "drop_in");
+        CHECK(c.at("grade") != "minor_review");
+        CHECK(c.at("direction") != "upgrade");
+        CHECK(c.at("direction") != "equivalent");
+    }
+    // Both state the same: no note, no effect.
+    for (const auto& [o, s] : {std::pair{"2N3020", "2N3019"}, std::pair{"BDX53CG", "BSP52"}}) {
+        const json c = rank_bjt(rows, o, s);
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "darlington") == "pass");
+        CHECK_FALSE(has_note(c, "Darlington"));
+    }
+    // One side unstated: unverified with a note, never read as a single transistor.
+    const json u = rank_bjt(rows, "BDX53CG", "BD681G");
+    INFO(u.dump(1));
+    CHECK(verdict_of(u, "darlington") == "unverified");
+    CHECK(has_note(u, "the substitute's record does not say whether it is a Darlington"));
+    CHECK(u.at("grade") != "drop_in");
+}
+
+// ABT #3616: PEAS-RFC 0009 status 'lastTimeBuy'. No record states it yet, so 2N3019's record is
+// given the value in the test.
+TEST_CASE("ABT #3616: a last-time-buy substitute is a lifecycle warn that says it is being discontinued",
+          "[qarlos-3616][crossref][lifecycle]") {
+    const json rows = bjt_rows("qarlos_3032_bjt_darlington.ndjson", 8);
+    json s = bjt_spec(rows.at("2N3019"));
+    s["lifecycle_status"] = "lastTimeBuy";
+    const json r = kelvin::crossref::cross_reference("bjt", bjt_spec(rows.at("2N3020")),
+                                                     json::array({s}));
+    REQUIRE(r.at("candidates").size() == 1);
+    const json& c = r["candidates"][0];
+    INFO(c.dump(1));
+    CHECK(verdict_of(c, "lifecycle") == "warn");
+    CHECK(has_note(c, "has announced its discontinuation"));
+    CHECK(c.at("grade") != "drop_in");
 }

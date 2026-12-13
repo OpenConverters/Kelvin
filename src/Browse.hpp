@@ -272,7 +272,9 @@ inline const FieldTable<BjtRow>& fields<BjtRow>() {
          {"internal_connection", &BjtRow::internal_connection}},  // v29
         {{"is_production", &BjtRow::is_production},
          {"prebiased", &BjtRow::prebiased},         // v25
-         {"bias_r2_open", &BjtRow::bias_r2_open}},  // v25
+         {"bias_r2_open", &BjtRow::bias_r2_open},   // v25
+         {"darlington", &BjtRow::darlington},       // v30 (ABT #3032)
+         {"darlington_stated", &BjtRow::darlington_stated}},  // v30
         {}};
     return t;
 }

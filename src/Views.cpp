@@ -2515,6 +2515,13 @@ std::optional<BjtRow> extract_bjt(const json& env) {
     // another connection, as a different package topology.
     r.die_configuration = get_str(*part, "dieConfiguration").value_or("");
     r.internal_connection = get_str(*part, "internalConnection").value_or("");
+    // Darlington or single transistor as stated; an absent flag stays "not stated" (ABT #3032).
+    if (const json* d = obj_get(*part, "darlington")) {
+        if (!d->is_boolean())
+            throw std::invalid_argument("bjt part.darlington is not a boolean");
+        r.darlington = d->get<bool>();
+        r.darlington_stated = true;
+    }
     // V_CBO, V (v27, ABT #3093), a magnitude like Vceo (a PNP's may be stated negative).
     // Unstated stays NaN: unknown, never 0.
     if (auto vcbo = rating_magnitude(get_num(*elec, "collectorBaseVoltage"), pnp); pos(vcbo))
