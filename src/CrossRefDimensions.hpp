@@ -263,6 +263,14 @@ inline const std::map<std::string, LWH>& package_mm() {
         //    body E 7.40-7.80 wide, A 2.40-3.00 thick, D 10.60-11.10 long: the midpoints, in the
         //    TO-220 row's axis order (width, thickness, length).
         {"TO-126", {7.60, 2.70, 10.85}},
+        //  TO-3 (= TO-204AA, ABT #3405): Central's "TO-3 (REV: R2)" drawing (2N5883-5886.PDF),
+        //    flange 38.50-39.96 x 25.00-26.67 flat on the board: the midpoints. Height:
+        //    onsemi CASE 1-07 (TO-204AA) C max 8.51.
+        {"TO-3", {39.23, 25.84, 8.51}},
+        //  onsemi's "TO-204-2 / TO-3-2", CASE 197A-05 "TO-204 (TO-3)" (MJ11028 datasheet): flange
+        //    A 38.86 x B 25.15-26.67, C max 8.51. The same body on thicker pins, so another case
+        //    (transistor_case_groups) with a land of its own.
+        {"TO-204-2 / TO-3-2", {38.86, 25.91, 8.51}},
     };
     return t;
 }
@@ -286,6 +294,11 @@ inline const std::map<std::string, std::string>& package_aliases() {
         // Nexperia's own two names for SOT669 (its datasheets print "LFPAK56; Power-SO8"), and
         // the SOT number written beside it. LFPAK56E / LFPAK56D are other outlines and stay out.
         {"LFPAK56; Power-SO8", "LFPAK56"}, {"LFPAK56 (SOT-669)", "LFPAK56"},
+        // Central's "TO-92 (TO-92HS)" (143 BJT records, ABT #3405) is sized as the TO-92: the
+        // 2N5961-62-63 datasheet draws it as "TO-92 (REV: R1)", body A 4.45-5.21 x G 3.18-4.19 x
+        // B 4.32-5.33. Size only: the string is in no case group, so it is not declared the same
+        // land as a "TO-92".
+        {"TO-92 (TO-92HS)", "TO-92"},
     };
     return t;
 }

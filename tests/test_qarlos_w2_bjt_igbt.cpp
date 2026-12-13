@@ -217,3 +217,23 @@ TEST_CASE("ABT #3433: BJT and IGBT case groups size every spelling of their outl
     CHECK_FALSE(resolve_dimensions("TO-247-4", "igbt").has_value());
     CHECK_FALSE(resolve_dimensions("TO-220F", "bjt").has_value());
 }
+
+// ABT #3405: a 50 A TO-3 Darlington was a 'minor_review' upgrade for a 50 mA TO-92 2N5961,
+// because neither case string had an outline and the 2x footprint-area rule was skipped.
+TEST_CASE("ABT #3405: a TO-3 fails the footprint of a TO-92",
+          "[qarlos-3405][crossref][bjt][footprint]") {
+    const json rows = bjt_rows("qarlos_3405_bjt_to3_to92.ndjson", 5);
+    REQUIRE(rows.at("2N5961").at("caseCode") == "TO-92 (TO-92HS)");
+    for (const char* s : {"MJ11028G", "2N5886", "MJ11016G"}) {
+        const json c = rank_bjt(rows, "2N5961", s);
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "footprint") == "fail");
+        CHECK(c.value("grade", "") != "drop_in");
+        CHECK(c.value("grade", "") != "minor_review");
+    }
+    // The thin- and thick-pin TO-3 bodies are one size and still two cases.
+    const json t = rank_bjt(rows, "2N5886", "MJ11032G");
+    INFO(t.dump(1));
+    CHECK(verdict_of(t, "footprint") == "warn");
+    CHECK(t.value("footprint", "") == "different_case");
+}
