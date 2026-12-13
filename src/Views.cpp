@@ -3605,6 +3605,18 @@ std::optional<ConnectorRow> extract_connector(const json& env) {
         // A board-to-board pair's mated stack height, m (ABT #3102); NaN when unstated.
         set_if_pos(r.stack_height, get_num(*fd, "stackHeight"));
     }
+    // The mated stack height with each listed counterpart, m (ABT #3284): the distinct figures,
+    // ascending. An entry that states none adds nothing.
+    if (const json* mating = obj_get(*di, "mating")) {
+        if (const json* with = obj_get(*mating, "matesWith"); with && with->is_array()) {
+            std::set<double> heights;
+            for (const auto& mate : *with) {
+                if (!mate.is_object()) continue;
+                if (const auto h = get_num(mate, "matedHeight"); h && *h > 0) heights.insert(*h);
+            }
+            r.mated_heights.assign(heights.begin(), heights.end());
+        }
+    }
     // The separable interface itself: only the mating-area material, which is what decides
     // whether two halves may be mated at all (gold onto tin frets and corrodes). The
     // underplating and the plating thicknesses are wear data, not compatibility data.

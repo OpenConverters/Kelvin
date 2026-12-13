@@ -599,6 +599,10 @@ inline void curve_row_json(const DiodeRow& r, json& o) {
     o["ir_curve"] = slot_json(r.curves->ir_curve, r.curves->ir_family);
     o["cj_curve"] = slot_json(r.curves->cj_curve, r.curves->cj_family);
 }
+// A connector's mated stack heights (v30, ABT #3284), m, or null when the record states none.
+inline void scalar_extra_json(const ConnectorRow& r, json& o) {
+    o["mated_heights"] = r.mated_heights.empty() ? json(nullptr) : json(r.mated_heights);
+}
 inline void curve_row_json(const ConnectorRow& r, json& o) {
     o["current_ambient_curve"] = curve_json(r.curves->current_ambient_curve);
 }

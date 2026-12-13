@@ -81,6 +81,7 @@ json connector_spec(const json& r) {
     s["dielectric_withstanding_V"] = num_at(r, "dielectric_withstanding_voltage");
     s["levels"] = num_at(r, "levels");
     s["stack_height_m"] = num_at(r, "stack_height");
+    s["mated_heights_m"] = raw(r, "mated_heights");
     return s;
 }
 
@@ -243,4 +244,56 @@ TEST_CASE("ABT #3426: a ceramic resonator's resonant impedance is carried and co
     const json v = rank_in("timeBase", none, stated);
     CHECK(verdict_of(v, "resonant_impedance") == "unverified");
     CHECK(has_note(v, "resonant impedance"));
+}
+
+// ABT #3284: Molex 5024306012 states a 1.0 mm mated height with its counterpart
+// (mating.matesWith[].matedHeight) and nothing carried it: 0.4-0.5 mm-pitch plugs came back
+// 'recommended' with no word about the board spacing. Decision: both stated and different is a
+// FAIL; one side only is unverified with a note (R1); within 0.5 % is the same height (R3).
+TEST_CASE("ABT #3284: a board-to-board connector's mated height is carried and compared",
+          "[qarlos-3284][crossref][connector]") {
+    const json rows = rows_by_mpn("qarlos_3284_mated_height.ndjson");
+    REQUIRE(rows.size() == 5);
+    const auto spec = [&](const char* mpn) { return connector_spec(rows.at(mpn)); };
+    const json orig = spec("5024306012"), same = spec("5024306030"), taller = spec("559090674");
+    const json none = spec("DF40C-60DP-0.4V(51)"), two = spec("FLE-147-01-G-DV");
+    CHECK(orig.at("mated_heights_m") == json::array({0.001}));
+    CHECK(same.at("mated_heights_m") == json::array({0.001}));
+    CHECK(taller.at("mated_heights_m") == json::array({0.0015}));
+    CHECK(none.at("mated_heights_m").is_null());
+    CHECK(two.at("mated_heights_m") == json::array({0.00582, 0.00747}));
+
+    const json t = rank_one(orig, taller);
+    INFO(t.dump(1));
+    CHECK(verdict_of(t, "mated_height_m") == "fail");
+    CHECK(has_note(t, "mated board-to-board height"));
+    CHECK(t.at("status") == "partial");
+    CHECK(t.at("grade") == "major_review");
+
+    const json n = rank_one(orig, none);
+    INFO(n.dump(1));
+    CHECK(verdict_of(n, "mated_height_m") == "unverified");
+    CHECK(has_note(n, "mated board-to-board height"));
+    CHECK(verdict_of(rank_one(none, orig), "mated_height_m") == "unverified");
+
+    CHECK(verdict_of(rank_one(orig, same), "mated_height_m") == "pass");
+    json near = taller, past = taller;
+    near["mated_heights_m"] = json::array({0.001 * 1.004});
+    past["mated_heights_m"] = json::array({0.001 * 1.006});
+    CHECK(verdict_of(rank_one(orig, near), "mated_height_m") == "pass");
+    CHECK(verdict_of(rank_one(orig, past), "mated_height_m") == "fail");
+
+    // Two counterparts, two heights: all shared passes, some shared is unverified.
+    json one = two;
+    one["mated_heights_m"] = json::array({0.00582});
+    CHECK(verdict_of(rank_one(two, two), "mated_height_m") == "pass");
+    CHECK(verdict_of(rank_one(one, two), "mated_height_m") == "pass");
+    CHECK(verdict_of(rank_one(two, one), "mated_height_m") == "unverified");
+
+    // familyDetails.stackHeight states the same quantity: compared here, with one row only.
+    json stack = none;
+    stack["stack_height_m"] = 0.004;
+    const json c = rank_one(orig, stack);
+    CHECK(verdict_of(c, "mated_height_m") == "fail");
+    CHECK(verdict_of(c, "stack_height_m").empty());
 }

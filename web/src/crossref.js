@@ -407,7 +407,11 @@ export const XREF = [
       levels: nz(r.levels),
       // v29 (ABT #3102): familyDetails.stackHeight, m — a different mated stack height warns
       // with both named; one side only is unverified with a note. null when unstated.
-      stack_height_m: nz(r.stack_height) }),
+      stack_height_m: nz(r.stack_height),
+      // v30 (ABT #3284): mating.matesWith[].matedHeight, m, the distinct mated heights per
+      // counterpart: none in common fails, one side only is unverified with a note. null when
+      // unstated.
+      mated_heights_m: Array.isArray(r.mated_heights) && r.mated_heights.length ? r.mated_heights : null }),
     params: [
       { key: 'positions', label: 'pos', row: 'positions', unit: '' },
       { key: 'pitch_mm', label: 'pitch', row: 'pitch', unit: 'm' },
@@ -420,6 +424,7 @@ export const XREF = [
       { key: 'tail_length_m', label: 'tail', row: 'tail_length', unit: 'm' },
       { key: 'dielectric_withstanding_V', label: 'DWV', row: 'dielectric_withstanding_voltage', unit: 'V' },
       { key: 'stack_height_m', label: 'stack', row: 'stack_height', unit: 'm' },
+      { key: 'mated_height_m', label: 'mated h', row: 'mated_heights', unit: 'm', list: true },
     ],
   },
   {

@@ -131,6 +131,8 @@ function cellValue(r, p) {
   // Categorical columns (contact plating, …) are printed as they are stated: si()
   // would render every one of them "NaN".
   if (p.str) return v || '—'
+  // A list of figures (a connector's mated height per counterpart).
+  if (p.list) return Array.isArray(v) && v.length ? v.map((x) => si(x, p.unit)).join(' / ') : '—'
   if (p.openRow && r?.[p.openRow] === true) return 'open'
   return si(v != null && p.scale ? v * p.scale : v, p.unit)
 }

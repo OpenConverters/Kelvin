@@ -836,6 +836,7 @@ void row_io(Ar& ar, ConnectorRow& r) {
     ar.dbl(r.dielectric_withstanding_voltage);  // v29 (ABT #3085)
     ar.dbl(r.levels);         // v29 (ABT #3101: familyDetails.levels)
     ar.dbl(r.stack_height);   // v29 (ABT #3102: familyDetails.stackHeight)
+    ar.dblvec(r.mated_heights);  // v30 (ABT #3284: mating.matesWith[].matedHeight)
     ar.boolean(r.is_production);
 }
 

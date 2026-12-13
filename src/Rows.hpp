@@ -1306,6 +1306,12 @@ struct ConnectorRow : RowBase {
     // Amphenol 10159559-A30221RLF (10 mm stack) with no word about the board spacing. NaN when
     // unstated.
     double stack_height = kNaN();
+    // v30 (ABT #3284): mating.matesWith[].matedHeight, m — the mated stack height with each listed
+    // counterpart, the distinct figures ascending. Stated by 53,666 catalogue rows (2026-12-13;
+    // 27,874 of them state two, one per counterpart series), none of which states
+    // familyDetails.stackHeight. Not carried, 0.4-0.5 mm-pitch plugs came back 'recommended' for
+    // Molex 5024306012 (1.0 mm mated) with no word about the board spacing. Empty when unstated.
+    std::vector<double> mated_heights;
     bool is_production = false;
 };
 

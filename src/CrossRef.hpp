@@ -353,6 +353,8 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
             return {"electrical.dielectricWithstandingVoltage"};
         if (name == "levels") return {"familyDetails.levels"};  // ABT #3101
         if (name == "stack_height_m") return {"familyDetails.stackHeight"};  // ABT #3102
+        if (name == "mated_height_m")  // ABT #3284
+            return {"mating.matesWith", "familyDetails.stackHeight"};
         if (name == "orientation") return {"mechanical.orientation"};
         if (name == "polarity") return {"part.matingPolarity"};
         if (name == "contact_plating") return {"material.contactPlating"};
@@ -5661,7 +5663,80 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             std::snprintf(b, sizeof b, "%g", v * a.to_unit);
             return std::string(b) + a.unit;
         };
+        // ── mated height with the counterpart (mating.matesWith[].matedHeight, ABT #3284) ──
+        // How far apart the two boards sit once mated, one figure per counterpart series. Unlike
+        // the figures above it is a primary fit axis (coordinator decision for #3284): the
+        // boards, the standoffs and everything between them are built to it. Molex 5024306012
+        // (1.0 mm) took other plugs as 'recommended' with nothing said. A side that states no
+        // counterpart height but a familyDetails.stackHeight states the same quantity there.
+        //   every height of the original is one of the substitute's -> pass;
+        //   no height in common                                     -> FAIL with a note;
+        //   some in common (which counterpart the design uses is not on record), or one side
+        //   states none                                             -> unverified with a note.
+        // "The same" is the 0.5 % rounding rule (R3). When this row is judged it replaces
+        // stack_height_m: one quantity, one verdict. Two records that both state only a
+        // stackHeight keep the #3102 rule.
+        const auto mated_of = [](const json& rec) {
+            std::vector<double> out;
+            const auto it = rec.find("mated_heights_m");
+            if (it == rec.end() || it->is_null()) return out;
+            if (!it->is_array() || it->empty())
+                throw std::invalid_argument("cross_reference: connector 'mated_heights_m' must be "
+                                            "a non-empty array or null");
+            for (const auto& h : *it) {
+                if (!h.is_number() || !(h.get<double>() > 0))
+                    throw std::invalid_argument("cross_reference: connector 'mated_heights_m' "
+                                                "holds a value that is not a positive number");
+                out.push_back(h.get<double>());
+            }
+            return out;
+        };
+        std::vector<double> o_mated = mated_of(original), s_mated = mated_of(cand);
+        const bool mated_judged = !o_mated.empty() || !s_mated.empty();
+        if (mated_judged) {
+            if (const auto h = num(original, "stack_height_m"); h && o_mated.empty())
+                o_mated.push_back(*h);
+            if (const auto h = num(cand, "stack_height_m"); h && s_mated.empty())
+                s_mated.push_back(*h);
+            const auto listed = [](const std::vector<double>& hs) {
+                std::string t;
+                for (double h : hs) t += (t.empty() ? "" : " / ") + mm(h);
+                return t.empty() ? std::string("not stated") : t + " mm";
+            };
+            size_t shared = 0;
+            for (double o : o_mated)
+                for (double s : s_mated)
+                    if (std::fabs(s - o) <= kFitRoundingFrac * o) {
+                        ++shared;
+                        break;
+                    }
+            if (o_mated.empty() || s_mated.empty()) {
+                params.push_back({{"name", "mated_height_m"}, {"verdict", UNVERIFIED}});
+                notes.push_back("mated board-to-board height not established (original: " +
+                                listed(o_mated) + ", substitute: " + listed(s_mated) +
+                                ") — confirm the board spacing with the counterpart from the "
+                                "datasheets");
+            } else if (shared == 0) {
+                params.push_back({{"name", "mated_height_m"}, {"verdict", FAIL}});
+                demote();
+                penalty += opt.gate_weight * kVerdictFailPenalty;
+                notes.push_back("mated board-to-board height differs: " + listed(o_mated) +
+                                " -> " + listed(s_mated) +
+                                " — the two boards sit at a different spacing; not a drop-in "
+                                "(standoffs, enclosure and the parts between the boards)");
+            } else if (shared == o_mated.size()) {
+                params.push_back({{"name", "mated_height_m"}, {"verdict", PASS}});
+            } else {
+                params.push_back({{"name", "mated_height_m"}, {"verdict", UNVERIFIED}});
+                notes.push_back("mated board-to-board height depends on the counterpart "
+                                "(original: " + listed(o_mated) + ", substitute: " +
+                                listed(s_mated) +
+                                ") — only some of the original's heights are the substitute's; "
+                                "confirm the one the design uses");
+            }
+        }
         for (const FitAxis& a : kFitAxes) {
+            if (mated_judged && std::string(a.key) == "stack_height_m") continue;
             const auto o = num(original, a.key), s = num(cand, a.key);
             if (!o && !s) continue;
             const bool same = o && s &&
