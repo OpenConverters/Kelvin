@@ -268,14 +268,16 @@ test.describe('kelvin site', () => {
     await expect(page.locator('tbody tr .mpn').first()).not.toHaveText(firstBefore, { timeout: 10_000 })
     // the catalogue's default order is random (owner, 2026-11-15): narrow to the Würth 742792
     // beads the test pinned in file order before, and sort by MPN so the same two are pinned
-    // every run (owner-approved test change, 2026-11-15)
-    await page.getByPlaceholder('search part number').fill('742792')
-    await expect(page.locator('tbody tr .mpn').first()).toContainText('742792', { timeout: 10_000 })
+    // every run (owner-approved test change, 2026-11-15). Both are named since 2026-12-13
+    // (owner-approved): 742792903, picked by position, states a single |Z| point, so the |Z|
+    // chart held one part; 74279201 and 742792011 both state the |Z|, R and X curves.
+    await page.getByPlaceholder('search part number').fill('74279201')
+    await expect(page.locator('tbody tr .mpn').first()).toContainText('74279201', { timeout: 10_000 })
     await page.locator('th.sortable', { hasText: 'MPN' }).click()
     await expect(page.locator('th.sorted-asc', { hasText: 'MPN' })).toBeVisible()
     await page.waitForLoadState('networkidle')
-    await page.locator('tbody tr .pin-btn').nth(0).click()
-    await page.locator('tbody tr .pin-btn').nth(1).click()
+    for (const mpn of ['74279201', '742792011'])
+      await page.locator('tbody tr').filter({ has: page.getByText(mpn, { exact: true }) }).locator('.pin-btn').click()
     await page.getByRole('button', { name: /overlay curves/ }).click()
     await expect(page.locator('.overlay-grid .curve').first()).toBeVisible({ timeout: 20_000 })
     // Every overlay chart shows BOTH pinned parts. Counted per chart (owner-approved change,
