@@ -9221,6 +9221,20 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                             " mm tall), so vertical clearance could not be verified; confirm it "
                             "from the datasheet");
         }
+        // The mirror (ABT #3340): the substitute states its height and the original's record states
+        // none, so nothing says whether the substitute is taller. MAL213659471E3 (35 mm tall) took
+        // a silent height axis beside a footprint that 'fits' for RARE3471M1HJ25300T, whose record
+        // states no height. Same class as above: UNVERIFIED and noted, no demotion, no cap.
+        if ((cat == "capacitor" || cat == "resistor" || cat == "varistor") &&
+            hfit == HeightFit::Unknown && s_dims && s_dims->height &&
+            (!o_dims || !o_dims->height) && !out.contains("height_fit")) {
+            out["height_fit"] = "unknown";
+            params.push_back({{"name", "height"}, {"verdict", UNVERIFIED}});
+            notes.push_back("the original's record states no height (the substitute is " +
+                            mm(*s_dims->height) +
+                            " mm tall), so vertical clearance could not be verified; check it "
+                            "against the space on the board");
+        }
         if (hfit != HeightFit::Unknown) {
             out["height_fit"] = height_fit_name(hfit);
             params.push_back({{"name", "height"},

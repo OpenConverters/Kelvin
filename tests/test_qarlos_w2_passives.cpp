@@ -216,3 +216,28 @@ TEST_CASE("ABT #3354: two dielectric codes of unknown order are noted and claim 
     // The note is the differing pair's alone: the original against itself carries none.
     CHECK_FALSE(has_note(rank_one("capacitor", o, o), "dielectric codes differ"));
 }
+
+// ABT #3340: the original states no height, the substitute is 35 mm tall.
+TEST_CASE("ABT #3340: a substitute's height the original's record cannot confirm is unverified",
+          "[qarlos][crossref][capacitor][w2][qarlos-3340]") {
+    const auto rows = capacitor_rows("qarlos_3340_capacitor_height.ndjson");
+    const json o = capacitor_spec(row(rows, "RARE3471M1HJ25300T"));
+    const json s = capacitor_spec(row(rows, "MAL213659471E3"));
+    REQUIRE(o.at("height_m").is_null());
+    REQUIRE(s.at("height_m").is_number());
+    const json c = rank_one("capacitor", o, s);
+    INFO(notes_of(c));
+    CHECK(verdict_of(c, "height") == "unverified");
+    CHECK(c.value("height_fit", "") == "unknown");
+    CHECK(has_note(c, "states no height"));
+    // A secondary axis: the land keeps its own verdict, and the silence costs no penalty or grade.
+    CHECK(c.value("footprint", "") == "fits");
+    json s_silent = s;  // in-test variant: the same substitute with its height withheld
+    s_silent["height_m"] = nullptr;
+    s_silent["height_max"] = nullptr;
+    s_silent["case_code"] = "";
+    const json silent = rank_one("capacitor", o, s_silent);
+    CHECK(verdict_of(silent, "height") == "");
+    CHECK(c.at("grade") == silent.at("grade"));
+    CHECK(c.at("status") == silent.at("status"));
+}
