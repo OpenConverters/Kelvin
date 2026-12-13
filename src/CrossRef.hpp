@@ -884,6 +884,10 @@ inline constexpr double kBeadImpedanceHighRatio = 2.0;
 inline constexpr double kBeadImpedanceFarRatio = 4.0;
 // Owner 2026-11-21 (C5): two lands 2x or more apart in area (either way) are a footprint FAIL.
 inline constexpr double kFootprintAreaFailRatio = 2.0;
+// Two BJT minimum DC current gains this far apart are graded whatever test currents they are
+// stated at (ABT #3323; see the hFE basis block of score_candidate).
+inline constexpr double kHfeGapRatio = 10.0;
+enum class HfeGap { None, FarBelow, FarAbove };
 // Gross over-rating (owner 2026-11-13, Y4; resistor power rating added by the owner
 // 2026-11-14): a substitute whose primary voltage, current or (resistor) power rating is
 // more than kGrossOverRatingFactor times the original's costs
@@ -3593,7 +3597,17 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // or neither states one; otherwise the hfe_min row is UNVERIFIED, with an hfe_basis row and
     // a note, and no penalty (NSVPZTA92T1G -> CZTA92 failed a 1 mA figure against one at an
     // unstated current, Qarlos seed 95939696).
+    //
+    // A gap no test current explains (ABT #3323): FZTA14 (a Darlington, hFE >= 20000) took
+    // NJT4031NT1G (hFE >= 200) as a drop_in 'upgrade', its gain row merely UNVERIFIED because
+    // FZTA14 states no test current. Beyond kHfeGapRatio the two minimums are graded on the
+    // stated figures, whatever their currents: below 1/10 of the original's the hfe_min row
+    // FAILs; above 10x it WARNs (a part of another gain class, never a drop_in), on a common
+    // basis too. The line was checked on the catalogue: of the 115 BJTs with two or more
+    // records stating hFE, the widest spread between their records is 5.0x (BCV47, 10000 at
+    // 0.1 A and 2000 at 1 mA).
     bool hfe_basis_unverified = false;
+    HfeGap hfe_gap = HfeGap::None;
     if (cat == "bjt") {
         const auto ov = num(original, "hfe_min"), sv = num(cand, "hfe_min");
         const auto oi = num(original, "hfe_ic"), si = num(cand, "hfe_ic");
@@ -3613,6 +3627,24 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                           "confirm the substitute's gain at the original's current from its "
                           "datasheet",
                           *ov, si_o, *sv, si_s);
+            notes.push_back(buf);
+        }
+        if (ov && sv && *ov > 0.0 && *sv > 0.0) {
+            if (*sv > *ov * kHfeGapRatio)
+                hfe_gap = HfeGap::FarAbove;
+            else if (!same_basis && *sv < *ov / kHfeGapRatio)
+                hfe_gap = HfeGap::FarBelow;  // a common basis already FAILs it (the table band)
+        }
+        if (hfe_gap != HfeGap::None) {
+            const bool above = hfe_gap == HfeGap::FarAbove;
+            char buf[320];
+            std::snprintf(buf, sizeof buf,
+                          "minimum DC current gain %.3gx %s than the original's (hFE >= %g "
+                          "against >= %g), more than a test-current difference is taken to "
+                          "explain — %s",
+                          above ? *sv / *ov : *ov / *sv, above ? "higher" : "lower", *sv, *ov,
+                          above ? "check the base drive and bias network against the higher gain"
+                                : "check that the base drive can supply the extra base current");
             notes.push_back(buf);
         }
     }
@@ -3971,6 +4003,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         }();
         const bool bead_z_row =
             spec.key == "impedance_100mhz" && bead_z_band != BeadZBand::NotApplied;
+        const bool hfe_gap_row = spec.key == "hfe_min" && hfe_gap != HfeGap::None;
         const ParamOutcome outcome =
             iso_duration_differs  ? ParamOutcome(UNVERIFIED)
             : bead_z_row          ? ParamOutcome(bead_z_band == BeadZBand::Far ? WARN : PASS)
@@ -3978,6 +4011,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             : curve_ov != curve_override.end() ? curve_ov->second.outcome
             : vz_grade_same       ? ParamOutcome(PASS)
             : ripple_blind        ? ParamOutcome(UNVERIFIED)
+            : hfe_gap_row         ? ParamOutcome(hfe_gap == HfeGap::FarAbove ? WARN : FAIL)
             : coss_blind          ? ParamOutcome(UNVERIFIED)
             : work_v_basis        ? compare_numeric(spec, work_v.orig, work_v.subst)
             : !power_at_t         ? compare_param(spec, original, cand)

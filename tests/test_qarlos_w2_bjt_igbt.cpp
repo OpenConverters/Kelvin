@@ -237,3 +237,53 @@ TEST_CASE("ABT #3405: a TO-3 fails the footprint of a TO-92",
     CHECK(verdict_of(t, "footprint") == "warn");
     CHECK(t.value("footprint", "") == "different_case");
 }
+
+// ABT #3323: two hFE minimums on different or unstated test currents were only ever UNVERIFIED, so
+// a single transistor with 100x less gain was a drop_in 'upgrade' for a Darlington.
+TEST_CASE("ABT #3323: a BJT hFE minimum below a tenth of the original's fails on any basis",
+          "[qarlos-3323][crossref][bjt][hfe]") {
+    const json rows = bjt_rows("qarlos_3323_bjt_hfe_gap.ndjson", 7);
+    // Premise: 20000 at no stated current against 200 at 1 A.
+    REQUIRE(rows.at("FZTA14").at("hfe_min") == 20000.0);
+    REQUIRE(rows.at("FZTA14").at("hfe_ic").is_null());
+    REQUIRE(rows.at("NJT4031NT1G").at("hfe_min") == 200.0);
+    REQUIRE(rows.at("NJT4031NT1G").at("hfe_ic") == 1.0);
+    const json c = rank_bjt(rows, "FZTA14", "NJT4031NT1G");
+    INFO(c.dump(1));
+    CHECK(verdict_of(c, "hfe_min") == "fail");
+    CHECK(verdict_of(c, "hfe_basis") == "unverified");
+    CHECK(c.at("grade") == "major_review");
+    CHECK(c.at("direction") != "upgrade");
+    CHECK(c.at("direction") != "equivalent");
+    CHECK(has_note(c, "minimum DC current gain 100x lower"));
+}
+
+TEST_CASE("ABT #3323: a BJT hFE minimum more than 10x the original's warns, never a drop_in",
+          "[qarlos-3323][crossref][bjt][hfe]") {
+    const json rows = bjt_rows("qarlos_3323_bjt_hfe_gap.ndjson", 7);
+    // 20 at 10 A against 1000 at 20 A.
+    const json c = rank_bjt(rows, "2N5886", "MJ11016G");
+    INFO(c.dump(1));
+    CHECK(verdict_of(c, "hfe_min") == "warn");
+    CHECK(has_note(c, "minimum DC current gain 50x higher"));
+    CHECK(c.at("grade") != "drop_in");
+    CHECK(c.at("direction") != "upgrade");
+
+    // 190 against 2000, neither stating a current: the same WARN on a common basis.
+    REQUIRE(rows.at("ZXTN26070CV").at("hfe_ic").is_null());
+    REQUIRE(rows.at("NZT605").at("hfe_ic").is_null());
+    const json n = rank_bjt(rows, "ZXTN26070CV", "NZT605");
+    INFO(n.dump(1));
+    CHECK(verdict_of(n, "hfe_min") == "warn");
+    CHECK(verdict_of(n, "hfe_basis").empty());
+}
+
+TEST_CASE("ABT #3323: hFE minimums within 10x on different currents stay unverified",
+          "[qarlos-3323][crossref][bjt][hfe]") {
+    const json rows = bjt_rows("qarlos_3323_bjt_hfe_gap.ndjson", 7);
+    // 1000 at 25 A against 1000 at 20 A.
+    const json a = rank_bjt(rows, "MJ11028G", "MJ11016G");
+    INFO(a.dump(1));
+    CHECK(verdict_of(a, "hfe_min") == "unverified");
+    CHECK_FALSE(has_note(a, "minimum DC current gain"));
+}
