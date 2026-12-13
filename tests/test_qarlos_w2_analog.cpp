@@ -2,7 +2,9 @@
 // (tools/qarlos/bench/refresh-1203/public-data) into tests/fixtures/qarlos_<id>_*.ndjson. Each is
 // extracted into a shard, browsed (the row the web receives), turned into the ranker spec the way
 // web/src/crossref.js builds it, and ranked.
+#include <cmath>
 #include <string>
+#include <utility>
 
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
@@ -198,4 +200,41 @@ TEST_CASE("ABT #3287: an amplifier's enable pin counts as a shutdown pin",
     CHECK(r.at("INA151").value("shutdown_pins", -1.0) == 1.0);
     CHECK(r.at("OPA363").value("shutdown_pins", -1.0) == 1.0);
     CHECK(r.at("TLV3901").value("shutdown_pins", -1.0) == 0.0);
+}
+
+// ABT #3470. OPA387's record says "SOT-23" and draws a 5-pin pinout: it was sized as the 3-lead
+// outline, 2.9 x 1.3 mm. TI drawing DBV0005A (OPA387 datasheet): body 2.75-3.05 x 1.45-1.75 mm.
+TEST_CASE("ABT #3470: a 5-pin SOT-23 is not sized as the 3-lead outline",
+          "[qarlos-3470][crossref][analog]") {
+    const json r = rows("qarlos_3470_sot23.ndjson");
+    const json opa = analog_spec(r.at("OPA387"));
+    REQUIRE(opa.at("case_code") == "SOT-23");
+    REQUIRE(opa.at("pinout_pins") == 5.0);
+    const auto d = kelvin::crossref::dims_of(opa, "analog");
+    REQUIRE(d.has_value());
+    CHECK(std::abs(*d->length - 2.9e-3) < 1e-9);
+    CHECK(std::abs(*d->width - 1.6e-3) < 1e-9);
+    const json x = xref(r, "MCP6V06", {"OPA387"});
+    const json* c = cand(x, "OPA387");
+    REQUIRE(c != nullptr);
+    INFO(c->dump(1));
+    CHECK(has_note(*c, "2.9 x 1.6 mm"));
+    CHECK(!has_note(*c, "2.9 x 1.3 mm"));
+
+    // INA151: "SOT-23" with an 8-pin pinout. The table holds no 8-lead outline: none is claimed.
+    const json ina = analog_spec(rows("qarlos_3287_enable.ndjson").at("INA151"));
+    REQUIRE(ina.at("case_code") == "SOT-23");
+    REQUIRE(ina.at("pinout_pins") == 8.0);
+    CHECK(!kelvin::crossref::dims_of(ina, "analog").has_value());
+
+    // The same case name with no pinout count on the other record: the fit is not decided on two
+    // different outlines of one name.
+    json unnumbered = opa;
+    unnumbered["mpn"] = "OPA387-NOPINOUT";  // a synthetic MPN in no TAS record
+    unnumbered["pinout_pins"] = nullptr;
+    const json y = kelvin::crossref::cross_reference("analog", opa, json::array({unnumbered}));
+    const json* u = cand(y, "OPA387-NOPINOUT");
+    REQUIRE(u != nullptr);
+    INFO(u->dump(1));
+    CHECK(verdict_of(*u, "footprint") == "pass");
 }

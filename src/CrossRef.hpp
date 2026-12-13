@@ -1012,6 +1012,11 @@ inline const char* grade_for(const std::string& status, FootprintTier fit, bool 
     return "drop_in";
 }
 
+// A case string that is the bare family name "SOT-23" ("SOT_23", "SOT23"). TI and others print it
+// for the 5-, 6- and 8-lead packages too, so on an analog record it does not name the 3-lead
+// TO-236 outline by itself (ABT #3470).
+inline bool bare_sot23(const std::string& code) { return dims_detail::pkg_key(code) == "SOT23"; }
+
 // Physical size of a part: an explicit mechanical drawing when the record has
 // one, else the category-aware case-code resolution. Metres.
 //
@@ -1053,6 +1058,18 @@ inline std::optional<Dims> dims_of(const json& p, const std::string& category) {
     if (category == "magnetic" || category == "chipBead") return partial();
     std::string code = str(p, "case_code");
     if (code.empty()) code = str(p, "package");
+    // An analog "SOT-23" whose pinout states another lead count than 3 is not the 3-lead outline
+    // (ABT #3470: OPA387, 5 pins, read 2.9 x 1.3 mm). 5 and 6 leads are the table's SOT-23-5 /
+    // SOT-23-6 rows, 2.90 x 1.60 mm: TI drawing DBV0005A (OPA387 datasheet, "SOT-23 - 1.45 mm
+    // max height"), body 2.75-3.05 x 1.45-1.75 mm. Any other count has no outline in the table:
+    // none is claimed. No pinout count: the name is read as before.
+    if (category == "analog" && bare_sot23(code)) {
+        if (const auto pins = num(p, "pinout_pins"); pins && *pins != 3.0) {
+            if (*pins == 5.0) code = "SOT-23-5";
+            else if (*pins == 6.0) code = "SOT-23-6";
+            else return partial();
+        }
+    }
     // A leaded capacitor (through-hole mount or an axial / radial form on record) is never
     // sized from a chip case table (resolve_dimensions, leaded_body).
     const bool leaded_body = category == "capacitor" && (normalize_mount(str(p, "mount")) == "leaded" ||
@@ -7831,6 +7848,18 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // ── physical fit ─────────────────────────────────────────────────────────
     if (opt.check_footprint) {
         auto o_dims = dims_of(original, cat), s_dims = dims_of(cand, cat);
+        // Two analog records both naming the bare "SOT-23", only one with a pinout count (ABT
+        // #3470): the count sizes one side and the other keeps the 3-lead outline, a body
+        // difference neither record states. Both are sized from the shared name, as without it.
+        if (cat == "analog" && bare_sot23(str(original, "case_code")) &&
+            bare_sot23(str(cand, "case_code")) &&
+            num(original, "pinout_pins").has_value() != num(cand, "pinout_pins").has_value()) {
+            json o_named = original, s_named = cand;
+            o_named.erase("pinout_pins");
+            s_named.erase("pinout_pins");
+            o_dims = dims_of(o_named, cat);
+            s_dims = dims_of(s_named, cat);
+        }
         // The case identities every case-kept gate below compares (series-aware for capacitors).
         auto case_ids = case_identities_of(cat, original, cand);
         // Capacitor case codes from different systems that resolve to the same body (owner
