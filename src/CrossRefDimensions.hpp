@@ -259,6 +259,10 @@ inline const std::map<std::string, LWH>& package_mm() {
         //  Power56 (PQFN 5 x 6, JEDEC MO-240 issue A variation AA): Fairchild FDMS0308S package
         //    drawing citing MO-240 AA, body 4.90-5.10 x 5.90-6.25, H max 1.10.
         {"POWER56", {5.00, 6.08, 1.10}},
+        //  TO-126 (= TO-225AA, ABT #3433): onsemi CASE 77-09 issue AD "TO-225" (BD675 datasheet),
+        //    body E 7.40-7.80 wide, A 2.40-3.00 thick, D 10.60-11.10 long: the midpoints, in the
+        //    TO-220 row's axis order (width, thickness, length).
+        {"TO-126", {7.60, 2.70, 10.85}},
     };
     return t;
 }
@@ -389,10 +393,12 @@ inline std::optional<LWH> leadless_stated_body(const std::string& code) {
 
 }  // namespace dims_detail
 
-// Defined below: the diode / MOSFET package identity groups, used by resolve_dimensions to
+// Defined below: the discrete package identity groups, used by resolve_dimensions to
 // size a name the table holds under another member of its group ("SMC (DO-214AB)",
 // "TO252 (DPAK)").
 inline std::string canonical_mosfet_case(const std::string& s);
+inline const std::vector<std::vector<std::string>>& transistor_case_groups();
+inline std::string canonical_transistor_case(const std::string& s);
 inline std::string canonical_diode_case(const std::string& s);
 inline const std::vector<std::vector<std::string>>& mosfet_case_groups();
 inline const std::vector<std::vector<std::string>>& diode_case_groups();
@@ -452,9 +458,9 @@ inline std::optional<Dims> resolve_dimensions(const std::string& case_code,
     // 1) Named packages (SOT/SOD/TO/DPAK/SOIC/...) and their aliases.
     if (auto pkg = resolve_package(raw)) return from_table(*pkg);
 
-    // 1a) Diodes and MOSFETs: a name the table holds under ANOTHER member of its package
-    //     identity group (canonical_diode_case / canonical_mosfet_case), e.g. "SMC (DO-214AB)",
-    //     "DO-214AA (SMB)", "TO252 (DPAK)", "DPAK-3 / TO-252-3". The group is one registered
+    // 1a) Discrete semiconductors: a name the table holds under ANOTHER member of its package
+    //     identity group (canonical_diode_case / canonical_mosfet_case /
+    //     canonical_transistor_case), e.g. "SMC (DO-214AB)", "DO-214AA (SMB)", "TO252 (DPAK)", "DPAK-3 / TO-252-3". The group is one registered
     //     outline, so its table row sizes every spelling the identity gate already calls the
     //     same case. Members that resolve to two different rows would be a table error: thrown,
     //     never resolved to either.
@@ -486,6 +492,13 @@ inline std::optional<Dims> resolve_dimensions(const std::string& case_code,
         if (auto d = from_groups(canonical_mosfet_case(raw), mosfet_case_groups())) return d;
     } else if (cat == "mosfet") {
         if (auto d = from_groups(canonical_mosfet_case(raw), mosfet_case_groups())) return d;
+    } else if (cat == "bjt" || cat == "igbt") {
+        // BJTs and IGBTs through their own groups (ABT #3433): without them "D2PAK-3 /
+        // TO-263-2", "SOT-223-4 / TO-261-4" and "TO-225-3" resolved no body, so a SOT666
+        // ZXTN26070CV taking FJB102TM (47x its area) never reached the 2x footprint-area rule
+        // and stayed a WARN, while the smaller LFPAK56 FAILed.
+        if (auto d = from_groups(canonical_transistor_case(raw), transistor_case_groups()))
+            return d;
     }
 
     // 1b) A leadless package name that writes its body size out ("SON (3x3)", "QFN 5x6").

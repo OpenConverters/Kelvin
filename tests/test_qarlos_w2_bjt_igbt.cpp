@@ -177,3 +177,43 @@ TEST_CASE("ABT #3365: TO-204-2 is the TO-3 land, the thick-pin TO-204-2 / TO-3-2
     CHECK(canonical_transistor_case("TO-3P") != canonical_transistor_case("TO-3"));
     CHECK(canonical_transistor_case("TO-3P-3") != canonical_transistor_case("TO-3"));
 }
+
+// ABT #3433: a BJT / IGBT case written as a pair or with its pin count resolved no body, so the
+// 2x footprint-area rule was skipped and packages 10x to 47x the SOT666's area only WARNed.
+TEST_CASE("ABT #3433: a BJT package 2x the original's area or more fails the footprint",
+          "[qarlos-3433][crossref][bjt][footprint]") {
+    const json rows = bjt_rows("qarlos_3433_bjt_footprint.ndjson", 5);
+    REQUIRE(rows.at("ZXTN26070CV").at("caseCode") == "SOT666");
+    for (const char* s : {"FJB102TM", "BD681G", "NZT605"}) {
+        const json c = rank_bjt(rows, "ZXTN26070CV", s);
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "footprint") == "fail");
+        CHECK(c.value("grade", "") != "drop_in");
+        CHECK(c.value("grade", "") != "minor_review");
+    }
+    // A SOT-23 is 1.96x the SOT666: under the 2x line, so it stays a WARN.
+    const json n = rank_bjt(rows, "ZXTN26070CV", "NSV1C201LT1G");
+    INFO(n.dump(1));
+    CHECK(verdict_of(n, "footprint") == "warn");
+}
+
+TEST_CASE("ABT #3433: BJT and IGBT case groups size every spelling of their outline",
+          "[qarlos-3433][crossref][bjt][igbt][footprint]") {
+    using kelvin::crossref::resolve_dimensions;
+    for (const char* cat : {"bjt", "igbt"})
+        for (const auto& [spelling, plain] :
+             {std::pair{"D2PAK-3 / TO-263-2", "D2PAK"}, std::pair{"SOT-223-4 / TO-261-4", "SOT-223"},
+              std::pair{"TO-225-3", "TO-126"}, std::pair{"SOT-32", "TO-126"},
+              std::pair{"TO-247-3", "TO-247"}}) {
+            INFO(cat << " " << spelling);
+            const auto a = resolve_dimensions(spelling, cat), b = resolve_dimensions(plain, cat);
+            REQUIRE(a.has_value());
+            REQUIRE(b.has_value());
+            CHECK(a->length == b->length);
+            CHECK(a->width == b->width);
+            CHECK(a->height == b->height);
+        }
+    // Other outlines still resolve nothing.
+    CHECK_FALSE(resolve_dimensions("TO-247-4", "igbt").has_value());
+    CHECK_FALSE(resolve_dimensions("TO-220F", "bjt").has_value());
+}
