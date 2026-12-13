@@ -2,6 +2,7 @@
 // data (tools/qarlos/bench/refresh-1203/public-data) into tests/fixtures/qarlos_3*.ndjson. Each is
 // extracted into a shard, browsed (the row the web receives), turned into the ranker spec the way
 // web/src/crossref.js builds it, and ranked.
+#include <algorithm>
 #include <string>
 
 #include <catch2/catch_test_macros.hpp>
@@ -213,5 +214,32 @@ TEST_CASE("ABT #3395: an Rds(on) specified above the original's maximum Vgs is u
         // A shared basis is exempt, whatever the gate rating says.
         CHECK(verdict_of(rank(at10, at10), "rds_on") == "pass");
         CHECK(verdict_of(rank(at10, at10), "rds_on_basis") == "");
+    }
+}
+
+// ABT #3425. Both records' only whole-record provenance entry is verification 'disproven' (the
+// source contradicts the record), not flagged retracted; live entries cover the gate charge only.
+// Everything else rests on that entry, so it takes the per-field retraction path, and the Vds
+// rating is not stated.
+TEST_CASE("ABT #3425: a 'disproven' provenance entry withdraws the fields it covers",
+          "[qarlos-3425][provenance][mosfet]") {
+    const json rows = rows_by_key(
+        kelvin::build_mosfet_shard(fixture("qarlos_3425_disproven_provenance.ndjson")));
+    REQUIRE(rows.size() == 2);
+    for (const char* k : {"Infineon|IPI60R199CP", "Infineon|IPP60R280C6"}) {
+        const json& r = rows.at(k);
+        INFO(r.dump(1));
+        CHECK_FALSE(r.value("provenanceRetracted", false));
+        const json fields = raw(r, "provenanceRetractedFields");
+        REQUIRE(fields.is_array());
+        auto withdrawn = [&](const char* f) {
+            return std::find(fields.begin(), fields.end(), json(f)) != fields.end();
+        };
+        CHECK(withdrawn("electrical.drainSourceVoltage"));
+        CHECK(withdrawn("electrical.onResistance"));
+        CHECK_FALSE(withdrawn("electrical.totalGateChargeVgs"));  // a live entry names it
+        CHECK_FALSE(r.value("provenanceRetractionReason", "").empty());
+        CHECK(raw(r, "vds_rated").is_null());
+        CHECK(r.at("qg_vgs") == 10.0);
     }
 }

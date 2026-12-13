@@ -27,7 +27,9 @@ bool datasheet_unusable(const std::string& url);
 std::string normalize_ctas_topology(const std::string& name);
 
 // True when the record states provenance and EVERY entry is retracted (ABT #2035).
-// Family-agnostic; the index builder stamps it on every row.
+// Family-agnostic; the index builder stamps it on every row. Here and in the two functions below
+// an entry whose verification is "disproven" (its source contradicts the record) counts as
+// retracted, flagged or not, with that as its reason when it states none (ABT #3425).
 bool all_provenance_retracted(const json& env);
 // For such a record, the distinct retractionReason labels of its entries joined with "; "
 // (in record order); "" when not every entry is retracted or none states a reason. Qarlos r26

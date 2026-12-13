@@ -1469,15 +1469,34 @@ static const json* find_manufacturer_info(const json& o, int depth) {
     return nullptr;
 }
 
+// A provenance entry that no longer supports the record: flagged `retracted`, or its typed
+// verification is "disproven" — PEAS utils.json: the source was retrieved and CONTRADICTS the
+// record. Both withdraw the fields the entry covers (ABT #3425: IPI60R199CP and IPP60R280C6 carry
+// a whole-record 'disproven' entry that nobody flagged retracted, and their ratings were served
+// as sourced).
+static bool provenance_disproven(const json& entry) {
+    const json* v = entry.is_object() ? obj_get(entry, "verification") : nullptr;
+    return v && v->is_string() && v->get<std::string>() == "disproven";
+}
+static bool provenance_withdrawn(const json& entry) {
+    const json* r = entry.is_object() ? obj_get(entry, "retracted") : nullptr;
+    return (r && r->is_boolean() && r->get<bool>()) || provenance_disproven(entry);
+}
+// Why it was withdrawn: its stated retractionReason, else what the 'disproven' value means; ""
+// for a retraction that states no reason.
+static std::string withdrawal_reason(const json& entry) {
+    const std::string stated = get_str(entry, "retractionReason").value_or("");
+    if (!stated.empty() || !provenance_disproven(entry)) return stated;
+    return "disproven: the cited source contradicts the record";
+}
+
 bool all_provenance_retracted(const json& env) {
     const json* mi = find_manufacturer_info(env, 0);
     const json* di = mi ? obj_get(*mi, "datasheetInfo") : nullptr;
     const json* pv = di ? obj_get(*di, "provenance") : nullptr;
     if (!pv || !pv->is_array() || pv->empty()) return false;
-    for (const json& e : *pv) {
-        const json* r = e.is_object() ? obj_get(e, "retracted") : nullptr;
-        if (!r || !r->is_boolean() || !r->get<bool>()) return false;
-    }
+    for (const json& e : *pv)
+        if (!provenance_withdrawn(e)) return false;
     return true;
 }
 
@@ -1499,7 +1518,7 @@ std::string all_provenance_retraction_reason(const json& env) {
     const json* pv = obj_get(*obj_get(*mi, "datasheetInfo"), "provenance");
     std::vector<std::string> reasons;
     for (const json& e : *pv) {
-        const std::string r = get_str(e, "retractionReason").value_or("");
+        const std::string r = withdrawal_reason(e);
         if (!r.empty() && std::find(reasons.begin(), reasons.end(), r) == reasons.end())
             reasons.push_back(r);
     }
@@ -1713,8 +1732,7 @@ FieldRetraction retracted_only_fields(const json& env) {
     bool any_live = false;
     for (const json& e : *pv) {
         if (!e.is_object()) continue;
-        const json* r = obj_get(e, "retracted");
-        const bool is_retracted = r && r->is_boolean() && r->get<bool>();
+        const bool is_retracted = provenance_withdrawn(e);
         const json* f = obj_get(e, "fields");
         const bool scoped = f && f->is_array() && !f->empty();
         if (!is_retracted) {
@@ -1724,7 +1742,7 @@ FieldRetraction retracted_only_fields(const json& env) {
                 if (p.is_string()) live.push_back(normalize_provenance_path(p.get<std::string>()));
             continue;
         }
-        const std::string reason = get_str(e, "retractionReason").value_or("");
+        const std::string reason = withdrawal_reason(e);
         if (!scoped) {
             retracted.push_back({"", reason});
             continue;
