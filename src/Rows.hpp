@@ -16,6 +16,8 @@
 #include <string>
 #include <vector>
 
+#include "TerminalForm.hpp"
+
 namespace kelvin {
 
 enum class Family : uint32_t {
@@ -701,6 +703,12 @@ struct CapacitorRow : RowBase {
     // both leads on one face), so the cross-reference compares it as land identity (Qarlos
     // 2026-11-09, seeds 21517857 / 20994212).
     std::string lead_form;
+    // ABT #3339 / #3406: the terminal form the record states, from mechanical.shape.assembly and
+    // shapeType together. Both a snap-in can and a wire-leaded one are assembly class "leaded"
+    // and shape "radial", but their terminals and holes are not the same. The assembly alone does
+    // not tell: 6,084 electrolytics state assembly THT with a shapeType "Snap-in". NotStated when
+    // the two slots name none of the three, or name two different ones.
+    TerminalForm terminal_form = TerminalForm::NotStated;
     // v20: the qualified reliability level the record states (PEAS qualifiedReliability on
     // part: specification, the failure-rate grade letter as the specification letters it,
     // and the failure rate in 1/s). "" / NaN when not stated. A MIL-PRF-55681 grade S part

@@ -49,6 +49,7 @@
 #include "CrossRefMagneticCurves.hpp"  // magnetic curves (owner 2026-11-14)
 #include "CrossRefParams.hpp"
 #include "CrossRefScore.hpp"
+#include "TerminalForm.hpp"
 
 namespace kelvin::crossref {
 
@@ -316,7 +317,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "dielectric_code") return {"part.dielectricCode"};
         if (name == "safety_class") return {"part.safetyClass"};
         if (name == "qualified_reliability") return {"part.qualifiedReliability"};
-        if (name == "lead_form") return {"mechanical.shape"};
+        if (name == "lead_form" || name == "terminal_form") return {"mechanical.shape"};
         if (name == "temp_max_C") return {"thermal.operatingTemperature", "thermal.temperature"};
         if (name == "endurance_h")
             return {"lifetime.lifetimeEndurance", "thermal.operatingTemperature",
@@ -8084,6 +8085,54 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                     : "the substitute is " + s_lf +
                                           "-leaded; the original's record states no axial / "
                                           "radial form — confirm both lead forms match");
+            }
+        }
+    }
+
+    // ── terminal form: wire leads, snap-in pins, screw terminals (capacitors) ──
+    // A snap-in can and a wire-leaded one are the same mount class (leaded) and the same lead form
+    // (radial), so nothing above told them apart: RARE3471M1HJ25300T (THT, 0.8 mm wire leads) took
+    // the snap-in MAL205659471E3 and RARE3331M2RK35300T the MAL205722331E3 family with no word on
+    // it (ABT #3339 / #3406). Rule: both stated and different -> WARN with a note, demoted
+    // (minor_review through any_warn); one side not stated -> UNVERIFIED with a note, no demotion
+    // and no cap; neither stated -> silent. An SMD side is the mount gate's. A wire-leaded side
+    // against a record the lead-form rule above already reported as stating no axial / radial form
+    // is the same missing fact, so it is not reported twice.
+    if (cat == "capacitor" && opt.check_footprint) {
+        const TerminalForm o_tf = parse_terminal_form(str(original, "terminal_form")),
+                           s_tf = parse_terminal_form(str(cand, "terminal_form"));
+        const bool o_stated = o_tf != TerminalForm::NotStated,
+                   s_stated = s_tf != TerminalForm::NotStated;
+        auto named = [](TerminalForm f) {
+            switch (f) {
+                case TerminalForm::Leaded: return "wire-leaded";
+                case TerminalForm::SnapIn: return "a snap-in part";
+                case TerminalForm::Screw: return "a screw-terminal part";
+                case TerminalForm::NotStated: break;
+            }
+            throw std::logic_error("a terminal form that is not stated has no name");
+        };
+        if (o_stated && s_stated) {
+            params.push_back({{"name", "terminal_form"}, {"verdict", o_tf == s_tf ? PASS : WARN}});
+            if (o_tf != s_tf) {
+                demote();
+                notes.push_back(std::string("terminal form differs: the original is ") +
+                                named(o_tf) + ", the substitute is " + named(s_tf) +
+                                " — different terminals and board holes; check the land pattern in "
+                                "both datasheets");
+            }
+        } else if (o_stated || s_stated) {
+            const TerminalForm stated = o_stated ? o_tf : s_tf;
+            const bool other_smd =
+                mount_class(o_stated ? s_mt : o_mt, o_stated ? s_pkg : o_pkg) == "smd";
+            const bool reported = lead_form_unverified && stated == TerminalForm::Leaded;
+            if (!other_smd && !reported) {
+                params.push_back({{"name", "terminal_form"}, {"verdict", UNVERIFIED}});
+                notes.push_back(std::string("the ") + (o_stated ? "original" : "substitute") +
+                                " is " + named(stated) + "; the " +
+                                (o_stated ? "substitute" : "original") +
+                                "'s record does not state its terminal form — confirm it from the "
+                                "datasheet");
             }
         }
     }

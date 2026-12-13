@@ -604,6 +604,9 @@ void row_io(Ar& ar, CapacitorRow& r) {
     ar.dbl(r.dissipation_factor_frequency);
     ar.dbl(r.height_max);                  // v25 (owner 2026-11-21, C8: stated maximum height)
     ar.dbl(r.lifetime_endurance);          // v26 (ABT #2676: lifetime.lifetimeEndurance, h)
+    uint32_t terminal_form = static_cast<uint32_t>(r.terminal_form);
+    ar.u32(terminal_form);  // NEW FIELD (ABT #3339 / #3406), needs the next format version
+    r.terminal_form = terminal_form_from_u32(terminal_form);
 }
 
 template <class Ar>

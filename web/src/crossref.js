@@ -133,6 +133,9 @@ export const XREF = [
       // (MIL / established reliability). Absent -> null, never a typical value.
       capacitance_min: nz(r.capacitance_min), capacitance_max: nz(r.capacitance_max),
       lead_form: r.lead_form || null,
+      // ABT #3339 / #3406: the terminal form the record states ("leaded" / "snap-in" / "screw",
+      // src/TerminalForm.hpp); null when it states none.
+      terminal_form: r.terminal_form || null,
       qualified_spec: r.qualified_spec || null, qualified_grade: r.qualified_grade || null,
       qualified_failure_rate: r.qualified_failure_rate ?? null,
       // v25 (owner 2026-11-21, C8): the body height's stated maximum (m); null unstated.

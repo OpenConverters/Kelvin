@@ -59,7 +59,8 @@ endif()
 # CMAKE_CONFIGURE_DEPENDS re-runs configure when one of these files is edited, so the
 # digest cannot go stale behind a plain `make`. Deterministic for a given tree (unlike
 # __DATE__/__TIME__), which keeps two builds of the same commit byte-identical.
-set(KELVIN_EXTRACTOR_SOURCES src/Views.cpp src/Views.hpp src/Rows.hpp)
+set(KELVIN_EXTRACTOR_SOURCES src/Views.cpp src/Views.hpp src/Rows.hpp
+    src/TerminalForm.hpp)
 set(_kelvin_extractor_digest "")
 foreach(_f IN LISTS KELVIN_EXTRACTOR_SOURCES)
     file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/${_f}" _h)

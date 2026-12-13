@@ -1921,6 +1921,32 @@ std::optional<CapacitorRow> extract_capacitor(const json& env) {
                 const bool rad = l.find("radial") != std::string::npos;
                 if (ax != rad) r.lead_form = ax ? "axial" : "radial";
             }
+    // The terminal form (ABT #3339 / #3406), from the two slots that state it. The assembly names
+    // snap-in and screw outright; "THT" is a board process that vendors also write for both
+    // (shapeType "Snap-in": 6,084 records, "Screw...": 3,809), so there the shapeType decides, and
+    // a THT body is wire-leaded only when its shape says axial or radial. Two slots naming two
+    // different forms, or an SMT part, leave it NotStated.
+    if (const json* mech = obj_get(*di, "mechanical"))
+        if (const json* shape = obj_get(*mech, "shape")) {
+            auto lower = [&](const char* key) {
+                std::string l = get_str(*shape, key).value_or("");
+                for (auto& c : l) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                return l;
+            };
+            const std::string assembly = lower("assembly"), type = lower("shapeType");
+            const bool snap_shape = type.find("snap") != std::string::npos;
+            const bool screw_shape = type.find("screw") != std::string::npos;
+            const bool lead_shape = type.find("axial") != std::string::npos ||
+                                    type.find("radial") != std::string::npos;
+            if (assembly == "snap-in" && !screw_shape)
+                r.terminal_form = TerminalForm::SnapIn;
+            else if (assembly == "screw type" && !snap_shape)
+                r.terminal_form = TerminalForm::Screw;
+            else if (assembly == "tht" && snap_shape != screw_shape)
+                r.terminal_form = snap_shape ? TerminalForm::SnapIn : TerminalForm::Screw;
+            else if (assembly == "tht" && !snap_shape && lead_shape)
+                r.terminal_form = TerminalForm::Leaded;
+        }
     // The body height's stated MAXIMUM (v25, owner 2026-11-21, C8): read from the same drawing
     // object height_m resolved from (the nested `dimensions`, else `mechanical`), and kept only
     // while height_m is still that field's own height (a diameter rule may have replaced it).

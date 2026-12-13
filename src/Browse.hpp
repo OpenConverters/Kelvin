@@ -578,6 +578,7 @@ inline void scalar_extra_json(const MosfetRow& r, json& o) {
 }
 inline void scalar_extra_json(const CapacitorRow& r, json& o) {
     o["esr_from_curve"] = r.esr_from_curve;  // the ESR / its 100 kHz were read off the curve
+    o["terminal_form"] = terminal_form_token(r.terminal_form);  // "" = not stated (ABT #3339)
 }
 inline void curve_row_json(const MosfetRow& r, json& o) {
     o["ciss_curve"] = slot_json(r.curves->ciss_curve, r.curves->ciss_family);

@@ -4,6 +4,7 @@
 // format), browsed with curves (the row the web receives), turned into the ranker spec the way
 // web/src/crossref.js builds it, and ranked. Any in-test variant of a record says so.
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <string>
 
@@ -15,6 +16,7 @@
 #include "Browse.hpp"
 #include "CrossRef.hpp"
 #include "Index.hpp"
+#include "Views.hpp"
 
 using nlohmann::json;
 
@@ -86,6 +88,7 @@ json capacitor_spec(const json& r) {
     s["capacitance_min"] = num_at(r, "capacitance_min");
     s["capacitance_max"] = num_at(r, "capacitance_max");
     s["lead_form"] = str_or_null(r, "lead_form");
+    s["terminal_form"] = str_or_null(r, "terminal_form");
     s["qualified_spec"] = str_or_null(r, "qualified_spec");
     s["qualified_grade"] = str_or_null(r, "qualified_grade");
     s["qualified_failure_rate"] = raw(r, "qualified_failure_rate");
@@ -240,4 +243,65 @@ TEST_CASE("ABT #3340: a substitute's height the original's record cannot confirm
     CHECK(verdict_of(silent, "height") == "");
     CHECK(c.at("grade") == silent.at("grade"));
     CHECK(c.at("status") == silent.at("status"));
+}
+
+// ABT #3339 / #3406: snap-in cans against a 0.8 mm wire-leaded radial can.
+TEST_CASE("ABT #3339 / #3406: a different stated terminal form is a noted WARN",
+          "[qarlos][crossref][capacitor][w2][qarlos-3339][qarlos-3406]") {
+    const auto rows = capacitor_rows("qarlos_3339_capacitor_terminal_form.ndjson");
+    for (const auto& [o, s] : {std::pair<const char*, const char*>{"RARE3471M1HJ25300T", "MAL205659471E3"},
+                               {"RARE3331M2RK35300T", "MAL205722331E3"}}) {
+        const json os = capacitor_spec(row(rows, o)), ss = capacitor_spec(row(rows, s));
+        REQUIRE(os.at("terminal_form") == "leaded");
+        REQUIRE(ss.at("terminal_form") == "snap-in");
+        const json c = rank_one("capacitor", os, ss);
+        INFO(o << " -> " << s << " " << notes_of(c));
+        CHECK(verdict_of(c, "terminal_form") == "warn");
+        CHECK(has_note(c, "terminal form differs"));
+        CHECK(c.value("grade", "") == "minor_review");
+        // Not stated on one side: unverified and noted.
+        json silent = ss;  // in-test variant: the substitute's terminal form withheld
+        silent["terminal_form"] = nullptr;
+        const json u = rank_one("capacitor", os, silent);
+        CHECK(verdict_of(u, "terminal_form") == "unverified");
+        CHECK(has_note(u, "does not state its terminal form"));
+    }
+    // Two wire-leaded radial cans.
+    const json same = rank_one("capacitor", capacitor_spec(row(rows, "RARE3471M1HJ25300T")),
+                               capacitor_spec(row(rows, "MAL213659471E3")));
+    CHECK(verdict_of(same, "terminal_form") == "pass");
+    CHECK_FALSE(has_note(same, "terminal form"));
+}
+
+// The derivation. The records are the fixture's, each with mechanical.shape rewritten to a pair of
+// values the catalogue holds; in-test variants, not catalogue records.
+TEST_CASE("ABT #3339 / #3406: the terminal form is read from assembly and shapeType together",
+          "[qarlos][extract][capacitor][w2][qarlos-3339][qarlos-3406]") {
+    std::ifstream in(fixture_path("qarlos_3339_capacitor_terminal_form.ndjson"));
+    std::string line;
+    REQUIRE(std::getline(in, line));
+    using kelvin::TerminalForm;
+    const struct {
+        const char *assembly, *shape;
+        TerminalForm want;
+    } kCases[] = {{"THT", "Radial Cylindrical", TerminalForm::Leaded},
+                  {"THT", "Axial", TerminalForm::Leaded},
+                  {"THT", "Snap-in Type", TerminalForm::SnapIn},
+                  {"Snap-In", "Radial Cylindrical", TerminalForm::SnapIn},
+                  {"Screw Type", "Cylindrical", TerminalForm::Screw},
+                  {"THT", "Box", TerminalForm::NotStated},
+                  {"Chassis Mount", "Cylindrical", TerminalForm::NotStated},
+                  {"SMT", "SMD Chip", TerminalForm::NotStated}};
+    for (const auto& k : kCases) {
+        json rec = json::parse(line);
+        json& shape =
+            rec["capacitor"]["manufacturerInfo"]["datasheetInfo"]["mechanical"]["shape"];
+        shape["assembly"] = k.assembly;
+        shape["shapeType"] = k.shape;
+        const auto r = kelvin::extract_capacitor(rec);
+        INFO(k.assembly << " / " << k.shape);
+        REQUIRE(r.has_value());
+        CHECK(r->terminal_form == k.want);
+    }
+    CHECK_THROWS(kelvin::parse_terminal_form("bolt"));
 }
