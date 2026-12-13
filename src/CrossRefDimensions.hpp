@@ -1730,9 +1730,16 @@ inline std::optional<std::string> timing_case_body_code(const std::string& code,
 
 // The EIA imperial chip sizes a MAGNETIC case code can denote, or none when it is not a chip
 // size code. A magnetic's case string is often no size at all ("No Tabs", "Nonstandard",
-// "0805A") and a bare four-digit code may be either system, so only two forms decode:
+// "0805A") and a bare four-digit code may be either system, so only three forms decode:
 //   * "IIII (MMMM Metric)": the record names both systems. It decodes to the imperial code,
 //     unless the metric half resolves to a DIFFERENT imperial code (then nothing decodes);
+//   * "MMMM/IIII" or "IIII/MMMM" (ABT #3452): the same pair written with a slash, Murata's and
+//     Walsin's "1005/0402", Taiyo Yuden's "0402/1005". It decodes to the imperial code only when
+//     the IEC table maps one half to the other, which also says which half is which; any other
+//     pair ("2015/0805", "4040/1515") decodes to nothing. Checked on the catalogue's own bodies
+//     (2026-12-13): "1005/0402" states 1.0-1.1 x 0.5-0.65 mm on all 4,589 records, "0402/01005"
+//     0.4 x 0.2 mm on all 1,389, "0402/1005" 1.0 x 0.5-0.6 mm on all 242, "0603/0201" 0.6 x
+//     0.3 mm on 2,493 of 2,501 (the other 8 state 0.53 x 0.4 mm);
 //   * a bare code in the standard tables, to EVERY reading of it: the imperial chip code it
 //     spells and the imperial code of the metric chip code it spells ("0402" is the imperial
 //     0402 or the metric 0402 = imperial 01005, and nothing says which).
@@ -1740,6 +1747,7 @@ inline std::optional<std::string> timing_case_body_code(const std::string& code,
 inline std::set<std::string> magnetic_chip_case_readings(const std::string& s) {
     static const std::regex pair_metric(R"(^\s*(\d{4,5})\s*\(\s*(\d{4,5})\s*metric\s*\)\s*$)",
                                         std::regex::icase);
+    static const std::regex pair_slash(R"(^\s*(\d{4,6})\s*/\s*(\d{4,6})\s*$)");
     static const std::regex bare(R"(^\s*(\d{4,5})\s*$)");
     std::smatch m;
     std::set<std::string> out;
@@ -1747,6 +1755,12 @@ inline std::set<std::string> magnetic_chip_case_readings(const std::string& s) {
         const auto it = chip_metric_to_imperial().find(m[2].str());
         if (it == chip_metric_to_imperial().end() || it->second == m[1].str())
             out.insert(m[1].str());
+    } else if (std::regex_match(s, m, pair_slash)) {
+        const auto& table = chip_metric_to_imperial();
+        for (const auto& [metric, imperial] :
+             {std::pair{m[1].str(), m[2].str()}, std::pair{m[2].str(), m[1].str()}})
+            if (const auto it = table.find(metric); it != table.end() && it->second == imperial)
+                out.insert(imperial);
     } else if (std::regex_match(s, m, bare)) {
         const std::string code = m[1].str();
         if (dims_detail::chip_imperial().count(code)) out.insert(code);

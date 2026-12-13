@@ -5,6 +5,7 @@
 // tests/fixtures/qarlos_<ticket>_*.ndjson. Each is extracted into a shard, serialised and read back,
 // browsed (the row the web receives), turned into the ranker spec the way web/src/crossref.js builds
 // it, and ranked.
+#include <set>
 #include <string>
 
 #include <catch2/catch_test_macros.hpp>
@@ -353,4 +354,38 @@ TEST_CASE("ABT #3379: a magnetic rejected on an unstated Isat still shows its kn
     CHECK(c.at("status") == "no_substitute");
     CHECK(c.at("grade") == "no_substitute");
     CHECK(c.at("direction") == "unknown");
+}
+
+// ABT #3452: Vanguard WW0805-15RJG records case 0805 and no dimensions; Murata LQW15AN15NG8ZB
+// records "1005/0402". The slash pair was not read, so the footprint came back 'unknown' although
+// no reading of 0805 is an 0402. The existing different-case rule for magnetic codes applies.
+TEST_CASE("ABT #3452: a magnetic's slash-written metric / imperial case code is read",
+          "[qarlos-3452][crossref][magnetic]") {
+    using kelvin::crossref::magnetic_chip_case_readings;
+    using Codes = std::set<std::string>;
+    CHECK(magnetic_chip_case_readings("1005/0402") == Codes{"0402"});
+    CHECK(magnetic_chip_case_readings("0402/1005") == Codes{"0402"});
+    CHECK(magnetic_chip_case_readings("0402/01005") == Codes{"01005"});
+    CHECK(magnetic_chip_case_readings("2015/0805").empty());  // not an IEC pair
+    CHECK(magnetic_chip_case_readings("4040/1515").empty());
+
+    const json rows = magnetic_rows_by_mpn("qarlos_3452_magnetic_slash_case.ndjson");
+    REQUIRE(rows.size() == 2);
+    const json orig = magnetic_spec(rows.at("WW0805-15RJG"));
+    const json sub = magnetic_spec(rows.at("LQW15AN15NG8ZB"));
+    REQUIRE(orig.at("case_code") == "0805");
+    REQUIRE(orig.at("length_m").is_null());
+    REQUIRE(sub.at("case_code") == "1005/0402");
+
+    const json c = rank_in("magnetic", orig, sub);
+    INFO(c.dump(1));
+    CHECK(c.at("footprint") == "different_case");
+    CHECK(verdict_of(c, "footprint") == "warn");
+    CHECK(has_note(c, "0805"));
+    CHECK(c.at("grade") == "minor_review");
+
+    // A bare 0402 may be that same chip: nothing is established, so never a different case.
+    json same = orig;
+    same["case_code"] = "0402";
+    CHECK(rank_in("magnetic", same, sub).at("footprint") != "different_case");
 }
