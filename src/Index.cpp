@@ -257,7 +257,13 @@ constexpr char kCurveMagic[8] = {'K', 'E', 'L', 'V', 'C', 'R', 'V', '\1'};
 // electrical.ambientRatings[].points[]; Alf 2026-12-09), in the same unreleased v29 revision.
 // v29 also carries a BJT's part.dieConfiguration / internalConnection (BjtRow), and reads a
 // dual stored as identical dies[] (Alf 2026-12-09), in the same unreleased v29 revision.
-constexpr uint32_t kFormatVersion = 29;
+// v30 (Qarlos wave 2, 2026-12-13): a resonator's resonant impedance (TimingRow.resonant_impedance;
+// ABT #3426), a board-to-board connector's mated heights (ConnectorRow.mated_heights; CONAS
+// mating.matesWith[].matedHeight; ABT #3284), a capacitor's terminal form and stated qualification
+// (CapacitorRow.terminal_form / qualification; ABT #3339, #3406, #3392) and an IGBT's short-circuit
+// withstand time (IgbtRow.short_circuit_time; SAS igbt.json electrical.shortCircuitTime; ABT #3285).
+// v29 shards are live, so every one must be rebuilt and every engine redeployed together.
+constexpr uint32_t kFormatVersion = 30;
 
 // Identity of the code that produces rows, so a cached shard can be recognised as
 // having been built by a DIFFERENT extractor than the one running now (ABT #426).
