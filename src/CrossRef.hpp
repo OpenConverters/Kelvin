@@ -381,6 +381,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "rth_jc") return {"thermal.thermalResistanceJunctionCase"};
         if (name == "eoff") return {"electrical.turnOffEnergy"};
         if (name == "short_circuit_time") return {"electrical.shortCircuitTime"};
+        if (name == "anti_parallel_diode") return {"part.antiParallelDiode"};  // R7 (ABT #3089)
         if (name == "process") return {"part.technology"};
         return {};
     }
@@ -2749,6 +2750,60 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                    : "the substitute is " + kind(*sd) +
                          "; the original's record does not say whether it is a Darlington — "
                          "confirm from the datasheet");
+        }
+    }
+    // An IGBT's built-in anti-parallel diode (SAS igbt.json part.antiParallelDiode, SAS 89b88be:
+    // a co-packed diode die or the monolithic diode of a reverse-conducting IGBT; rule R7, Alf
+    // 2026-12-15; ABT #2850, #3074, #3089, #3168, #3208, #3261, #3413). IGBT-only parts were
+    // graded drop_in for co-packed IGBT + diode originals with no word (IKW50N65RH5XKSA1 ->
+    // RGS00TS65HRC11): nothing compared the diode. Decided on the row's stated boolean only,
+    // never on an MPN suffix (D, D1, H1, K ...) or a series name (R6):
+    //   * the original has one, the substitute states it has none: FAIL (demoted, fail penalty)
+    //     — the circuit's freewheel / reverse current has no path;
+    //   * the original states none, the substitute has one: PASS with a note (the extra reverse
+    //     conduction path matters where the original blocks reverse current);
+    //   * stated by one record only: UNVERIFIED with a note, status demoted like the #3199
+    //     automotive rule (no penalty, no grade cap);
+    //   * stated by neither: no row.
+    if (cat == "igbt") {
+        auto apd = [](const json& j) -> std::optional<bool> {
+            auto it = j.find("anti_parallel_diode");
+            if (it == j.end() || it->is_null()) return std::nullopt;
+            if (!it->is_boolean())
+                throw std::invalid_argument("cross_reference: '" + str(j, "mpn") +
+                                            "' anti_parallel_diode is not a boolean or null");
+            return it->get<bool>();
+        };
+        auto has = [](bool d) {
+            return std::string(d ? "has a built-in anti-parallel diode"
+                                 : "has no built-in anti-parallel diode");
+        };
+        const auto od = apd(original), sd = apd(cand);
+        if (od && sd) {
+            if (*od && !*sd) {
+                params.push_back({{"name", "anti_parallel_diode"}, {"verdict", FAIL}});
+                demote();
+                penalty += opt.gate_weight * kVerdictFailPenalty;
+                notes.push_back("the original " + has(true) + "; the substitute " + has(false) +
+                                " — the circuit's freewheeling / reverse current has no path "
+                                "through it; not a drop-in without an external diode");
+            } else {
+                params.push_back({{"name", "anti_parallel_diode"}, {"verdict", PASS}});
+                if (!*od && *sd)
+                    notes.push_back("the substitute " + has(true) + "; the original " +
+                                    has(false) +
+                                    " — check the circuit does not rely on the original "
+                                    "blocking reverse collector-emitter current");
+            }
+        } else if (od || sd) {
+            params.push_back({{"name", "anti_parallel_diode"}, {"verdict", UNVERIFIED}});
+            demote();
+            notes.push_back(od ? "the original " + has(*od) +
+                                     "; the substitute's record does not say whether it has "
+                                     "one — confirm from the datasheet before this swap"
+                               : "the substitute " + has(*sd) +
+                                     "; the original's record does not say whether it has "
+                                     "one — confirm both from the datasheets before this swap");
         }
     }
     // Si / SiC / GaN differ in gate-drive requirements — a driver redesign, not

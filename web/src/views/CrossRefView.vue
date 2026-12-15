@@ -131,6 +131,8 @@ function cellValue(r, p) {
   // Categorical columns (contact plating, …) are printed as they are stated: si()
   // would render every one of them "NaN".
   if (p.str) return v || '—'
+  // A stated yes / no flag (an IGBT's built-in diode): '—' when the record states neither.
+  if (p.statedRow) return r?.[p.statedRow] === true ? (v === true ? 'yes' : 'no') : '—'
   // A list of figures (a connector's mated height per counterpart).
   if (p.list) return Array.isArray(v) && v.length ? v.map((x) => si(x, p.unit)).join(' / ') : '—'
   if (p.openRow && r?.[p.openRow] === true) return 'open'
@@ -182,6 +184,7 @@ function sortValue(e, field) {
   const row = rowOf(c)
   if (p.openRow && row?.[p.openRow] === true) return Infinity // stated open: an infinite resistance
   const v = row?.[p.row]
+  if (p.statedRow) return row?.[p.statedRow] === true ? (v === true ? 1 : 0) : null
   if (p.list) return Array.isArray(v) && v.length ? v[0] : null
   return v === '' || v === undefined || Number.isNaN(v) ? null : v
 }

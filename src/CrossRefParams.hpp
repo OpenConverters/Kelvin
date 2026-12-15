@@ -1413,6 +1413,7 @@ inline std::string param_label(const std::string& key) {
         {"architecture", "conversion architecture"},
         {"configuration", "switch / multiplexer configuration"},
         {"darlington", "Darlington / single transistor"},
+        {"anti_parallel_diode", "built-in anti-parallel diode"},  // R7 (ABT #3089)
         {"bias_r1", "built-in base resistor R1"},
         {"bias_r2", "built-in base-emitter resistor R2"},
         {"surge_current", "non-repetitive surge current (IFSM)"},

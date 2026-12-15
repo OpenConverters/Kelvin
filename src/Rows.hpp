@@ -848,6 +848,12 @@ struct IgbtRow : RowBase {
     // is the 25 degC rating alone, ic_continuous). The cross-reference compares Ic at the
     // highest case temperature both records state.
     std::vector<double> ic_points_tc, ic_points_a;
+    // Next format after v30 (rule R7, Alf 2026-12-15; ABT #3089): SAS igbt.json
+    // part.antiParallelDiode (SAS 89b88be), a built-in diode across collector and emitter (a
+    // co-packed die or a reverse-conducting IGBT's monolithic diode). `anti_parallel_diode_stated`
+    // is false when the record states neither: unknown, never "no diode".
+    bool anti_parallel_diode = false;
+    bool anti_parallel_diode_stated = false;
     bool no_thermal() const { return !present(tj_max); }
 };
 

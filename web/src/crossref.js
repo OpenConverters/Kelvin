@@ -553,6 +553,9 @@ export const XREF = [
       vce_sat: nz(r.vce_sat), vce_sat_ic: nz(r.vce_sat_ic), technology: r.technology ?? '',
       rth_jc: nz(r.rth_jc), eoff: nz(r.eoff),
       short_circuit_time: nz(r.short_circuit_time),
+      // Rule R7 (ABT #3089): SAS part.antiParallelDiode as stated; null when the record states
+      // neither (unknown, never read as "no diode").
+      anti_parallel_diode: r.anti_parallel_diode_stated === true ? r.anti_parallel_diode === true : null,
       // Every stated Ic with its case temperature (ABT #3183), raw arrays or null.
       ic_points_tc: r.ic_points_tc ?? null, ic_points_a: r.ic_points_a ?? null,
       // Raw, NOT through nz(): 0 degC would be a stated value. Absent -> null.
@@ -565,6 +568,8 @@ export const XREF = [
       { key: 'rth_jc', label: 'Rth(j-c)', row: 'rth_jc', unit: 'K/W' },
       { key: 'eoff', label: 'Eoff', row: 'eoff', unit: 'J' },
       { key: 'short_circuit_time', label: 'tsc', row: 'short_circuit_time', unit: 's' },
+      // statedRow: the row flag that says the boolean is stated (yes / no), else '—' (R7).
+      { key: 'anti_parallel_diode', label: 'diode', row: 'anti_parallel_diode', statedRow: 'anti_parallel_diode_stated' },
     ],
   },
   {

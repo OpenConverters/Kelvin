@@ -655,6 +655,8 @@ void row_io(Ar& ar, IgbtRow& r) {
     ar.dblvec(r.ic_points_tc);  // v29 (ABT #3183: continuousCollectorCurrent points)
     ar.dblvec(r.ic_points_a);   // v29
     ar.dbl(r.short_circuit_time);  // next format after v29 (ABT #3285)
+    ar.boolean(r.anti_parallel_diode);         // next format after v30 (R7, ABT #3089)
+    ar.boolean(r.anti_parallel_diode_stated);  // next format after v30
 }
 
 template <class Ar>

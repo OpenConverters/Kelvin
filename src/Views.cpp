@@ -2422,6 +2422,14 @@ std::optional<IgbtRow> extract_igbt(const json& env) {
     if (auto eoff = get_num(*refs->elec, "turnOffEnergy"); pos(eoff)) r.eoff = *eoff;
     // Short-circuit withstand time (ABT #3285). Unstated stays NaN: unknown, never 0.
     if (auto tsc = get_num(*refs->elec, "shortCircuitTime"); pos(tsc)) r.short_circuit_time = *tsc;
+    // Built-in anti-parallel diode as stated (rule R7, ABT #3089); an absent flag stays "not
+    // stated", never "no diode".
+    if (const json* d = obj_get(*refs->part, "antiParallelDiode")) {
+        if (!d->is_boolean())
+            throw std::invalid_argument(*mpn + ": igbt part.antiParallelDiode is not a boolean");
+        r.anti_parallel_diode = d->get<bool>();
+        r.anti_parallel_diode_stated = true;
+    }
     r.technology = get_str(*refs->part, "technology").value_or("");
     auto st = get_str(*refs->mi, "status");
     r.is_production = st && *st == "production";
