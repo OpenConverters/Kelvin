@@ -196,3 +196,26 @@ TEST_CASE("ABT #3639: a timing body match with the pad count on one record only 
     INFO(d.dump(1));
     CHECK(d.at("footprint") == "different_case");
 }
+
+// ABT #2857: Samtec TW-32-09-F-S-235-090 is rated 350 V; TE 6600330-9's record states no rated
+// voltage. The voltage row was UNVERIFIED with no note, and the swap read 'upgrade' off the 10.8x
+// current. Rule R1: one side unstated is unverified with a note; R4: a direction drawn while a
+// primary rating went unweighed reads 'unknown'.
+TEST_CASE("ABT #2857: a connector's rated voltage stated by the original only is noted and blinds "
+          "the direction",
+          "[qarlos-2857][crossref][connector]") {
+    const json rows = connector_rows_by_mpn("qarlos_2857_connector_voltage.ndjson");
+    REQUIRE(rows.size() == 2);
+    const json orig = connector_spec(rows.at("TW-32-09-F-S-235-090"));
+    const json sub = connector_spec(rows.at("6600330-9"));
+    REQUIRE(orig.at("rated_voltage_V") == 350.0);
+    REQUIRE(sub.at("rated_voltage_V").is_null());
+
+    const json c = rank_in("connector", orig, sub);
+    INFO(c.dump(1));
+    CHECK(verdict_of(c, "rated_voltage_V") == "unverified");
+    CHECK(has_note(c, "350 V"));
+    CHECK(c.at("direction") == "unknown");
+    CHECK(c.at("status") != "recommended");
+    CHECK(c.at("grade") != "drop_in");
+}

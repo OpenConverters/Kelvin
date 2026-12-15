@@ -1929,6 +1929,13 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // the same rule as the accuracy above — note only, grade untouched, 'upgrade' / 'equivalent'
     // -> 'unknown' (XLL736408.000000I came back 'equivalent' for the 125 fs AX7DAF1-408.0000T).
     bool timing_jitter_unweighed = false;
+    // A connector's rated voltage the ORIGINAL states and the substitute's record does not (ABT
+    // #2857: Samtec TW-32-09-F-S-235-090, 350 V, took TE 6600330-9, no voltage on record, as
+    // 'upgrade' with no word on the voltage). R1: UNVERIFIED with a note naming the original's
+    // rating; R4: 'upgrade' / 'equivalent' would claim the substitute is not behind on a primary
+    // rating never weighed, so either reads 'unknown'. No new cap (the one-sided rated voltage
+    // keeps the cap it has, none: see the grade table).
+    bool connector_voltage_unweighed = false;
     // The same rule for a ceramic resonator's resonant impedance (ABT #3426).
     bool timing_impedance_unweighed = false;
     // A crystal's load capacitance stated by one record only (ABT #2656). CL is one of the
@@ -4937,6 +4944,20 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                               "datasheets",
                               *s_j * 1e15);
                 notes.push_back(buf);
+            }
+        }
+        if (cat == "connector" && spec.key == "rated_voltage_V" && verdict == UNVERIFIED) {
+            const auto o_v = num(original, "rated_voltage_V"), s_v = num(cand, "rated_voltage_V");
+            if (o_v && !s_v) {
+                char buf[320];
+                std::snprintf(buf, sizeof buf,
+                              "the original is rated %g V; the substitute's record states no "
+                              "rated voltage — whether it withstands the original's working "
+                              "voltage is unknown; confirm its rating from the datasheet before "
+                              "this swap",
+                              *o_v);
+                notes.push_back(buf);
+                connector_voltage_unweighed = true;
             }
         }
         if (cat == "diode" && spec.key == "vz_tolerance_pct") {
@@ -11072,6 +11093,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     out["direction"] = (cand_retracted || ((direction_blind || field_retraction_blind || orig_retracted_blind || isat_basis_blind || surge_blind ||
                                             current_basis_blind || !magnetic_unweighed.empty() ||
                                             magnetic_rated_absent || timing_accuracy_unweighed || timing_jitter_unweighed ||
+                                            connector_voltage_unweighed ||
                                             timing_impedance_unweighed ||
                                             crystal_cl_unverified || capacitor_life_unweighed ||
                                             dielectric_order_unknown ||
