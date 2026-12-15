@@ -8703,6 +8703,18 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                 "drop-in");
             }
         }
+        // ABT #3639: two timing records shown to be the same BODY (same_timing_body below) whose
+        // pad count is stated by ONE of them only. A 2016 or 3225 crystal body is built with two
+        // pads and with four, so the body alone does not establish the land: Suntsu
+        // SXT2148BA27-16.000M (a stated 2.0 x 1.6 mm body, no case string, no pad count) took
+        // Abracon ABM11AAIG-16.000MHz-2Z-T3 ("2016 2-SMD") as footprint 'fits' / drop_in while
+        // its own note said the pad layout was not established. Rule R1: one side unstated is
+        // UNVERIFIED with a note, capped like any unverified land (applied after the body
+        // compare, where a 'fits' is turned into 'unknown'). Neither side stating a count is
+        // not this rule (missing on both sides, owner 2026-11-12); both stating it and
+        // different is ABT #2680's different case.
+        std::optional<int> timing_pads_one_sided_o, timing_pads_one_sided_s;
+        bool timing_pads_unverified = false;
         if (!out.contains("footprint") && !pitches_decide) {
             const std::string oc = str(original, "case_code"), sc = str(cand, "case_code");
             const bool magnetic_case = cat == "magnetic" || cat == "chipBead";
@@ -8927,6 +8939,11 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                 " — different land pattern; a substitute to re-lay-out, not a "
                                 "drop-in (verify pads/pinout)");
             } else if (!magnetic_case && same_timing_body && case_ids.first != case_ids.second) {
+                if (o_pads.has_value() != s_pads.has_value()) {
+                    timing_pads_unverified = true;
+                    timing_pads_one_sided_o = o_pads;
+                    timing_pads_one_sided_s = s_pads;
+                }
                 if (dims_named_side.empty())
                     notes.push_back("both records name the " + *o_body + " body ('" + oc +
                                     "' / '" + sc + "') in different notation — the same body "
@@ -9465,6 +9482,23 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                             ", substitute: " + pitch_said(s_lp) +
                             "); footprint fit is UNVERIFIED, confirm the hole pattern from the "
                             "datasheet");
+        }
+        // ABT #3639 (see timing_pads_unverified above): the same body, the pad count on one
+        // record only. A 'fits' read off the body is UNVERIFIED, capped like any unverified land.
+        if (timing_pads_unverified && out.value("footprint", "") == "fits") {
+            out["footprint"] = "unknown";
+            for (auto& p : params)
+                if (p.value("name", "") == "footprint") p["verdict"] = UNVERIFIED;
+            demote();
+            penalty += opt.footprint_weight * kUnknownDimPenalty;
+            auto pads_said = [](const std::optional<int>& n) {
+                return n ? std::to_string(*n) + " pads" : std::string("not stated");
+            };
+            notes.push_back("the bodies are the same size, but the pad count is on record for one "
+                            "side only (original: " + pads_said(timing_pads_one_sided_o) +
+                            ", substitute: " + pads_said(timing_pads_one_sided_s) +
+                            ") — the same body is made with two pads and with four; footprint fit "
+                            "is UNVERIFIED, confirm the pads from the datasheet");
         }
         // ── footprint area ratio (owner 2026-11-21, C5) ─────────────────────────
         // A footprint WARN (a different case, a smaller body, one case size larger, a crossed
