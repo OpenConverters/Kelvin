@@ -5246,6 +5246,15 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // as an ADC's is: a record without it says nothing. But what IS stated is disclosed when the
     // other record does not state the same (ABT #3391: zero-drift OPA2188-Q1 for AD706, no
     // word). Note only: no row, no demotion, no cap.
+    // Except a fully differential amplifier (ABT #3649: ADA4941-1, architecture
+    // fullyDifferential, ranked first for TLE2071A, whose record states no architecture): it has
+    // a differential output pair and an output common-mode input, a different pin function and
+    // circuit, not a characteristic of the same device. Stated as fullyDifferential by one record
+    // only (the other states none, or another architecture, which does not say whether its
+    // output is single-ended; R4), it is an UNVERIFIED 'architecture' row (R1), noted, capped below
+    // drop_in like an ADC's architecture stated by one side, and the direction reads 'unknown':
+    // the parts were never shown to be the same kind of amplifier. Both fullyDifferential: no row.
+    bool analog_fda_one_sided = false;
     if (cat == "analog" && str(original, "subtype") == "operationalAmplifier") {
         auto label = [](const std::string& a) {
             return a == "zeroDrift" ? std::string("zero-drift")
@@ -5253,7 +5262,17 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                             : a;
         };
         const std::string o_a = str(original, "architecture"), s_a = str(cand, "architecture");
-        if (o_a != s_a)
+        analog_fda_one_sided = (o_a == "fullyDifferential") != (s_a == "fullyDifferential");
+        if (analog_fda_one_sided) {
+            params.push_back({{"name", "architecture"}, {"verdict", UNVERIFIED}});
+            analog_architecture_unverified = true;
+            notes.push_back(std::string(o_a == "fullyDifferential" ? "the original" : "the substitute") +
+                            " is stated a fully differential amplifier (differential output pair, "
+                            "output common-mode pin); the " +
+                            (o_a == "fullyDifferential" ? "substitute's" : "original's") +
+                            " record does not state one — a different output stage and pinout "
+                            "unless both are; confirm from the datasheets");
+        } else if (o_a != s_a)
             notes.push_back(
                 (o_a.empty() ? "the substitute's record states a " + label(s_a) +
                                    " amplifier; the original's states no architecture"
@@ -10914,6 +10933,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                             dielectric_order_unknown ||
                                             analog_electricals_unweighed ||
                                             analog_speed_unweighed || diode_trr_unweighed || bjt_power_unweighed ||
+                                            // A fully differential amplifier on one record only
+                                            // (ABT #3649): not shown to be the same kind of part.
+                                            analog_fda_one_sided ||
                                             // A supply range on one record only (ABT #3347): a
                                             // part that may not run on the rail is not shown to
                                             // be level or ahead (HMC674LC3C for TL391B-Q1).

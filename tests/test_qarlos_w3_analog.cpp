@@ -181,3 +181,37 @@ TEST_CASE("ABT #3638: a supply window that meets the original's at one voltage o
         CHECK(!has_note(*c, "one voltage only"));
     }
 }
+
+// ABT #3649 (item 3649.6). ADA4941-1 states architecture fullyDifferential, TLE2071A none: a fully
+// differential amplifier (differential output pair, output common-mode pin) stated by one record
+// only is an UNVERIFIED 'architecture' row, capped below drop_in, and the direction is 'unknown'.
+// AD8476 (fullyDifferential) as the original: NCS20071XV53T2G was recommended / minor_review and
+// LM8261 minor_review / 'upgrade'. A zero-drift architecture stays note-only (ABT #3391, its own
+// test).
+TEST_CASE("ABT #3649: a fully differential amplifier stated by one record only is unverified",
+          "[qarlos-3649][crossref][analog]") {
+    const json r = rows("qarlos_3649_fully_differential.ndjson");
+    REQUIRE(r.at("ADA4941-1").value("architecture", "") == "fullyDifferential");
+    REQUIRE(r.at("AD8476").value("architecture", "") == "fullyDifferential");
+    REQUIRE(r.at("TLE2071A").value("architecture", "") == "");
+    {
+        const json x = xref(r, "TLE2071A", {"ADA4941-1"});
+        const json* c = cand(x, "ADA4941-1");
+        REQUIRE(c != nullptr);
+        INFO(c->dump(1));
+        CHECK(verdict_of(*c, "architecture") == "unverified");
+        CHECK(has_note(*c, "fully differential"));
+    }
+    const json x = xref(r, "AD8476", {"NCS20071XV53T2G", "LM8261"});
+    for (const char* m : {"NCS20071XV53T2G", "LM8261"}) {
+        REQUIRE(r.at(m).value("architecture", "") == "");
+        const json* c = cand(x, m);
+        REQUIRE(c != nullptr);
+        INFO(c->dump(1));
+        CHECK(verdict_of(*c, "architecture") == "unverified");
+        CHECK(c->value("status", "") == "partial");
+        CHECK(c->value("grade", "") != "drop_in");
+        CHECK(c->value("direction", "") == "unknown");
+        CHECK(has_note(*c, "fully differential"));
+    }
+}
