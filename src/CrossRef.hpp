@@ -9759,6 +9759,53 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                 }
             }
         }
+        // ── |Vgs(th)| max: the substitute states one, the original does not ──────────
+        // (ABT #3637: BSZ0703LS states only a TYPICAL Vgs(th) of 1.7 V. NVMYS4D6N06CTWG (max
+        // 4 V) and SUP90N06-6m0P (max 4.5 V) came back with vgs_threshold_max 'unverified' and
+        // no word; SiSS76LDN (max 1.6 V) and, for IPD100N06S4-03 (typical 3 V), NTD5C632NLT4G
+        // (max 2.1 V) likewise, their lower threshold unmentioned.) The mirror of the rule above:
+        //   * the substitute's guaranteed MAXIMUM is below the original's stated TYPICAL ->
+        //     below the original's maximum too (max >= typ), an ESTABLISHED lower threshold:
+        //     PASS, with the lower-threshold note the both-stated case gives (ABT #2816);
+        //   * otherwise -> UNVERIFIED with a note (lead rule R1) naming what each record states.
+        //     A maximum above the original's typical proves nothing against the original's
+        //     unstated maximum; the typical is never read AS the maximum. Secondary axis
+        //     (owner, 2026-11-09): no demotion, no cap, no penalty, direction untouched.
+        if (!o_th && s_th) {
+            const auto o_typ = num(original, "vgs_threshold_typ");
+            for (auto& p : params) {
+                if (p.value("name", "") != "vgs_threshold_max") continue;
+                if (o_typ && *s_th < *o_typ - 1e-9) {
+                    p["verdict"] = PASS;
+                    notes.push_back(
+                        "lower gate threshold than the original: the substitute's Vgs(th) is at "
+                        "most " + volts(*s_th) + " V, below the original's TYPICAL " +
+                        volts(*o_typ) +
+                        " V (its record states no maximum) — it enhances at the original's "
+                        "drive, but has less off-state noise margin and turns on more easily "
+                        "from a drain dv/dt (Miller turn-on); check the gate's off-state hold, "
+                        "gate resistors and dead time");
+                } else {
+                    p["verdict"] = UNVERIFIED;
+                    std::string note = "the substitute's gate threshold is at most " +
+                                       volts(*s_th) + " V; the original's record states ";
+                    note += o_typ ? "only a typical Vgs(th) of " + volts(*o_typ) +
+                                        " V, no maximum"
+                                  : std::string("no gate threshold");
+                    note += ", so Vgs(th) is UNVERIFIED";
+                    // What the two records DO tie the substitute's enhancement to: its Rds(on)
+                    // guaranteed at a Vgs no higher than the one the original's is specified at.
+                    // The circuit's actual drive is in neither record (R4).
+                    if (o_rv && s_rv && *s_rv <= *o_rv + 1e-9 && *s_th < *s_rv)
+                        note += " — its Rds(on) is a guaranteed value at Vgs = " + volts(*s_rv) +
+                                " V, so it enhances at a drive of that level; at a lower "
+                                "(logic-level) drive its enhancement is not established";
+                    note += " — confirm the substitute enhances at the original's gate drive "
+                            "from its datasheet";
+                    notes.push_back(note);
+                }
+            }
+        }
         // A higher maximum inside the 1.25x band the gate_drive check below leaves alone is
         // still a downgrade for a logic-level drive (less overdrive at the same Vgs). The
         // table verdict already WARNs it; it was silent.
@@ -9816,11 +9863,20 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                         " V Rds(on) condition expect slower turn-on and a Miller plateau "
                         "sitting higher — check the gate-drive timing";
             } else if (enhances_at_drive) {
+                // R4 (ABT #3637: STB60NF06LT4, Vgs(th) max 2.5 V, Rds(on) stated at 10 V only,
+                // -> IPB029N06NF2S, max 3.3 V): the records state the Vgs each Rds(on) is
+                // specified at, not the circuit's drive. "the original's own 10 V drive" told a
+                // logic-level design it was covered; the note now says what the records support
+                // and names the lower drive the original's threshold allows. Verdict unchanged.
                 note += "its Rds(on) is a guaranteed value at Vgs = " + volts(*s_rv) +
-                        " V, which the original's own " + volts(*o_rv) +
-                        " V drive reaches, so it does fully enhance there; expect slower "
-                        "turn-on and a Miller plateau sitting higher — check the gate-drive "
-                        "timing and the switching loss it buys";
+                        " V, at or below the " + volts(*o_rv) +
+                        " V the original's Rds(on) is specified at, so it does fully enhance at "
+                        "a drive of that level; the records do not state the circuit's drive, "
+                        "and the original's threshold (at most " + volts(*o_th) +
+                        " V) also allows a lower one, at which the substitute's enhancement is "
+                        "not established — confirm the drive voltage; expect slower turn-on and "
+                        "a Miller plateau sitting higher — check the gate-drive timing and the "
+                        "switching loss it buys";
             } else if (o_rv && *s_th >= *o_rv) {
                 note += "its threshold reaches the " + volts(*o_rv) +
                         " V drive the original's Rds(on) is specified at — it may not "
@@ -9900,6 +9956,21 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                             " V; the substitute's record states none, so it could not be "
                             "checked against the existing gate drive — confirm it from the "
                             "datasheet");
+        } else if (!o_gm && s_gm) {
+            // The mirror (lead rule R1; ABT #3637: SiSS76LDN, rated 12 V, ranked first for
+            // BSZ0703LS, whose record states no rating, with no row and no word). A drive above
+            // the rating is the FAIL above; anything else is UNVERIFIED with a note naming the
+            // rating, no demotion, no cap (a secondary axis stated on one side, owner
+            // 2026-11-09). The Vgs the original's Rds(on) is specified at is quoted only as what
+            // the record states, not as the circuit's drive (R4).
+            params.push_back({{"name", "vgs_max"}, {"verdict", UNVERIFIED}});
+            notes.push_back("the substitute's maximum gate-source voltage is " + volts(*s_gm) +
+                            " V; the original's record states none" +
+                            (o_rv ? " (its Rds(on) is specified at Vgs = " + volts(*o_rv) + " V)"
+                                  : std::string()) +
+                            ", so it could not be checked against the existing gate drive — "
+                            "confirm the drive, including its overshoot, stays within " +
+                            volts(*s_gm) + " V");
         }
     }
 
