@@ -172,6 +172,7 @@ if (KELVIN_BUILD_TESTS AND NOT EMSCRIPTEN AND KELVIN_TOP)
         tests/test_qarlos_r40_bjt_igbt.cpp
         tests/test_qarlos_r40_analog.cpp
         tests/test_qarlos_w2_analog.cpp
+        tests/test_qarlos_w3_analog.cpp
         tests/test_qarlos_r40_igbt.cpp
         tests/test_dropfix_ambient_dies.cpp
         tests/test_qarlos_w2_mosfet_diode.cpp

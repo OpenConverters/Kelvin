@@ -2883,6 +2883,28 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // The supply range among them (ABT #3347): the direction is then unproven too, see
     // out["direction"].
     bool analog_supply_unverified = false;
+    // ABT #3638: an analog supply window that meets the original's at ONE end only. MCP6284
+    // (2.2-6 V) was ranked top for LF347DT (at least 6 V, no maximum stated): the windows touch
+    // at 6 V, so neither the "apart" rejection (strict) nor the "uncovered" note fired, and the
+    // supply_max_V row read UNVERIFIED (the original states no maximum). Both records state the
+    // two ends that meet: the substitute runs only on a rail at exactly that voltage, with no
+    // margin to its own limit, so the row for the substitute's touching end is a FAIL (a primary
+    // limit, R1), not a rejection (touching ends still overlap, owner 2026-12-05, ABT #2963).
+    // An original stated at one voltage (both ends equal) is covered by that point and is not
+    // this case.
+    enum class SupplyTouch { None, SubstituteMaxAtOriginalMin, SubstituteMinAtOriginalMax };
+    const SupplyTouch analog_supply_touch = [&] {
+        if (cat != "analog") return SupplyTouch::None;
+        const auto o_lo = num(original, "supply_min_V"), o_hi = num(original, "supply_max_V"),
+                   s_lo = num(cand, "supply_min_V"), s_hi = num(cand, "supply_max_V");
+        const bool o_single = o_lo && o_hi && same_stated_value(*o_lo, *o_hi);
+        if (o_single) return SupplyTouch::None;
+        if (s_hi && o_lo && same_stated_value(*s_hi, *o_lo))
+            return SupplyTouch::SubstituteMaxAtOriginalMin;
+        if (s_lo && o_hi && same_stated_value(*s_lo, *o_hi))
+            return SupplyTouch::SubstituteMinAtOriginalMax;
+        return SupplyTouch::None;
+    }();
     std::vector<std::string> analog_primary_noted;
     // An instrumentation amplifier's gain range not covered (owner 2026-11-21, B5): one note
     // for the two rows.
@@ -4103,8 +4125,15 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         const bool bead_z_row =
             spec.key == "impedance_100mhz" && bead_z_band != BeadZBand::NotApplied;
         const bool hfe_gap_row = spec.key == "hfe_min" && hfe_gap != HfeGap::None;
+        // ABT #3638: the substitute's end that only touches the original's window.
+        const bool supply_touch_row =
+            (analog_supply_touch == SupplyTouch::SubstituteMaxAtOriginalMin &&
+             spec.key == "supply_max_V") ||
+            (analog_supply_touch == SupplyTouch::SubstituteMinAtOriginalMax &&
+             spec.key == "supply_min_V");
         const ParamOutcome outcome =
-            iso_duration_differs  ? ParamOutcome(UNVERIFIED)
+            supply_touch_row      ? ParamOutcome(FAIL)
+            : iso_duration_differs ? ParamOutcome(UNVERIFIED)
             : bead_z_row          ? ParamOutcome(bead_z_band == BeadZBand::Far ? WARN : PASS)
             : pin_field           ? ParamOutcome(connector_pitch.verdict)
             : curve_ov != curve_override.end() ? curve_ov->second.outcome
@@ -6793,9 +6822,22 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     if (cat == "analog") {
         const auto o_lo = num(original, "supply_min_V"), o_hi = num(original, "supply_max_V"),
                    s_lo = num(cand, "supply_min_V"), s_hi = num(cand, "supply_max_V");
-        const bool apart = (s_hi && o_lo && *s_hi < *o_lo) || (s_lo && o_hi && *s_lo > *o_hi);
+        // Ends equal within the representation epsilon touch (ABT #3638), they are not apart.
+        const bool apart = analog_supply_touch == SupplyTouch::None &&
+                           ((s_hi && o_lo && *s_hi < *o_lo) || (s_lo && o_hi && *s_lo > *o_hi));
         const bool uncovered = (s_lo && o_lo && *s_lo > *o_lo) || (s_hi && o_hi && *s_hi < *o_hi);
-        if (apart || uncovered)
+        // ABT #3638: the windows meet at one voltage only (the FAIL row is the table loop's).
+        if (analog_supply_touch != SupplyTouch::None) {
+            const bool at_min = analog_supply_touch == SupplyTouch::SubstituteMaxAtOriginalMin;
+            notes.push_back(
+                "supply window meets the original's at one voltage only: the original runs from " +
+                supply_range(original) + ", the substitute from " + supply_range(cand) + " — the " +
+                (at_min ? "substitute's maximum supply is the original's minimum"
+                        : "substitute's minimum supply is the original's maximum") +
+                ", " + volts(at_min ? *s_hi : *s_lo) +
+                " V, so it runs only if the design's rail is exactly that voltage, with no margin "
+                "to the substitute's own limit");
+        } else if (apart || uncovered)
             notes.push_back(std::string(apart ? "supply window does not overlap the original's"
                                               : "supply window does not cover the original's") +
                             ": the original runs from " + supply_range(original) +
