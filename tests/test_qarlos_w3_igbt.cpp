@@ -186,3 +186,67 @@ TEST_CASE("Rule R7: an IGBT's built-in anti-parallel diode is compared as the re
         CHECK_FALSE(has_note(same, "anti-parallel diode"));
     }
 }
+
+// ABT #3648 (items .4 / .5 / .6, Qarlos rounds 45-47): Infineon modules whose records state Ic
+// only at a hot case (DF1000R17IE4BOSA1 1000 A at Tc = 100 degC, FD900R12IP4DVBOSA1 900 A at 100
+// degC, FF150R12ME3GBOSA1 150 A at 80 degC) were told "the substitute's record states none" and
+// the ic row left UNVERIFIED against originals of 120, 50 and 70 A at 25 degC. A continuous rating
+// falls as the case heats, so the hot rating is a floor on the 25 degC one.
+TEST_CASE("ABT #3648: an IGBT Ic stated only at a hotter case is a floor on its 25 degC rating",
+          "[qarlos-3648][crossref][igbt][ic]") {
+    const char* file = "qarlos_3648_igbt_hot_case_ic.ndjson";
+    const json rs = rows(file, 6);
+    // Premise: the modules state hot points only, the originals a bare 25 degC number.
+    REQUIRE(rs.at("DF1000R17IE4BOSA1").at("ic_continuous").is_null());
+    REQUIRE(rs.at("DF1000R17IE4BOSA1").at("ic_points_tc") == json::array({100.0}));
+    REQUIRE(rs.at("FF150R12ME3GBOSA1").at("ic_points_tc") == json::array({80.0}));
+    REQUIRE(rs.at("APTGF50DDA120T3G").at("ic_continuous") == 70.0);
+
+    // The three reported pairs: the floor covers the original's 25 degC rating -> PASS.
+    for (const auto& [o, s] : {std::pair{"IXYN50N170CV1", "DF1000R17IE4BOSA1"},
+                               std::pair{"NP100T12P2T3Z", "FD900R12IP4DVBOSA1"},
+                               std::pair{"APTGF50DDA120T3G", "FF150R12ME3GBOSA1"}}) {
+        const json c = rank(rs, o, s);
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "ic") == "pass");
+        CHECK(has_note(c, "only at a hotter case"));
+        CHECK_FALSE(has_note(c, "the substitute's record states none"));
+        CHECK_FALSE(has_note(c, "so Ic is compared at 25 degC only"));
+    }
+    // The other way round: the original's hot floor (150 A at 80 degC) is above the substitute's
+    // 70 A at 25 degC -> a proven shortfall.
+    {
+        const json c = rank(rs, "FF150R12ME3GBOSA1", "APTGF50DDA120T3G");
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "ic") == "fail");
+        CHECK(has_note(c, "the original states its continuous collector current (Ic) only at a "
+                          "hotter case"));
+        CHECK(c.at("grade") != "drop_in");
+    }
+    // A floor that does not settle it (in-test copies: FF150R12ME3GBOSA1 with its Ic point
+    // rewritten to 40 A at 80 degC; APTGF50DDA120T3G with its Ic rewritten to 200 A): UNVERIFIED,
+    // the note names the hot rating instead of "states none".
+    {
+        const json p = rows(file, 6,
+                            {{"FF150R12ME3GBOSA1",
+                              {{"electrical",
+                                {{"continuousCollectorCurrent",
+                                  json::array({{{"value", 40.0}, {"temperature", 80.0}}})}}}}}});
+        const json c = rank(p, "APTGF50DDA120T3G", "FF150R12ME3GBOSA1");
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "ic") == "unverified");
+        CHECK(has_note(c, "the substitute states one only at a hotter case, 40 A at Tc = 80 degC"));
+        CHECK_FALSE(has_note(c, "the substitute's record states none"));
+        CHECK(c.at("grade") != "drop_in");
+    }
+    {
+        const json p = rows(file, 6,
+                            {{"APTGF50DDA120T3G",
+                              {{"electrical", {{"continuousCollectorCurrent", 200.0}}}}}});
+        const json c = rank(p, "FF150R12ME3GBOSA1", "APTGF50DDA120T3G");
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "ic") == "unverified");
+        CHECK(has_note(c, "the original states one only at a hotter case, 150 A at Tc = 80 degC"));
+        CHECK_FALSE(has_note(c, "the original's record states none"));
+    }
+}

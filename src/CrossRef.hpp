@@ -7713,6 +7713,15 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         // passed for AIKW75N60CT (75 A at 100 degC) on the 25 degC figures alone. When no hot
         // (> 25 degC) temperature is common, the 25 degC comparison stands and a note names
         // the hot rating the other record cannot be held to.
+        // A record that states Ic ONLY at a hotter case temperature (ABT #3648: modules rated
+        // 1000 A at Tc = 100 degC, no 25 degC point) has no 25 degC figure, and the one-sided
+        // rule below said its "record states none". A continuous rating falls as the case
+        // heats, so a hot rating is a FLOOR on the same part's 25 degC rating: it settles the
+        // comparison when the floor already covers the other side (a substitute's floor at or
+        // above the original's 25 degC rating passes; an original's floor above the
+        // substitute's 25 degC rating is a proven shortfall, scored against that floor) and
+        // is named, not called "none", when it does not (`igbt_ic_floor_note`).
+        std::string igbt_ic_floor_note;
         if (cat == "igbt" && std::string(r.key) == "ic") {
             const auto op = igbt_ic_points(original), sp = igbt_ic_points(cand);
             std::optional<double> common_tc;
@@ -7744,8 +7753,67 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                         break;  // the hottest one names the gap
                     }
                 };
-                hot(op, "the original", "the substitute's");
-                hot(sp, "the substitute", "the original's");
+                // Only a side that states its 25 degC rating is "compared at 25 degC"; a
+                // hot-only side is handled by its floor below (ABT #3648).
+                if (o) hot(op, "the original", "the substitute's");
+                if (s) hot(sp, "the substitute", "the original's");
+                // The largest rating stated at a hot (> 25 degC) case: the 25 degC floor.
+                auto floor25 = [](const std::map<double, double>& pts) {
+                    std::optional<std::pair<double, double>> f;  // {Tc, A}
+                    for (const auto& [tc, a] : pts)
+                        if (tc > 25.0 && (!f || a > f->second)) f = std::make_pair(tc, a);
+                    return f;
+                };
+                char b[480];
+                if (o && !s) {
+                    if (const auto f = floor25(sp)) {
+                        if (f->second >= *o) {
+                            s = f->second;
+                            std::snprintf(b, sizeof b,
+                                          "the substitute states its continuous collector "
+                                          "current (Ic) only at a hotter case: %g A at Tc = %g "
+                                          "degC; a continuous rating falls as the case heats, so "
+                                          "at 25 degC it carries at least that, at or above the "
+                                          "original's %g A",
+                                          f->second, f->first, *o);
+                            notes.push_back(b);
+                        } else {
+                            std::snprintf(b, sizeof b,
+                                          "the original states a continuous collector current "
+                                          "(Ic) of %g A at 25 degC; the substitute states one "
+                                          "only at a hotter case, %g A at Tc = %g degC — its 25 "
+                                          "degC rating is at least that, but whether it reaches "
+                                          "the original's is unknown; confirm it from the "
+                                          "datasheet before this swap",
+                                          *o, f->second, f->first);
+                            igbt_ic_floor_note = b;
+                        }
+                    }
+                } else if (!o && s) {
+                    if (const auto f = floor25(op)) {
+                        if (*s < f->second) {
+                            o = f->second;
+                            std::snprintf(b, sizeof b,
+                                          "the original states its continuous collector current "
+                                          "(Ic) only at a hotter case: %g A at Tc = %g degC; a "
+                                          "continuous rating falls as the case heats, so at 25 "
+                                          "degC it carries at least that — the substitute's %g A "
+                                          "at 25 degC is below it",
+                                          f->second, f->first, *s);
+                            notes.push_back(b);
+                        } else {
+                            std::snprintf(b, sizeof b,
+                                          "the substitute states a continuous collector current "
+                                          "(Ic) of %g A at 25 degC; the original states one only "
+                                          "at a hotter case, %g A at Tc = %g degC — its 25 degC "
+                                          "rating is at least that and may exceed the "
+                                          "substitute's; confirm the original's 25 degC rating "
+                                          "from its datasheet before this swap",
+                                          *s, f->second, f->first);
+                            igbt_ic_floor_note = b;
+                        }
+                    }
+                }
             }
         }
         // A MOSFET whose record rates its drain current only at an AMBIENT temperature (Alf
@@ -7869,6 +7937,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                         break;
                     }
             }
+            if (!igbt_ic_floor_note.empty())
+                notes.push_back(igbt_ic_floor_note);  // names the hot-only rating (ABT #3648)
+            else
             notes.push_back(o ? std::string("the original states a ") + what + " of " + b +
                                     "; the substitute's record states none" + ambient +
                                     " — whether it "
