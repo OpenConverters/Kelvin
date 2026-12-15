@@ -152,6 +152,14 @@ inline std::string cap_family_conflict(CapFamily o, CapFamily s) {
 // differ only in tolerance — both are real regressions that a string equality
 // check calls "different" without saying how, and a rank table calls "worse"
 // without saying on which axis.
+// MIL-PRF-39014 / MIL-PRF-55681 characteristic BX: its temperature range, and the capacitance
+// change it permits with rated DC voltage applied (+15/-25 %, positive percentages), which no
+// EIA class-2 code states (CrossRef.hpp, the dc_bias_change row, ABT #3648).
+inline constexpr double kBxTempMinC = -55.0;
+inline constexpr double kBxTempMaxC = 125.0;
+inline constexpr double kBxBiasRisePct = 15.0;
+inline constexpr double kBxBiasFallPct = 25.0;
+
 struct DielectricEnvelope {
     double temp_min_c = 0;
     double temp_max_c = 0;

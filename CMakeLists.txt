@@ -179,7 +179,9 @@ if (KELVIN_BUILD_TESTS AND NOT EMSCRIPTEN AND KELVIN_TOP)
         tests/test_qarlos_w2_passives.cpp
         tests/test_qarlos_w2_bjt_igbt.cpp
         tests/test_qarlos_w3_igbt.cpp
-        tests/test_qarlos_w3_mosfet-diode.cpp)
+        tests/test_qarlos_w3_mosfet-diode.cpp
+        tests/test_qarlos_w3_passives.cpp
+        tests/test_qarlos_w2_bjt_igbt.cpp)
     target_compile_definitions(test_kelvin PRIVATE
         KELVIN_TEST_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
     target_link_libraries(test_kelvin PRIVATE kelvin Catch2::Catch2WithMain)

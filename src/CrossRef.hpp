@@ -3131,8 +3131,67 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // 2026-11-13, Z3: it is also demoted and capped at minor_review, as the ripple FREQUENCY
     // basis rule above is (it was note-only, the Cj / Coss treatment). The original stating no
     // temperature -> compared as stated. No conversion between temperatures is attempted.
+    //
+    // A SHORTFALL the stated numbers already prove (ABT #3648, Qarlos r45-47 seed 42358928) is
+    // not "not comparable": a capacitor's permitted ripple current falls as its ambient rises
+    // (the ripple heating budget is the core limit minus the ambient), so a substitute rating
+    // stated at a temperature no hotter than the original's is an UPPER bound on what the
+    // substitute carries at the original's temperature. When that bound is already below the
+    // original's rating, the shortfall is established and compared with the ripple spec like a
+    // stated value (WARN / FAIL), the note saying the figure is an upper bound. "No hotter" is
+    // either a stated rating temperature below the original's, or no stated rating temperature
+    // and a stated maximum operating temperature at or below the original's rating temperature
+    // (a part is never rated above its own maximum). Only on a common frequency basis (the
+    // frequency rule above, 100 Hz = 120 Hz). Vishay MAL250019272E3 (9.64 A at 100 Hz, no
+    // temperature, max +85 degC) against Nichicon LNC2H272MSEHBB (15.8 A at 120 Hz / +85 degC)
+    // read "not directly comparable"; at most 9.64 A at +85 degC is a 39 % shortfall. The
+    // opposite bound (a hotter rating at or above the original's proves a pass) is not applied:
+    // a shortfall is what this rule reports.
+    const std::optional<RippleConv> ripple_temp_bound = [&]() -> std::optional<RippleConv> {
+        if (cat != "capacitor" || ripple_conv) return std::nullopt;
+        const auto o_v = num(original, "ripple_current"), s_v = num(cand, "ripple_current");
+        const auto o_t = num(original, "ripple_current_temperature"),
+                   s_t = num(cand, "ripple_current_temperature");
+        if (!o_v || !s_v || !o_t || !(*s_v < *o_v)) return std::nullopt;
+        const auto o_f = num(original, "ripple_current_frequency"),
+                   s_f = num(cand, "ripple_current_frequency");
+        auto same = [](double a, double b) {
+            return std::fabs(a - b) <= 1e-9 * std::max({std::fabs(a), std::fabs(b), 1.0});
+        };
+        auto mains = [&](double f) { return same(f, 100.0) || same(f, 120.0); };
+        if (o_f && !(s_f && (same(*o_f, *s_f) || (mains(*o_f) && mains(*s_f)))))
+            return std::nullopt;
+        const ParamSpec* rs = nullptr;
+        for (const ParamSpec& p : params_for(cat))
+            if (p.key == "ripple_current") rs = &p;
+        if (!rs) throw std::logic_error("no ParamSpec 'ripple_current' for capacitor");
+        if (compare_numeric(*rs, o_v, s_v).verdict == std::string(PASS)) return std::nullopt;
+        char buf[400];
+        if (s_t) {
+            if (same(*s_t, *o_t) || !(*s_t < *o_t)) return std::nullopt;
+            std::snprintf(buf, sizeof buf,
+                          "the substitute's ripple current is %g A at %s degC, cooler than the "
+                          "original's %g A at %s degC; ripple capability falls as the ambient "
+                          "rises, so at %s degC it carries at most %g A — short of the original",
+                          *s_v, degc(*s_t).c_str(), *o_v, degc(*o_t).c_str(),
+                          degc(*o_t).c_str(), *s_v);
+        } else {
+            const auto s_hi = num(cand, "temp_max_C");
+            if (!s_hi || *s_hi > *o_t) return std::nullopt;
+            std::snprintf(buf, sizeof buf,
+                          "the substitute's ripple current is %g A at no stated temperature, and "
+                          "its maximum operating temperature is %s degC, so the rating is at or "
+                          "below %s degC; ripple capability falls as the ambient rises, so at "
+                          "the original's %s degC it carries at most %g A — short of the "
+                          "original's %g A",
+                          *s_v, degc(*s_hi).c_str(), degc(*s_hi).c_str(), degc(*o_t).c_str(),
+                          *s_v, *o_v);
+        }
+        return RippleConv{*o_v, *s_v, buf};
+    }();
     const bool ripple_temp_basis_unverified = [&] {
         if (cat != "capacitor" || ripple_conv) return false;  // resolved on a table (above)
+        if (ripple_temp_bound) return false;  // a shortfall the numbers prove (above)
         const auto o_v = num(original, "ripple_current"), s_v = num(cand, "ripple_current");
         const auto o_t = num(original, "ripple_current_temperature"),
                    s_t = num(cand, "ripple_current_temperature");
@@ -3178,6 +3237,15 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         curve_override["ripple_current"] = {
             compare_numeric(spec_for("ripple_current"), ripple_conv->o, ripple_conv->s),
             ripple_conv->o, ripple_conv->s};
+    }
+    // A ripple shortfall proven by a rating at a temperature no hotter than the original's
+    // (ripple_temp_bound above, ABT #3648): the stated value is an upper bound, compared with
+    // the ripple spec as stated.
+    if (ripple_temp_bound) {
+        notes.push_back(ripple_temp_bound->note);
+        curve_override["ripple_current"] = {
+            compare_numeric(spec_for("ripple_current"), ripple_temp_bound->o, ripple_temp_bound->s),
+            ripple_temp_bound->o, ripple_temp_bound->s};
     }
     // A resistor's maximum operating temperature read from its derating curve where its record
     // states none (resistor_max_temperature; owner 2026-12-03, ABT #2790): compared with the
@@ -9690,7 +9758,49 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             const std::string ok = dielectric_key(str(original, "dielectric_code")),
                               sk = dielectric_key(str(cand, "dielectric_code"));
             const auto se = dielectric_envelope(sk);
-            if (ok == "BX" && sk != "BX" && se && !se->class1)
+            // When the substitute's OWN DC-bias curve already exceeds that limit at the
+            // original's rated voltage, the shortfall is proven, not a datasheet check (ABT
+            // #3648, Qarlos r45-47 seed 42987302): Murata GCJ188R71H682KA01 (X7R) falls from
+            // 6.60 nF at 0 V to 4.71 nF at 50 V (-28.7 %), past the -25 % a BX 50 V
+            // CDR36BX682AMUMAB guarantees there. The change is read on the substitute's curve
+            // (linear in V, inside its measured range only, never extrapolated), from its 0 V
+            // point to the original's rated DC voltage; a curve stated at a temperature outside
+            // BX's -55..125 degC range is not read. Outside +15/-25 % -> the dc_bias_change row
+            // WARNs (R1: a stated limit compared in its natural direction; a secondary
+            // characteristic, so WARN, not FAIL), counts against the direction and demotes. Inside
+            // it proves nothing for the whole BX range (BX bounds the change at every temperature
+            // of -55..125 degC, the curve is one temperature), so the generic note stays.
+            std::optional<double> bias_change_pct;
+            if (ok == "BX" && sk != "BX" && se && !se->class1) {
+                const auto sc = curve_from_spec(cand, "capacitance_bias_curve");
+                const auto o_vr = num(original, "voltage");
+                if (sc && o_vr && *o_vr > 0 &&
+                    (!sc->temperature || (*sc->temperature >= kBxTempMinC &&
+                                          *sc->temperature <= kBxTempMaxC))) {
+                    const auto c0 = curve_at(sc->curve, 0.0, Interp::Linear),
+                               cv = curve_at(sc->curve, *o_vr, Interp::Linear);
+                    if (c0 && cv && *c0 > 0) {
+                        const double pct = (*cv / *c0 - 1.0) * 100.0;
+                        if (pct < -kBxBiasFallPct || pct > kBxBiasRisePct) bias_change_pct = pct;
+                    }
+                }
+            }
+            if (bias_change_pct) {
+                params.push_back({{"name", "dc_bias_change"}, {"verdict", WARN}});
+                ++worse;
+                demote();
+                penalty += opt.gate_weight * warn_penalty(std::nullopt);
+                char buf[400];
+                std::snprintf(buf, sizeof buf,
+                              "the original's MIL characteristic BX also limits the capacitance "
+                              "change under rated DC voltage to +%g/-%g %%; the substitute's own "
+                              "DC-bias "
+                              "curve changes %+.1f %% from 0 V to the original's rated %g V — "
+                              "outside that limit",
+                              kBxBiasRisePct, kBxBiasFallPct, *bias_change_pct,
+                              *num(original, "voltage"));
+                notes.push_back(buf);
+            } else if (ok == "BX" && sk != "BX" && se && !se->class1)
                 notes.push_back("the original's MIL characteristic BX also limits the capacitance "
                                 "change under rated DC voltage to +15/-25 %, which the EIA code " +
                                 sk +
