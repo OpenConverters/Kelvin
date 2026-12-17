@@ -64,6 +64,11 @@ ROLES: dict[str, tuple[str, ...]] = {
     # list): used verbatim as the line reference, never split like a designator list.
     "lineid": ("id", "lineid", "lineitem", "item", "itemno", "itemnumber", "line", "lineno",
                "linenumber"),
+    # A free-text note on the line, for the reader: where its data came from, what the
+    # designer left unfilled. Carried to the line and shown; NEVER part of identifying the
+    # part, grouping it, or merging rows. Not offered to Jev (see ROLE_WORDS), so only a
+    # column headed by one of these names is read as a note.
+    "note": ("note", "notes", "source", "remark", "remarks"),
 }
 
 # What each role means, for Jev when the header is not in the vocabulary above. One closed
@@ -352,7 +357,7 @@ def read_bom_file(path: Path, name: str) -> dict:
     """Parse a BOM file.
 
     Returns {format, columns: {role: header text}, ignoredColumns, unreadColumns,
-    rows: [{ref, partNumber, manufacturer, value, description, footprint, row}],
+    rows: [{ref, partNumber, manufacturer, value, description, footprint, row, note?}],
     skipped: {reason: count}, notes, headerRow}. `row` is the 1-based line (text) or row
     (sheet) the BOM line starts on, as an editor or spreadsheet program numbers it.
     """
@@ -507,6 +512,8 @@ def read_bom_file(path: Path, name: str) -> dict:
                         f"{row_no} naming a different part; a reference designator names one "
                         f"position, so one of the rows is wrong")
                 line = {"ref": ref, **part, "row": row_no, "refKind": ref_kind}
+                if get(row, "note"):
+                    line["note"] = get(row, "note")
                 claimed[ref] = line
                 out.append(line)
                 fresh += 1
@@ -538,11 +545,17 @@ def read_bom_file(path: Path, name: str) -> dict:
             if line["quantity"] is not None or qty is not None:
                 line["quantity"] = (line["quantity"] or 0) + (qty or 0)
             line["rows"].append(row_no)
+            # Merged rows are one line; their notes are joined, none dropped.
+            note = get(row, "note")
+            if note and note not in (line.get("note") or "").split(" · "):
+                line["note"] = " · ".join(filter(None, (line.get("note"), note)))
             merged += 1
             claimed.setdefault(ref, {"row": row_no, "_part": part})
             continue
         line = {"ref": ref, **part, "row": row_no, "refKind": ref_kind, "refs": [ref],
                 "quantity": qty, "rows": [row_no]}
+        if get(row, "note"):
+            line["note"] = get(row, "note")
         by_part[key] = line
         claimed[ref] = {"row": row_no, "_part": part}
         out.append(line)

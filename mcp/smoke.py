@@ -218,6 +218,41 @@ def bom_checks() -> None:
               and by["U7"]["_identification"]["certainty"] == "exact"
               and "no cross-reference model" in by["U7"]["notes"], by["U7"]["notes"][:140])
 
+        print("crossref_bom(a BOM with a Source note column)")
+        rows = [("R1", "from BOM sheet BOM_V13.xlsx (row 3)"), ("R2", ""),
+                ("R3", "note three"),
+                ("C41", "no value in the design: Altium PartNumber parameter unfilled "
+                        "(=PartNumber)")]
+        noted = Path(tmp) / "noted.csv"
+        plain = Path(tmp) / "plain.csv"
+        noted.write_text("Designator,MPN,Value,Footprint,Source\n" + "".join(
+            f"{ref},{'' if ref == 'C41' else 'RC0402FR-132K2L'},,"
+            f"{'CC3225-1210' if ref == 'C41' else 'R0402'},\"{note}\"\n"
+            for ref, note in rows), encoding="utf-8")
+        plain.write_text("Designator,MPN,Value,Footprint\n" + "".join(
+            f"{ref},{'' if ref == 'C41' else 'RC0402FR-132K2L'},,"
+            f"{'CC3225-1210' if ref == 'C41' else 'R0402'}\n"
+            for ref, _ in rows), encoding="utf-8")
+        r, p, by = _bom(noted, target_manufacturers=["Würth Elektronik"])
+        conforms("crossref_bom (Source column)", p)
+        check("the Source column is read as the line's note, not left unread",
+              not any("'Source'" in d for d in p.get("diagnostics") or []),
+              "; ".join(p.get("diagnostics") or [])[:200])
+        check("each line carries its own note as _bomNote",
+              by["R1"].get("_bomNote") == rows[0][1] and "_bomNote" not in by["R2"]
+              and by["C41"].get("_bomNote") == rows[3][1], json.dumps(by["C41"])[:200])
+        check("a line sharing an earlier line's answer (_sameAs) keeps its own note",
+              by["R3"].get("_sameAs") == "R1" and by["R3"].get("_bomNote") == "note three",
+              json.dumps(by["R3"])[:200])
+        r2, p2, by2 = _bom(plain, target_manufacturers=["Würth Elektronik"])
+        same = all(by[ref]["status"] == by2[ref]["status"] and by[ref]["mpn"] == by2[ref]["mpn"]
+                   and by[ref]["_identification"] == by2[ref]["_identification"]
+                   and by[ref].get("_sameAs") == by2[ref].get("_sameAs") for ref, _ in rows)
+        check("the note changes nothing about identification, grouping or the answer", same)
+        handle = p["caveat"].split("crossref='")[1][:12]
+        full = S.crossref_bom_line(handle, "C41").structuredContent["lines"][0]
+        check("the stored line carries the note too", full.get("_bomNote") == rows[3][1])
+
         print("crossref_bom refusals")
         bad = Path(tmp) / "qty.csv"
         bad.write_text("Designator,Quantity,MPN\nR1-R3,2,RC0402FR-1310KL\n", encoding="utf-8")

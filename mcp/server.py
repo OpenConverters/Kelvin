@@ -2230,6 +2230,10 @@ def _bom_line(src: dict, g: dict) -> tuple[dict, list[str]]:
         line["_bomManufacturer"] = src["manufacturer"]
     if src.get("description"):
         line["_bomDescription"] = src["description"]
+    if src.get("note"):
+        # The BOM's own note for this position, verbatim. Per LINE, not per group: two
+        # positions with the same part can carry different notes. Never read by the worker.
+        line["_bomNote"] = src["note"]
 
     notes: list[str] = []
     diags: list[str] = []
@@ -2352,6 +2356,8 @@ def _inline_line(line: dict, same_as: str | None) -> dict:
     out["_identification"] = {k: ident[k] for k in ("certainty", "family", "query", "normalised")
                               if k in ident and not (k == "family" and ident[k] == line.get("kind"))
                               and not (k == "query" and ident[k] == line.get("originalMpn"))}
+    if line.get("_bomNote"):
+        out["_bomNote"] = line["_bomNote"]
     if same_as:
         out["_sameAs"] = same_as
         out["notes"] = f"identification: {ident['certainty']} — as {same_as}"

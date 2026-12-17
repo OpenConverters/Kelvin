@@ -304,3 +304,31 @@ def test_live_jev_maps_the_lumiquote_header(tmp_path, monkeypatch):
     assert doc["columns"]["mpn"] == "Offered MPN*"
     assert doc["columns"]["manufacturer"] == "Offered manufacturer*"
     assert doc["refKind"] == "id" and len(doc["rows"]) == 2
+
+
+def test_a_note_column_is_read_per_line_and_never_identifies(tmp_path):
+    path = _write(tmp_path, "bom.csv",
+                  "Designator,MPN,Value,Footprint,Source\n"
+                  "X3,691214110002S,,691214110002S,from BOM sheet BOM_V13.xlsx (row 84)\n"
+                  "C41,,,CC3225-1210,no value in the design\n"
+                  "R1,RC0402FR-132K2L,,R0402,\n")
+    doc = read_bom_file(path, "bom.csv")
+    by = {r["ref"]: r for r in doc["rows"]}
+    assert doc["columns"]["note"] == "Source"
+    assert "Source" not in doc["unreadColumns"]
+    assert by["X3"]["note"] == "from BOM sheet BOM_V13.xlsx (row 84)"
+    assert by["C41"]["note"] == "no value in the design"
+    assert "note" not in by["R1"]
+    # the part itself is read exactly as without the column
+    assert by["X3"]["partNumber"] == "691214110002S" and by["C41"]["partNumber"] is None
+
+
+def test_notes_never_split_a_merge_and_are_all_kept(tmp_path):
+    path = _write(tmp_path, "quote.csv",
+                  "Item,MPN,Remark\n"
+                  "1,RC0402FR-132K2L,first\n"
+                  "2,RC0402FR-132K2L,second\n")
+    doc = read_bom_file(path, "quote.csv")
+    assert len(doc["rows"]) == 1
+    assert doc["rows"][0]["refs"] == ["1", "2"]
+    assert doc["rows"][0]["note"] == "first · second"
