@@ -86,3 +86,62 @@ def test_idle_timeout_comes_from_the_environment(monkeypatch):
         monkeypatch.setenv("KELVIN_XREF_IDLE_SECONDS", bad)
         with pytest.raises(ValueError):
             S._xref_idle_seconds()
+
+
+def _limited(worker, limit):
+    w, started = worker
+    w.max_families = limit
+    return w, started
+
+
+def test_one_family_per_worker_replaces_the_process_for_another_family(worker):
+    w, started = _limited(worker, 1)
+    first = w.call({"op": "crossref", "family": "capacitor"})["pid"]
+    assert w.call({"op": "crossref", "family": "capacitor"})["pid"] == first, \
+        "the same family must reuse the worker"
+    second = w.call({"op": "crossref", "family": "resistor"})["pid"]
+    assert second != first and started[0].poll() is not None, \
+        "a new family must get a fresh process and the old one must end"
+    assert w.families == {"resistor"}
+
+
+def test_two_families_per_worker_keeps_two_then_replaces(worker):
+    w, started = _limited(worker, 2)
+    a = w.call({"op": "crossref", "family": "capacitor"})["pid"]
+    assert w.call({"op": "crossref", "family": "resistor"})["pid"] == a
+    assert w.call({"op": "crossref", "family": "connector"})["pid"] != a
+    assert len(started) == 2
+
+
+def test_a_bom_counts_as_every_family(worker):
+    w, started = _limited(worker, 1)
+    a = w.call({"op": "crossref", "family": "capacitor"})["pid"]
+    b = w.call({"op": "bom"})["pid"]
+    assert b != a, "a BOM opens every family: it must not share a limited worker"
+    c = w.call({"op": "crossref", "family": "capacitor"})["pid"]
+    assert c != b, "after a BOM the worker holds everything, over any limit"
+
+
+def test_no_limit_keeps_one_worker_for_every_family(worker):
+    w, started = worker
+    pids = {w.call({"op": "crossref", "family": f})["pid"]
+            for f in ("capacitor", "resistor", "connector")}
+    assert len(pids) == 1 and len(started) == 1
+
+
+def test_reaping_forgets_the_families(worker):
+    w, started = _limited(worker, 1)
+    w.call({"op": "crossref", "family": "capacitor"})
+    time.sleep(0.3)
+    assert w.reap_if_idle(0.2) and w.families == set()
+
+
+def test_max_families_comes_from_the_environment(monkeypatch):
+    monkeypatch.delenv("KELVIN_XREF_MAX_FAMILIES", raising=False)
+    assert S._xref_max_families() is None
+    monkeypatch.setenv("KELVIN_XREF_MAX_FAMILIES", "1")
+    assert S._xref_max_families() == 1
+    for bad in ("0", "-1", "1.5", "one"):
+        monkeypatch.setenv("KELVIN_XREF_MAX_FAMILIES", bad)
+        with pytest.raises(ValueError):
+            S._xref_max_families()

@@ -1167,11 +1167,35 @@ def _xref_idle_seconds() -> float:
 XREF_IDLE_SECONDS = _xref_idle_seconds()
 
 
+def _xref_max_families() -> int | None:
+    """How many families one worker may hold before a request for another one gets a fresh
+    worker (KELVIN_XREF_MAX_FAMILIES, unset = no limit). WASM memory cannot be handed back, so
+    replacing the process is the only way to drop a family. The public server sets 1: crawlers
+    walking the part pages' cross-reference links kept every family resident (~1 GB for
+    capacitors alone) and the service died at its memory cap. A deployment that serves BOMs
+    leaves it unset, so its families stay warm across lines."""
+    raw = os.environ.get("KELVIN_XREF_MAX_FAMILIES", "").strip()
+    if not raw:
+        return None
+    if not raw.isdigit() or int(raw) < 1:
+        raise ValueError(f"KELVIN_XREF_MAX_FAMILIES must be a whole number of families, at least 1, "
+                         f"got {raw!r}")
+    return int(raw)
+
+
+XREF_MAX_FAMILIES = _xref_max_families()
+
+# Families a worker holds after a request that may have opened all of them (a BOM).
+_ALL_FAMILIES = "*"
+
+
 class _XrefWorker:
     """One Node worker and the queue in front of it."""
 
-    def __init__(self, name: str):
+    def __init__(self, name: str, max_families: int | None = None):
         self.name = name
+        self.max_families = max_families
+        self.families: set[str] = set()   # what the running process has loaded
         self.proc: subprocess.Popen | None = None
         self.fingerprint: str | None = None
         self._next_id = 0
@@ -1214,6 +1238,7 @@ class _XrefWorker:
             proc, self.proc = self.proc, None
         try:
             _xref_stop(proc)
+            self.families = set()
         finally:
             self._release()
         print(f"kelvin: stopped the idle {self.name} cross-reference worker (pid {proc.pid}, "
@@ -1234,10 +1259,22 @@ class _XrefWorker:
             if self.proc is not None and self.proc.poll() is None and self.fingerprint != current:
                 _xref_stop(self.proc)
                 self.proc = None
+            family = request.get("family") if request.get("op") == "crossref" else _ALL_FAMILIES
+            if (self.proc is not None and self.proc.poll() is None and self.max_families is not None
+                    and family not in self.families
+                    and (family == _ALL_FAMILIES or _ALL_FAMILIES in self.families
+                         or len(self.families) >= self.max_families)):
+                _xref_stop(self.proc)
+                self.proc = None
+                print(f"kelvin: replaced the {self.name} cross-reference worker to load {family} "
+                      f"(it held {', '.join(sorted(self.families))}; at most "
+                      f"{self.max_families} per worker)", file=sys.stderr)
             if self.proc is None or self.proc.poll() is not None:
                 self.proc = _xref_start()
                 self.fingerprint = current
+                self.families = set()
                 _xref_reaper_start()
+            self.families.add(family)
             self._next_id += 1
             request = {**request, "id": self._next_id}
             try:
@@ -1260,8 +1297,8 @@ class _XrefWorker:
         return reply["result"]
 
 
-XREF_INTERACTIVE = _XrefWorker("interactive")
-XREF_BATCH = _XrefWorker("batch")
+XREF_INTERACTIVE = _XrefWorker("interactive", XREF_MAX_FAMILIES)
+XREF_BATCH = _XrefWorker("batch", XREF_MAX_FAMILIES)
 XREF_WORKERS = (XREF_INTERACTIVE, XREF_BATCH)
 _xref_reaper_lock = threading.Lock()
 _xref_reaper_thread: threading.Thread | None = None
