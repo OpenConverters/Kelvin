@@ -991,6 +991,46 @@ def _eng_handle():
     with _engine_lock:
         if _engine is None:
             _engine = kelvin.Engine(_data_dir(), _index_dir(), False)
+            _engine_families.clear()
+        return _engine
+
+
+def _engine_max_families() -> int | None:
+    """How many families the in-process engine may hold before a call for another one gets a
+    fresh engine (KELVIN_ENGINE_MAX_FAMILIES, unset = no limit). The engine keeps every family it
+    has opened; capacitors, resistors and connectors together are ~3.7 GB, over the public
+    server's 3 GB cap, and every kill re-verified multi-GB catalogue files on the next start.
+    Replacing the engine is the only way to drop a family: it has no unload."""
+    raw = os.environ.get("KELVIN_ENGINE_MAX_FAMILIES", "").strip()
+    if not raw:
+        return None
+    if not raw.isdigit() or int(raw) < 1:
+        raise ValueError(f"KELVIN_ENGINE_MAX_FAMILIES must be a whole number of families, at least "
+                         f"1, got {raw!r}")
+    return int(raw)
+
+
+ENGINE_MAX_FAMILIES = _engine_max_families()
+_engine_families: list[str] = []   # the families the current engine has opened
+
+
+def _eng_for(family: str):
+    """The engine for a call that opens `family` (browse, select). At the limit, a family the
+    engine does not hold gets a fresh engine, and the old one is freed when its last caller
+    finishes. Record fetches by byte range open no family and keep using _eng_handle()."""
+    global _engine
+    with _engine_lock:
+        if _engine is None:
+            _engine = kelvin.Engine(_data_dir(), _index_dir(), False)
+            _engine_families.clear()
+        elif (ENGINE_MAX_FAMILIES is not None and family not in _engine_families
+                and len(_engine_families) >= ENGINE_MAX_FAMILIES):
+            print(f"kelvin: replaced the engine to open {family} (it held "
+                  f"{', '.join(_engine_families)}; at most {ENGINE_MAX_FAMILIES})", file=sys.stderr)
+            _engine = kelvin.Engine(_data_dir(), _index_dir(), False)
+            _engine_families.clear()
+        if family not in _engine_families:
+            _engine_families.append(family)
         return _engine
 
 
@@ -1024,7 +1064,7 @@ def _browse(family: str, query: dict) -> dict:
     the engine's message names the offending field but not the alternatives.
     """
     try:
-        return _eng_handle().browse(family, query)
+        return _eng_for(family).browse(family, query)
     except kelvin.InvalidOptions as error:
         if "unknown" in str(error) and "field" in str(error):
             raise ValueError(f"{error}. {family} accepts: "
@@ -1915,7 +1955,7 @@ def recommend_parts(family: str, requirements: dict, options: dict | None = None
     opts["maxCandidates"] = max(1, min(int(max_results), 50))
     opts["includeEnvelope"] = bool(include_envelope)
     try:
-        result = _eng_handle().select(key, requirements, opts)
+        result = _eng_for(key).select(key, requirements, opts)
     except kelvin.NoCandidates as error:
         # The rejection histogram is the answer to "why nothing?" — it says which gate did the
         # rejecting, so the caller can relax THAT one instead of guessing.
