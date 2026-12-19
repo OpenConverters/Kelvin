@@ -5233,6 +5233,14 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                     if (auto t = isat::common_percent_drop(op, sp)) {
                         od = isat::isat_at_percent_drop(op, *t);
                         sd = isat::isat_at_percent_drop(sp, *t);
+                    } else if (verdict == FAIL) {
+                        // A proven shortfall across criteria (ABT #3648, isat::compare): the
+                        // axis WAS weighed and came out behind, so it counts as worse below.
+                        notes.push_back("saturation current quoted at different criteria (" +
+                                        isat_basis(op) + " on the original, " + isat_basis(sp) +
+                                        " on the substitute), but the substitute's figure at "
+                                        "the looser criterion is already below the original's "
+                                        "at the stricter one — it saturates first");
                     } else {
                         basis_mismatch = true;
                         notes.push_back("saturation current quoted at different criteria (" +

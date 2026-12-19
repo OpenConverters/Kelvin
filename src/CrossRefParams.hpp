@@ -443,6 +443,18 @@ inline Verdict compare(const std::vector<Point>& op, const std::vector<Point>& s
         const auto s_raw = headline(sp);
         if (o_strictest && s_raw && *s_raw < margin * *o_strictest) return Verdict::Shortfall;
     }
+    // Both state criteria but share none (Alf 2026-12-15, ABT #3648): Isat rises with the drop
+    // criterion, so a substitute figure quoted at a criterion at least as loose as one of the
+    // original's, and still below margin x the original's figure there, proves a shortfall
+    // (SRP1265WA-R68M 36.5 A at 30 % against IHLP5050FDERR68MA1 60 A at 20 %). Only the
+    // shortfall is proven this way; the converse pass is not (owner chose the shortfall only).
+    if (has_basis(op) && has_basis(sp))
+        for (const auto& sp_pt : sp)
+            for (const auto& op_pt : op)
+                if (sp_pt.percent_drop && op_pt.percent_drop &&
+                    *sp_pt.percent_drop >= *op_pt.percent_drop &&
+                    sp_pt.current < margin * op_pt.current)
+                    return Verdict::Shortfall;
     auto o_raw = headline(op), s_raw = headline(sp);
     if (!o_raw || !s_raw) return Verdict::Uncertain;
     double ratio = *s_raw / *o_raw;
