@@ -259,7 +259,11 @@ TEST_CASE("ABT #3339 / #3406: a different stated terminal form is a noted WARN",
         INFO(o << " -> " << s << " " << notes_of(c));
         CHECK(verdict_of(c, "terminal_form") == "warn");
         CHECK(has_note(c, "terminal form differs"));
-        CHECK(c.value("grade", "") == "minor_review");
+        // No better than minor_review. Since wave 3 (ABT #3648) the first pair's ripple is also a
+        // proven shortfall (0.77 A at <= +85 degC vs 1 A), which takes it to major_review; the
+        // assertion was changed from == minor_review with Alf's approval (2026-12-19).
+        const std::string grade = c.value("grade", "");
+        CHECK((grade == "minor_review" || grade == "major_review"));
         // Not stated on one side: unverified and noted.
         json silent = ss;  // in-test variant: the substitute's terminal form withheld
         silent["terminal_form"] = nullptr;
