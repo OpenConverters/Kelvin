@@ -6,6 +6,9 @@
 #include <sys/stat.h>
 
 #include <cstdio>
+#include <optional>
+#include <sstream>
+#include <fstream>
 #include <functional>
 #include <initializer_list>
 #include <iostream>
@@ -118,6 +121,99 @@ std::string Engine::shard_path(Family f) const {
 // Generic load-or-build for one family. Persists to cache_dir_ when set; rebuilds (incremental
 // when the file is an append-only extension) when the shard is stale.
 namespace {
+
+// ---- verification receipt ---------------------------------------------------------------------
+// shard_stale_reason() streams the WHOLE source NDJSON through a hash on every cold load. On the
+// public server (8 GB host, spinning disk, 40 MB/s read cap) that was 3.6 GB for capacitors and
+// 4.2 GB for resistors each time an engine opened the family: searches timed out at 120 s and the
+// disk the box shares stalled for minutes (2026-12-18). So once a shard passes the full check,
+// <shard>.verified records the exact files it was checked against: the source's device, inode,
+// size and modification time (ns), the shard file's inode, size and modification time, and the
+// hashes. A later load skips the full re-read ONLY while every one of those still matches; the
+// cheap checks (extractor code, source size) always run. A deploy moves new files in (new inode),
+// an edit changes the modification time, and either brings back the full check.
+// What it does not catch, by design: a same-size edit that also restores the file's modification
+// time and keeps its inode. That needs deliberate tampering, not a deploy or an editor.
+struct FileStamp {
+    uint64_t dev = 0, ino = 0, size = 0;
+    int64_t mtime_ns = 0;
+    bool operator==(const FileStamp& o) const {
+        return dev == o.dev && ino == o.ino && size == o.size && mtime_ns == o.mtime_ns;
+    }
+};
+
+std::optional<FileStamp> stamp_of(const std::string& path) {
+    struct stat st{};
+    if (::stat(path.c_str(), &st) != 0) return std::nullopt;   // follows symlinks: the real file
+    FileStamp f;
+    f.dev = static_cast<uint64_t>(st.st_dev);
+    f.ino = static_cast<uint64_t>(st.st_ino);
+    f.size = static_cast<uint64_t>(st.st_size);
+    f.mtime_ns = static_cast<int64_t>(st.st_mtim.tv_sec) * 1000000000LL + st.st_mtim.tv_nsec;
+    return f;
+}
+
+constexpr const char* kReceiptTag = "kelvin-verified-v1";
+
+std::string receipt_line(const ShardMeta& m, const FileStamp& src, const FileStamp& shard) {
+    std::ostringstream o;
+    o << kReceiptTag << ' ' << m.extractor_hash << ' ' << m.content_hash << ' ' << m.source_size
+      << ' ' << src.dev << ' ' << src.ino << ' ' << src.size << ' ' << src.mtime_ns << ' '
+      << shard.dev << ' ' << shard.ino << ' ' << shard.size << ' ' << shard.mtime_ns;
+    return o.str();
+}
+
+// True when <shard>.verified says this exact source and shard already passed the full check.
+bool receipt_matches(const std::string& shard, const std::string& ndjson, const ShardMeta& m) {
+    std::ifstream in(shard + ".verified");
+    if (!in) return false;
+    std::string line;
+    std::getline(in, line);
+    const auto src = stamp_of(ndjson);
+    const auto sh = stamp_of(shard);
+    return src && sh && line == receipt_line(m, *src, *sh);
+}
+
+// Written after a full check passes. A receipt that cannot be written costs only a full check on
+// the next load, so it is reported, not fatal; it is written to a temporary name and renamed, so
+// a half-written receipt is never read.
+void write_receipt(const std::string& shard, const std::string& ndjson, const ShardMeta& m) {
+    const auto src = stamp_of(ndjson);
+    const auto sh = stamp_of(shard);
+    if (!src || !sh) {
+        std::cerr << "[kelvin] no verification receipt for " << shard
+                  << ": cannot stat the shard or its source" << std::endl;
+        return;
+    }
+    const std::string tmp = shard + ".verified.tmp";
+    {
+        std::ofstream out(tmp, std::ios::trunc);
+        out << receipt_line(m, *src, *sh) << '\n';
+        if (!out) {
+            std::cerr << "[kelvin] could not write the verification receipt " << tmp
+                      << "; the next load re-verifies " << ndjson << " in full" << std::endl;
+            std::remove(tmp.c_str());
+            return;
+        }
+    }
+    if (std::rename(tmp.c_str(), (shard + ".verified").c_str()) != 0) {
+        std::cerr << "[kelvin] could not install the verification receipt for " << shard
+                  << "; the next load re-verifies " << ndjson << " in full" << std::endl;
+        std::remove(tmp.c_str());
+    }
+}
+
+// The cheap checks every load runs, receipt or not: extractor code and source size.
+std::optional<std::string> cheap_stale_reason(const ShardMeta& meta, const std::string& ndjson) {
+    if (meta.extractor_hash != extractor_version())
+        return std::string("it was built by different extractor code");
+    const auto src = stamp_of(ndjson);
+    if (!src) return "its source " + ndjson + " cannot be opened";
+    if (src->size != meta.source_size)
+        return "its source " + ndjson + " is " + std::to_string(src->size) +
+               " bytes but the shard was built from " + std::to_string(meta.source_size);
+    return std::nullopt;
+}
 template <class Row, class Build, class Read, class Write>
 Shard<Row> load_or_build(const std::string& ndjson, const std::string& shard,
                          bool has_cache, bool quiet, const char* fam_name, Build build, Read read,
@@ -138,8 +234,13 @@ Shard<Row> load_or_build(const std::string& ndjson, const std::string& shard,
         }
     }
     if (prev) {
-        const std::optional<std::string> stale = shard_stale_reason(prev->meta, ndjson);
-        if (!stale) return std::move(*prev);
+        std::optional<std::string> stale = cheap_stale_reason(prev->meta, ndjson);
+        if (!stale && receipt_matches(shard, ndjson, prev->meta)) return std::move(*prev);
+        if (!stale) stale = shard_stale_reason(prev->meta, ndjson);   // the full, streamed check
+        if (!stale) {
+            write_receipt(shard, ndjson, prev->meta);
+            return std::move(*prev);
+        }
         why = "the cached shard " + shard + " is stale: " + *stale;
     }
 
@@ -148,6 +249,7 @@ Shard<Row> load_or_build(const std::string& ndjson, const std::string& shard,
                   << " because " << why << std::endl;
     Shard<Row> s = build(ndjson, prev ? &*prev : nullptr);
     write(shard, s);
+    write_receipt(shard, ndjson, s.meta);   // built from this very source: verified by construction
     return s;
 }
 }  // namespace

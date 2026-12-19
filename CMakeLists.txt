@@ -138,6 +138,7 @@ if (KELVIN_BUILD_TESTS AND NOT EMSCRIPTEN AND KELVIN_TOP)
         tests/test_magnetic_loss.cpp
         tests/test_capacitor_loss.cpp
         tests/test_curve_shards.cpp
+        tests/test_verify_receipt.cpp
         tests/test_select_spec.cpp
         tests/test_select_status.cpp
         tests/test_qarlos_night_b.cpp
