@@ -265,7 +265,11 @@ constexpr char kCurveMagic[8] = {'K', 'E', 'L', 'V', 'C', 'R', 'V', '\1'};
 // and whether a BJT is a Darlington pair (BjtRow.darlington / darlington_stated; SAS bjt.json
 // part.darlington; ABT #3032), in the same unreleased v30 revision.
 // v29 shards are live, so every one must be rebuilt and every engine redeployed together.
-constexpr uint32_t kFormatVersion = 30;
+// v31 (Qarlos wave 3, 2026-12-19): an IGBT's built-in anti-parallel diode
+// (IgbtRow.anti_parallel_diode / anti_parallel_diode_stated; SAS igbt.json part.antiParallelDiode,
+// SAS 89b88be; ABT #2850). v30 shards are live, so every one must be rebuilt and every engine
+// redeployed together.
+constexpr uint32_t kFormatVersion = 31;
 
 // Identity of the code that produces rows, so a cached shard can be recognised as
 // having been built by a DIFFERENT extractor than the one running now (ABT #426).
