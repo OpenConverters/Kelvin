@@ -176,7 +176,8 @@ const VIEWS = [
       <span class="foot-links">
         sibling of
         <a href="https://kirchhoff.openconverters.com" target="_blank" rel="noopener">Kirchhoff</a> ·
-        <a href="https://openmagnetics.com" target="_blank" rel="noopener">OpenMagnetics</a>
+        <a href="https://openmagnetics.com" target="_blank" rel="noopener">OpenMagnetics</a> ·
+        <a href="/privacy.html">privacy</a>
       </span>
     </footer>
 

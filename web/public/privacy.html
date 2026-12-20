@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Privacy — Kelvin</title>
+<meta name="description" content="What Kelvin, the free electronic-parts catalogue and MCP server, records and what it does not.">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="canonical" href="https://kelvin.openconverters.com/privacy.html">
+<style>
+  :root { color-scheme: dark; --bg:#070b10; --panel:#0c1219; --line:#1e2c3c; --ink:#d8e4ee; --dim:#8a9bb0; --k:#7fc9ff; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 16px/1.6 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', sans-serif; }
+  main { max-width: 44rem; margin: 0 auto; padding: 3rem 1.25rem 4rem; }
+  .brand { color: var(--k); text-decoration: none; font-size: .9rem; letter-spacing: .02em; }
+  h1 { font-size: 1.9rem; font-weight: 600; margin: 1.5rem 0 .75rem; }
+  h2 { font-size: 1.1rem; font-weight: 600; margin: 2.25rem 0 .5rem; color: var(--k); }
+  p, li { color: var(--ink); }
+  ul { padding-left: 1.2rem; }
+  li { margin: .5rem 0; }
+  strong { font-weight: 600; }
+  a { color: var(--k); }
+  a:focus-visible { outline: 2px solid var(--k); outline-offset: 2px; }
+  .lede { color: var(--dim); font-size: 1.05rem; }
+  footer { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid var(--line); color: var(--dim); font-size: .85rem; }
+</style>
+</head>
+<body>
+<main>
+  <a class="brand" href="/">← Kelvin</a>
+  <h1>Privacy</h1>
+  <p class="lede">Kelvin is a free, read-only catalogue of electronic components, run by the OpenConverters
+  open-source project. You don't need an account, and Kelvin never asks for your name, email address or
+  other personal details.</p>
+
+  <h2>What we record</h2>
+  <p>When you use the website, the Kelvin MCP server or its API, we keep:</p>
+  <ul>
+    <li><strong>Usage counts.</strong> For each tool call or API request: which tool or page was used, the
+    component family (for example "capacitor"), whether it worked, a short error category if it didn't,
+    and how long it took. Search terms, filters and part numbers are not stored in these counts.</li>
+    <li><strong>Anonymous website statistics</strong> from a self-hosted Umami instance: page views, an
+    approximate country, browser and operating system, and the site that linked to us. Umami sets no
+    cookies and does not follow you across other sites.</li>
+    <li><strong>Server logs.</strong> Like any web server, ours log the requesting IP address, the
+    requested address (for a part page that includes the part number) and the browser's user-agent
+    string. We use them only to keep the service running and to stop abusive traffic. Web server logs are
+    deleted after 14 days, the application log after about a week.</li>
+  </ul>
+
+  <h2>What we don't do</h2>
+  <ul>
+    <li>No cookies, no advertising, no tracking pixels, no third-party analytics.</li>
+    <li>We don't sell or share any of this data. The statistics only tell us how Kelvin is used, so we
+    can improve it.</li>
+    <li>BOM files you cross-reference on the website are processed in your browser and never sent to our
+    server. The public MCP server does not accept BOM files.</li>
+  </ul>
+
+  <h2>Where it runs</h2>
+  <p>Kelvin runs on a server in France, hosted by Scaleway.</p>
+
+  <h2>Contact</h2>
+  <p>Questions, or a request to delete data about you:
+  <a href="mailto:openmagnetics@protonmail.com">openmagnetics@protonmail.com</a></p>
+
+  <footer>Last updated 21 December 2026.</footer>
+</main>
+</body>
+</html>
