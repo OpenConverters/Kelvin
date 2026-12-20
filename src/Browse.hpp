@@ -186,7 +186,9 @@ inline const FieldTable<CapacitorRow>& fields<CapacitorRow>() {
          {"qualified_spec", &CapacitorRow::qualified_spec},
          {"qualified_grade", &CapacitorRow::qualified_grade},
          {"qualification", &CapacitorRow::qualification}},  // ABT #3392
-        {{"is_production", &CapacitorRow::is_production}},
+        {{"is_production", &CapacitorRow::is_production},
+         // v32 (Alf ruling 193): the stated dissipation factor is a printed maximum only
+         {"dissipation_factor_is_maximum", &CapacitorRow::dissipation_factor_is_maximum}},
         {}};
     return t;
 }

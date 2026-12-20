@@ -211,6 +211,41 @@ TEST_CASE("capacitor loss: operating-point options are validated, nothing defaul
     CHECK_THROWS_AS(capacitor_position_from_string("boostOutput"), InvalidOptions);
 }
 
+// Alf ruling 193 (2026-12-20): CAS electrical.dissipationFactor is a dimensionWithTolerance, read with
+// PEAS::resolve_dimensional_values (nominal, else mid-range, else the stated end); a maximum alone is
+// flagged as a printed limit (ruling 189), which the shard carries from v32. TEST INPUTS: the
+// EKXJ201ELL151MJ50S record (tan(delta) 0.2 at 120 Hz) with its factor recast in each shape.
+TEST_CASE("capacitor row: the dissipation factor is a dimension read with the PEAS resolver",
+          "[capacitor_loss][df193]") {
+    const json base = fixture_line("capacitors_op_loss.ndjson", "EKXJ201ELL151MJ50S");
+    auto with_df = [&](const json& df) {
+        json d = base;
+        d["capacitor"]["manufacturerInfo"]["datasheetInfo"]["electrical"]["dissipationFactor"] = df;
+        auto r = extract_capacitor(d);
+        REQUIRE(r.has_value());
+        return *r;
+    };
+    const CapacitorRow nom = with_df(json{{"nominal", 0.2}});
+    CHECK(nom.dissipation_factor == Approx(0.2));
+    CHECK_FALSE(nom.dissipation_factor_is_maximum);
+    CHECK(nom.dissipation_factor_frequency == Approx(120));
+    const CapacitorRow mx = with_df(json{{"maximum", 0.2}});
+    CHECK(mx.dissipation_factor == Approx(0.2));
+    CHECK(mx.dissipation_factor_is_maximum);
+    CHECK(mx.dissipation_factor_frequency == Approx(120));
+    const CapacitorRow band = with_df(json{{"minimum", 0.1}, {"maximum", 0.3}});
+    CHECK(band.dissipation_factor == Approx(0.2));   // the mid-range, not the first bound found
+    CHECK_FALSE(band.dissipation_factor_is_maximum);
+    const CapacitorRow both = with_df(json{{"nominal", 0.15}, {"maximum", 0.2}});
+    CHECK(both.dissipation_factor == Approx(0.15));
+    CHECK_FALSE(both.dissipation_factor_is_maximum);
+    // not stated: NaN and no frequency, never 0
+    const CapacitorRow none = with_df(nullptr);
+    CHECK_FALSE(present(none.dissipation_factor));
+    CHECK_FALSE(present(none.dissipation_factor_frequency));
+    CHECK_FALSE(none.dissipation_factor_is_maximum);
+}
+
 // Owner 2026-11-14: a record stating only tan(delta) gets ESR = tan(delta) / (2*pi*f_df*C) at
 // tan(delta)'s own frequency, used as an UPPER BOUND at fs. Chemi-Con EKXJ201ELL151MJ50S (the
 // paper's output cap, 150 uF 200 V) states tan(delta) 0.2 at 120 Hz and no ESR.

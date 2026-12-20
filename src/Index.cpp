@@ -269,7 +269,12 @@ constexpr char kCurveMagic[8] = {'K', 'E', 'L', 'V', 'C', 'R', 'V', '\1'};
 // (IgbtRow.anti_parallel_diode / anti_parallel_diode_stated; SAS igbt.json part.antiParallelDiode,
 // SAS 89b88be; ABT #2850). v30 shards are live, so every one must be rebuilt and every engine
 // redeployed together.
-constexpr uint32_t kFormatVersion = 31;
+// v32 (Alf ruling 193, 2026-12-20): CAS electrical.dissipationFactor is a dimensionWithTolerance;
+// the extractor resolves it with PEAS::resolve_dimensional_values and the row carries whether the
+// record states it as a printed maximum only (CapacitorRow.dissipation_factor_is_maximum; ruling
+// 189: an upper bound, not a typical value). v31 shards may be live, so every one must be rebuilt
+// and every engine redeployed together.
+constexpr uint32_t kFormatVersion = 32;
 
 // Identity of the code that produces rows, so a cached shard can be recognised as
 // having been built by a DIFFERENT extractor than the one running now (ABT #426).
@@ -620,6 +625,7 @@ void row_io(Ar& ar, CapacitorRow& r) {
     ar.u32(terminal_form);  // NEW FIELD (ABT #3339 / #3406), needs the next format version
     r.terminal_form = terminal_form_from_u32(terminal_form);
     ar.str(r.qualification);  // NEW FIELD (ABT #3392), needs the next format version
+    ar.boolean(r.dissipation_factor_is_maximum);  // v32 (Alf ruling 193, 2026-12-20)
 }
 
 template <class Ar>

@@ -768,6 +768,11 @@ struct CapacitorRow : RowBase {
     // the frequency is kept only alongside a stated factor. Never inferred from the series.
     double dissipation_factor = kNaN();
     double dissipation_factor_frequency = kNaN();
+    // v32 (Alf ruling 193, 2026-12-20): the record states the factor as a dimensionWithTolerance,
+    // and `dissipation_factor` is its resolve_dimensional_values value. True when only a maximum
+    // is stated, the limit a maker prints ("tan delta <= 0.10", a class-1 "Q >= 1000"): an upper
+    // bound, not a typical value (ruling 189). False for a nominal (or a minimum/maximum pair).
+    bool dissipation_factor_is_maximum = false;
     bool no_thermal() const { return !present(rth); }
 };
 

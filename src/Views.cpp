@@ -1888,10 +1888,26 @@ std::optional<CapacitorRow> extract_capacitor(const json& env) {
             r.ripple_current_temperature = *v;
     // The dissipation factor tan(delta) and the frequency it is stated AT (v22, owner
     // 2026-11-14): the frequency only alongside a stated factor, never a "typical" 120 Hz.
-    if (auto v = get_num(*elec, "dissipationFactor"); pos(v)) {
-        r.dissipation_factor = *v;
-        if (auto f = get_num(*elec, "dissipationFactorFrequency"); pos(f))
-            r.dissipation_factor_frequency = *f;
+    // v32 (Alf ruling 193): a CAS dimensionWithTolerance, resolved with the PEAS resolver
+    // (nominal, else mid-range, else the stated end); a maximum alone is flagged as a bound.
+    if (const json* dfv = obj_get(*elec, "dissipationFactor"); dfv && !dfv->is_null()) {
+        bool resolvable = dfv->is_number() && !dfv->is_boolean();
+        bool maxOnly = false;
+        if (dfv->is_object()) {
+            const auto has = [&](const char* k) { const json* x = obj_get(*dfv, k);
+                                                   return x && x->is_number() && !x->is_boolean(); };
+            resolvable = has("nominal") || has("minimum") || has("maximum");
+            maxOnly = has("maximum") && !has("nominal") && !has("minimum");
+        }
+        if (resolvable) {
+            const std::optional<double> v = PEAS::resolve_dimensional_values(*dfv);
+            if (pos(v)) {
+                r.dissipation_factor = *v;
+                r.dissipation_factor_is_maximum = maxOnly;
+                if (auto f = get_num(*elec, "dissipationFactorFrequency"); pos(f))
+                    r.dissipation_factor_frequency = *f;
+            }
+        }
     }
     // The IEC 60384-14 safety class the record states (v20), verbatim. Absent or null stays
     // "" (not stated); the explicit token "none" is a stated fact and is kept as such.
