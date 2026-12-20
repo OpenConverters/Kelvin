@@ -4,6 +4,9 @@
 #include <set>
 
 #include <sys/stat.h>
+#include <chrono>
+#include <filesystem>
+#include <system_error>
 
 #include <cstdio>
 #include <optional>
@@ -149,7 +152,18 @@ std::optional<FileStamp> stamp_of(const std::string& path) {
     f.dev = static_cast<uint64_t>(st.st_dev);
     f.ino = static_cast<uint64_t>(st.st_ino);
     f.size = static_cast<uint64_t>(st.st_size);
+    // st_mtim is Linux's spelling; macOS calls it st_mtimespec, and MSVC's stat keeps whole seconds
+    // only, so on Windows the modification time comes from the file time (100 ns).
+#if defined(__APPLE__)
+    f.mtime_ns = static_cast<int64_t>(st.st_mtimespec.tv_sec) * 1000000000LL + st.st_mtimespec.tv_nsec;
+#elif defined(_WIN32)
+    std::error_code error;
+    const auto writeTime = std::filesystem::last_write_time(path, error);
+    if (error) return std::nullopt;
+    f.mtime_ns = static_cast<int64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(writeTime.time_since_epoch()).count());
+#else
     f.mtime_ns = static_cast<int64_t>(st.st_mtim.tv_sec) * 1000000000LL + st.st_mtim.tv_nsec;
+#endif
     return f;
 }
 
