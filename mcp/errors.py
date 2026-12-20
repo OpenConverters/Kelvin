@@ -1,0 +1,94 @@
+"""Why a Kelvin tool call failed, as a fixed code.
+
+Every failure a tool raises carries a `Reason`, set WHERE the error is raised (the exception's
+`.reason`), so the usage log, the HTTP API and the tests branch on the code and never on the
+message. Messages are for people and may be reworded freely; a new kind of failure gets a new
+enum value, never a sentence for callers to grep.
+
+`reason_of()` reads the code back off an exception. It follows the `raise ... from` chain
+(FastMCP wraps every tool error in a ToolError whose cause is the original exception) and knows
+the exception TYPES of the layers below Kelvin's own code: pydantic's argument validation (by its
+error type codes) and the native engine's exception classes. Anything else is UNCLASSIFIED: a
+raise site still to be given its code, worth a look in the log.
+"""
+
+from __future__ import annotations
+
+import enum
+
+
+class Reason(str, enum.Enum):
+    # The call itself.
+    UNKNOWN_TOOL = "UNKNOWN_TOOL"            # no tool by that name
+    MISSING_ARGUMENT = "MISSING_ARGUMENT"    # a required argument (or requirement key) is absent
+    INVALID_ARGUMENT = "INVALID_ARGUMENT"    # an argument has the wrong JSON type (schema check)
+    # The catalogue vocabulary.
+    UNKNOWN_FAMILY = "UNKNOWN_FAMILY"        # not one of the engine's families
+    UNKNOWN_FIELD = "UNKNOWN_FIELD"          # a filter / sort / histogram field the family lacks
+    INVALID_VALUE = "INVALID_VALUE"          # a value of the wrong form (scalar for a range, "100V")
+    # The answer.
+    NOT_FOUND = "NOT_FOUND"                  # no part with that MPN (or no such job / handle)
+    AMBIGUOUS = "AMBIGUOUS"                  # the MPN names parts in several families / rows
+    NOT_SUPPORTED = "NOT_SUPPORTED"          # e.g. a family with no cross-reference model
+    NO_CANDIDATES = "NO_CANDIDATES"          # the selector or ranker rejected every part
+    PUBLIC_LIMIT = "PUBLIC_LIMIT"            # beyond what the public server returns
+    NOT_READY = "NOT_READY"                  # a job asked for before it finished
+    BOM_UNREADABLE = "BOM_UNREADABLE"        # the BOM file could not be read as a BOM
+    # Below the tool.
+    ENGINE_REJECTED = "ENGINE_REJECTED"      # the native engine refused the request (InvalidOptions)
+    DATA_ERROR = "DATA_ERROR"                # the engine could not read the catalogue (DataError)
+    INDEX_UNAVAILABLE = "INDEX_UNAVAILABLE"  # the exact-MPN part index is missing or stale
+    WORKER_ERROR = "WORKER_ERROR"            # the cross-reference worker died or failed unclassified
+    CONFIGURATION = "CONFIGURATION"          # the server is set up wrong (no catalogue dir, ...)
+    UNCLASSIFIED = "UNCLASSIFIED"            # a raise site with no code yet
+
+
+class KelvinError(ValueError):
+    """A caller-facing failure with its reason. A ValueError, so code that already catches
+    ValueError (the HTTP API, the tests) keeps working."""
+
+    def __init__(self, reason: Reason, message: str):
+        super().__init__(message)
+        self.reason = Reason(reason)
+
+
+class KelvinRuntimeError(RuntimeError):
+    """A failure of the machinery (a worker that died), with its reason."""
+
+    def __init__(self, reason: Reason, message: str):
+        super().__init__(message)
+        self.reason = Reason(reason)
+
+
+def reason_of(error: BaseException, engine=None) -> Reason:
+    """The reason code of a failed call. `engine` is the PyKelvin module (its exception classes
+    classify what the engine raised)."""
+    try:
+        from pydantic import ValidationError
+    except ImportError:                                   # pragma: no cover
+        ValidationError = ()                              # type: ignore[assignment]
+    try:
+        from sitemaps import PartIndexError
+    except ImportError:                                   # pragma: no cover
+        PartIndexError = ()                               # type: ignore[assignment]
+    seen: set[int] = set()
+    current: BaseException | None = error
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        code = getattr(current, "reason", None)
+        if isinstance(code, Reason):
+            return code
+        if ValidationError and isinstance(current, ValidationError):
+            kinds = {e.get("type") for e in current.errors()}
+            return Reason.MISSING_ARGUMENT if "missing" in kinds else Reason.INVALID_ARGUMENT
+        if PartIndexError and isinstance(current, PartIndexError):
+            return Reason.INDEX_UNAVAILABLE
+        if engine is not None:
+            if isinstance(current, engine.InvalidOptions):
+                return Reason.ENGINE_REJECTED
+            if isinstance(current, engine.NoCandidates):
+                return Reason.NO_CANDIDATES
+            if isinstance(current, engine.DataError):
+                return Reason.DATA_ERROR
+        current = current.__cause__
+    return Reason.UNCLASSIFIED

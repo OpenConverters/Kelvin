@@ -25,6 +25,12 @@ import time
 import anyio
 from starlette.responses import JSONResponse
 
+from errors import Reason
+
+# The reasons an API caller sees as 404: the thing asked about is not there (a part, a selection
+# that nothing satisfies, a cross-reference model for the family). Every other refusal is a 400.
+_NOT_FOUND_REASONS = frozenset({Reason.NOT_FOUND, Reason.NO_CANDIDATES, Reason.NOT_SUPPORTED})
+
 API_VERSION = "v1"
 _PREFIX = f"/api/{API_VERSION}"
 _PUBLIC = {"_permalink": "permalink", "_sourceUrl": "sourceUrl", "_reportUrl": "reportUrl"}
@@ -98,10 +104,14 @@ def register(mcp, S) -> None:
             S._telemetry("api_" + route, family, {"channel": "api", "ok": False}, _PREFIX + "/" + route)
             return error(400, "bad_request", str(exc))
         except ValueError as exc:                     # unknown family/field, no match, bad input
-            S._telemetry("api_" + route, family, {"channel": "api", "ok": False}, _PREFIX + "/" + route)
-            message = str(exc)
-            return error(404 if message.startswith("no ") else 400,
-                         "not_found" if message.startswith("no ") else "bad_request", message)
+            # The status follows the error's Reason (set where it was raised), never its text.
+            reason = S.reason_of(exc, S.kelvin)
+            S._telemetry("api_" + route, family,
+                         {"channel": "api", "ok": False, "reason": reason.value},
+                         _PREFIX + "/" + route)
+            found_nothing = reason in _NOT_FOUND_REASONS
+            return error(404 if found_nothing else 400,
+                         "not_found" if found_nothing else "bad_request", str(exc))
         payload = public(dict(result.structuredContent or {}))
         payload.setdefault("family", family)
         S._telemetry("api_" + route, payload.get("family"),

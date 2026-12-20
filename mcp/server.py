@@ -72,10 +72,14 @@ except ImportError as error:                                       # pragma: no 
     ) from error
 
 from mcp.server.fastmcp import FastMCP                 # noqa: E402
+from mcp.server.fastmcp.exceptions import ToolError    # noqa: E402
 from mcp.server.transport_security import (            # noqa: E402
     TransportSecuritySettings,
 )
 from mcp.types import CallToolResult, TextContent, ToolAnnotations   # noqa: E402
+
+import aliases as _aliases                              # noqa: E402
+from errors import KelvinError, KelvinRuntimeError, Reason, reason_of   # noqa: E402
 
 # --- what each family holds -------------------------------------------------
 # Kelvin's own family list comes from the engine (kelvin.family_names()); this is
@@ -91,13 +95,19 @@ FAMILY_NOTES = {
     "capacitor": ("MLCC, electrolytic and film capacitors",
                   ["capacitance", "ratedVoltage", "minimumRippleCurrent"]),
     "resistor": ("chip, power and current-sense resistors",
-                 ["resistance", "tolerance", "powerRating"]),
+                 # powerRating was listed here but Requirements.cpp never reads it: a caller who
+                 # sent it got a selection that silently ignored the power (2026-12-20).
+                 ["resistance", "tolerance"]),
     "controller": ("PWM / PFC / resonant controller ICs",
                    ["topology (via options)", "inputVoltage (via options)",
                     "switchingFrequency (via options)"]),
     "igbt": ("IGBTs", ["ratedCollectorEmitterVoltage", "ratedCollectorCurrent"]),
     "bjt": ("bipolar transistors", ["ratedCollectorEmitterVoltage", "ratedCollectorCurrent"]),
-    "varistor": ("MOV / TVS surge protectors", ["ratedVoltage", "maximumClampingVoltage"]),
+    # The selector requires ratedContinuousVoltage; "ratedVoltage" was listed here and every
+    # caller who followed it was refused (live reproduction 2026-12-20).
+    "varistor": ("MOV / TVS surge protectors",
+                 ["ratedContinuousVoltage", "maximumClampingVoltage", "minimumPeakSurgeCurrent",
+                  "maximumCapacitance"]),
     "magnetic": ("inductors, transformers, chokes and ferrite beads",
                  ["magnetizingInductance", "peakCurrent (via options)", "rmsCurrent (via options)"]),
     "analog": ("analog ICs: op-amps, comparators, ADC, DAC, switches, multiplexers, ...",
@@ -220,12 +230,15 @@ _BOM_NOTES = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempote
 
 INSTRUCTIONS = (
     "Kelvin is a deterministic parts librarian over the TAS component catalogue (no LLM inside). "
-    "Start with list_families, then describe_family for the exact field names before "
-    "search_parts — an unknown filter field is an error, not ignored. part_details looks up one "
-    "MPN; recommend_parts ranks parts for a requirement; cross_reference finds scored substitutes "
-    "for an MPN; spec_distribution shows what is actually available. Values are SI base units. "
-    "A part whose record does not state a field is excluded by a filter on it — absence is never "
-    "reported as 0."
+    "Which tool: a replacement / second source / substitute for a part number -> "
+    "cross_reference (the family may be left out for an exact part number); one part's specs and "
+    "datasheet -> part_details; 'what parts exist with ...' -> search_parts; a ranked shortlist "
+    "against a full requirement -> recommend_parts; how a spec is spread -> spec_distribution. "
+    "describe_family gives a family's exact names: search_parts and spec_distribution use the "
+    "shard's snake_case fields (mosfet vds_rated), recommend_parts the camelCase designRequirements "
+    "keys (ratedDrainSourceVoltage). An unknown field is an error that names the closest fields, "
+    "never ignored; an exact alias is applied and reported. Values are SI base units. A part whose "
+    "record does not state a field is excluded by a filter on it — absence is never reported as 0."
 )
 
 mcp = FastMCP("Kelvin", instructions=INSTRUCTIONS, website_url="https://kelvin.openconverters.com",
@@ -304,43 +317,107 @@ def _telemetry(event: str, target: str | None, props: dict, path: str) -> None:
         pass
 
 
-def _usage_record(name: str, arguments: dict | None, ok: bool, result, seconds: float) -> None:
-    family = (arguments or {}).get("family")
+def _usage_record(name: str, arguments: dict | None, ok: bool, result, seconds: float,
+                  reason: Reason | None = None) -> None:
+    family = (arguments or {}).get("family") if isinstance(arguments, dict) else None
     payload = getattr(result, "structuredContent", None) if result is not None else None
     empty = None
     if ok and isinstance(payload, dict):
         if "candidates" in payload:
             empty = not payload["candidates"]
+    # `reason` is the failure's fixed code (errors.Reason), set where the error was raised; null
+    # on success. Never the message: a message can carry the caller's part numbers.
     line = {"t": int(time.time()), "tool": name,
             "family": family if isinstance(family, str) and len(family) < 24 else None,
-            "ok": ok, "empty": empty, "ms": int(seconds * 1000)}
+            "ok": ok, "empty": empty, "ms": int(seconds * 1000),
+            "reason": None if ok else (reason or Reason.UNCLASSIFIED).value}
     _telemetry(f"mcp_{name}", line["family"],
-               {"channel": "mcp", "ok": ok, "empty": empty, "ms": line["ms"]}, "/mcp")
+               {"channel": "mcp", "ok": ok, "empty": empty, "ms": line["ms"],
+                **({"reason": line["reason"]} if not ok else {})}, "/mcp")
     if USAGE_LOG:
         with _usage_lock, open(USAGE_LOG, "a", encoding="utf-8") as handle:
             handle.write(json.dumps(line) + "\n")
 
 
-def _instrument_usage() -> None:
-    """Wrap the tool manager's dispatch so every tool call leaves one usage line."""
-    if not (USAGE_LOG or TELEMETRY_URL or UMAMI_URL):
+# One call each tool accepts, quoted when a call arrives without a required argument.
+TOOL_EXAMPLES = {
+    "list_families": "list_families()",
+    "describe_family": 'describe_family(family="mosfet")',
+    "search_parts": ('search_parts(family="mosfet", filters={"vds_rated": {"min": 100}, '
+                     '"id_continuous": {"min": 20}}, sort={"field": "rds_on", "dir": "asc"})'),
+    "part_details": 'part_details(mpn="IRF540N")  (family optional for an exact part number)',
+    "recommend_parts": ('recommend_parts(family="mosfet", requirements={"ratedDrainSourceVoltage": '
+                        '100, "ratedContinuousDrainCurrent": 20, "maximumOnResistance": 0.01})'),
+    "spec_distribution": ('spec_distribution(family="mosfet", field="rds_on", '
+                          'filters={"vds_rated": {"min": 100}})'),
+    "cross_reference": 'cross_reference(mpn="IRF540N")  (family optional for an exact part number)',
+    "crossref_bom": 'crossref_bom(bom="artifact://<id>", target_manufacturers=["Würth Elektronik"])',
+    "crossref_bom_line": 'crossref_bom_line(crossref="<12-hex handle>", ref="C12")',
+    "crossref_bom_lines": 'crossref_bom_lines(crossref="<12-hex handle>", status="no_substitute")',
+    "job_status": 'job_status(job="<12-hex job id>")',
+    "job_result": 'job_result(job="<12-hex job id>")',
+}
+
+
+def _explain_arguments(name: str, error) -> str:
+    """A pydantic argument-validation failure, as what to send instead. Reads pydantic's own
+    error records (their `type` codes and `loc`), never its message."""
+    missing, wrong = [], []
+    for e in error.errors():
+        where = ".".join(str(p) for p in e.get("loc") or ()) or "(arguments)"
+        if e.get("type") == "missing":
+            missing.append(where)
+        else:
+            wrong.append(f"{where} (got {e.get('input')!r}, {e.get('msg')})")
+    parts = []
+    if missing:
+        parts.append(f"{name} needs {', '.join(missing)}")
+    if wrong:
+        parts.append("wrong type: " + "; ".join(wrong))
+    example = TOOL_EXAMPLES.get(name)
+    return (f"Error executing tool {name}: " + "; ".join(parts) + "."
+            + (f" Example: {example}." if example else "")
+            + (" Values are SI base units." if name in ("search_parts", "recommend_parts",
+                                                         "spec_distribution") else ""))
+
+
+def _instrument_calls() -> None:
+    """Wrap the tool manager's dispatch, once: every failed call carries its Reason, a call with
+    a missing or mistyped argument is answered with what to send instead, and — when a usage log
+    or telemetry is configured — every call leaves one usage line."""
+    manager = mcp._tool_manager
+    if getattr(manager, "_kelvin_instrumented", False):
         return
     if USAGE_LOG:
         Path(USAGE_LOG).parent.mkdir(parents=True, exist_ok=True)
-    manager = mcp._tool_manager
     original = manager.call_tool
 
-    async def logged(name, arguments, *args, **kwargs):
+    async def instrumented(name, arguments, *args, **kwargs):
         started = time.monotonic()
+        recording = bool(USAGE_LOG or TELEMETRY_URL or UMAMI_URL)
         try:
+            if manager.get_tool(name) is None:
+                raise KelvinError(Reason.UNKNOWN_TOOL,
+                                  f"Unknown tool: {name!r}. Kelvin's tools: "
+                                  + ", ".join(t.name for t in manager.list_tools()))
             result = await original(name, arguments, *args, **kwargs)
-        except Exception:
-            _usage_record(name, arguments, False, None, time.monotonic() - started)
+        except Exception as error:
+            reason = reason_of(error, kelvin)
+            if recording:
+                _usage_record(name, arguments, False, None, time.monotonic() - started, reason)
+            cause = error.__cause__
+            from pydantic import ValidationError
+            if isinstance(cause, ValidationError):
+                raise ToolError(_explain_arguments(name, cause)) from cause
+            if isinstance(error, KelvinError) and error.reason is Reason.UNKNOWN_TOOL:
+                raise ToolError(str(error)) from error
             raise
-        _usage_record(name, arguments, True, result, time.monotonic() - started)
+        if recording:
+            _usage_record(name, arguments, True, result, time.monotonic() - started)
         return result
 
-    manager.call_tool = logged
+    manager.call_tool = instrumented
+    manager._kelvin_instrumented = True
 
 
 from starlette.responses import JSONResponse   # noqa: E402
@@ -942,14 +1019,47 @@ def _eng(value, unit: str = "") -> str:
 
 
 def _family(name: str) -> str:
-    """Normalise + validate a family name against the engine's own list."""
+    """Normalise + validate a family name against the engine's own list (case and a plural
+    only; the synonym table is _family_noted's, for the tools)."""
     key = (name or "").strip().lower()
     known = kelvin.family_names()
     if key in known:
         return key
     if key.endswith("s") and key[:-1] in known:      # 'capacitors' -> 'capacitor'
         return key[:-1]
-    raise ValueError(f"unknown family {name!r} -- one of: {', '.join(known)}")
+    raise KelvinError(Reason.UNKNOWN_FAMILY, _unknown_family_message(name, known))
+
+
+def _unknown_family_message(name, known) -> str:
+    key = (name or "").strip().lower() if isinstance(name, str) else ""
+    stem = key[:-1] if key.endswith("s") else key
+    could = _aliases.FAMILY_AMBIGUOUS.get(key) or _aliases.FAMILY_AMBIGUOUS.get(stem)
+    hint = ""
+    if could:
+        hint = f" {name!r} could be {' or '.join(could)}: name one."
+    elif (alias := _aliases.FAMILY_ALIASES.get(key) or _aliases.FAMILY_ALIASES.get(stem)):
+        hint = f" (did you mean {alias!r}?)"
+    else:
+        close = _aliases.suggest(key, list(known))
+        if close:
+            hint = f" (did you mean {' or '.join(repr(c) for c in close)}?)"
+    return (f"unknown family {name!r} -- one of: {', '.join(known)}.{hint} "
+            f"list_families says what each holds.")
+
+
+def _family_noted(name: str, notes: list[str]) -> str:
+    """_family for a tool call: also reads the fixed synonym table (inductor -> magnetic), and
+    says so in `notes` — an alias is never applied silently."""
+    try:
+        return _family(name)
+    except KelvinError:
+        key = (name or "").strip().lower() if isinstance(name, str) else ""
+        stem = key[:-1] if key.endswith("s") else key
+        target = _aliases.FAMILY_ALIASES.get(key) or _aliases.FAMILY_ALIASES.get(stem)
+        if target is None or target not in kelvin.family_names():
+            raise
+        notes.append(f"read family {name!r} as {target!r}")
+        return target
 
 
 def _data_dir() -> str:
@@ -961,11 +1071,13 @@ def _data_dir() -> str:
     """
     resolved = os.environ.get("KELVIN_TAS_DATA_DIR", "").strip()
     if not resolved:
-        raise ValueError(
+        raise KelvinError(
+            Reason.CONFIGURATION,
             "no parts catalogue: set KELVIN_TAS_DATA_DIR to the directory holding the TAS NDJSON "
             "catalogues (capacitors.ndjson, mosfets.ndjson, ...)")
     if not Path(resolved).is_dir():
-        raise ValueError(f"KELVIN_TAS_DATA_DIR {resolved!r} is not a directory")
+        raise KelvinError(Reason.CONFIGURATION,
+                          f"KELVIN_TAS_DATA_DIR {resolved!r} is not a directory")
     return resolved
 
 
@@ -1005,8 +1117,9 @@ def _engine_max_families() -> int | None:
     if not raw:
         return None
     if not raw.isdigit() or int(raw) < 1:
-        raise ValueError(f"KELVIN_ENGINE_MAX_FAMILIES must be a whole number of families, at least "
-                         f"1, got {raw!r}")
+        raise KelvinError(Reason.CONFIGURATION,
+                          f"KELVIN_ENGINE_MAX_FAMILIES must be a whole number of families, at least "
+                          f"1, got {raw!r}")
     return int(raw)
 
 
@@ -1058,19 +1171,175 @@ def _catalogue_drift(family: str, rows: int) -> str | None:
 
 
 def _browse(family: str, query: dict) -> dict:
-    """browse(), with the family's own vocabulary attached to a bad-field error.
+    """The engine's browse(). The tools check field names and value forms BEFORE this
+    (_checked_filters, _checked_sort, _checked_numeric_field), so a caller's mistake is refused
+    with its reason and the family's vocabulary; what the engine still refuses comes back as its
+    own InvalidOptions (reason ENGINE_REJECTED)."""
+    return _eng_for(family).browse(family, query)
 
-    An unknown filter name is the one error a caller can always fix itself, and
-    the engine's message names the offending field but not the alternatives.
-    """
-    try:
-        return _eng_for(family).browse(family, query)
-    except kelvin.InvalidOptions as error:
-        if "unknown" in str(error) and "field" in str(error):
-            raise ValueError(f"{error}. {family} accepts: "
-                             f"{json.dumps(kelvin.family_fields(family))}, plus mpn (substring) "
-                             f"and manufacturer (list of names).") from error
-        raise
+
+# --- the search vocabulary, checked before the engine ----------------------------------------
+# The engine's errors name the offending key and nothing else ("unknown filter field 'x'"), and
+# the old enrichment decided what to add by matching that message — a decision on text. These
+# checks run first, on the family's own field table, so each refusal carries its Reason and says
+# what to send instead.
+_ALWAYS_FILTERS = {"mpn": "substring of the part number, e.g. \"mpn\": \"IRF540\"",
+                   "manufacturer": "list of names, e.g. \"manufacturer\": [\"Vishay\"]"}
+_SORT_SPECIAL = ("mpn", "manufacturer", "lineno", "random")
+
+
+def _vocabulary(family: str) -> dict:
+    f = kelvin.family_fields(family)
+    return {"numeric": list(f["numeric"]), "categorical": list(f["string"]) + list(f["list"]),
+            "boolean": list(f["boolean"])}
+
+
+def _vocabulary_text(family: str, vocab: dict) -> str:
+    return (f"{family} filters on — numeric, as {{\"min\": x, \"max\": y}} in SI base units: "
+            f"{', '.join(vocab['numeric'])}; categorical, as a list of values: "
+            f"{', '.join(vocab['categorical']) or '(none)'}; boolean, as true/false: "
+            f"{', '.join(vocab['boolean']) or '(none)'}; plus mpn (substring) and manufacturer "
+            f"(list of names). describe_family({family!r}) shows the same list.")
+
+
+def _did_you_mean(family: str, name: str, known: list[str]) -> str:
+    close = _aliases.suggest(name, known, _aliases.FIELD_ALIASES.get(family),
+                             _aliases.FIELD_HINTS.get(family))
+    return f" Did you mean {' or '.join(repr(c) for c in close)}?" if close else ""
+
+
+def _resolve_field(family: str, name, allowed: list[str], role: str, notes: list[str],
+                   vocab: dict) -> str:
+    """A field name as the engine knows it: itself, or an exact alias (noted), else an error
+    naming the closest fields."""
+    if not isinstance(name, str) or not name:
+        raise KelvinError(Reason.INVALID_VALUE,
+                          f"a {role} field must be a field name (a string), got {name!r}. "
+                          + _vocabulary_text(family, vocab))
+    canon, how = _aliases.resolve_name(name, allowed, _aliases.FIELD_ALIASES.get(family, {}),
+                                       "snake")
+    if canon is None:
+        everything = vocab["numeric"] + vocab["categorical"] + vocab["boolean"]
+        raise KelvinError(Reason.UNKNOWN_FIELD,
+                          f"unknown {role} field {name!r} for {family}."
+                          + _did_you_mean(family, name, [a for a in allowed if a in everything]
+                                          or everything)
+                          + " " + _vocabulary_text(family, vocab))
+    if how:
+        notes.append(f"read {role} field {name!r} as {canon!r}")
+    return canon
+
+
+def _is_number(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _checked_filters(family: str, filters, notes: list[str]) -> dict | None:
+    """The filters with every name resolved and every value in the form the engine takes."""
+    if filters is None or filters == {}:
+        return None
+    vocab = _vocabulary(family)
+    if not isinstance(filters, dict):
+        raise KelvinError(Reason.INVALID_VALUE,
+                          f"filters must be an object of field -> condition, got {filters!r}. "
+                          + _vocabulary_text(family, vocab))
+    allowed = list(_ALWAYS_FILTERS) + vocab["numeric"] + vocab["categorical"] + vocab["boolean"]
+    out: dict = {}
+    for name, value in filters.items():
+        field = _resolve_field(family, name, allowed, "filter", notes, vocab)
+        if field in out:
+            raise KelvinError(Reason.INVALID_VALUE,
+                              f"filter {field!r} is given twice (once as {name!r}); give it once")
+        if field == "mpn":
+            if not isinstance(value, str):
+                raise KelvinError(Reason.INVALID_VALUE,
+                                  f"filter 'mpn' is a {_ALWAYS_FILTERS['mpn']}; got {value!r}")
+        elif field == "manufacturer" or field in vocab["categorical"]:
+            if not (isinstance(value, list) and all(isinstance(v, str) for v in value)):
+                example = json.dumps([value] if isinstance(value, str) else ["..."])
+                raise KelvinError(
+                    Reason.INVALID_VALUE,
+                    f"filter {field!r} is categorical: pass a list of values, e.g. "
+                    f"\"{field}\": {example}; got {value!r}."
+                    + ("" if field == "manufacturer" else
+                       f" search_parts(family={family!r}, with_facets=true) lists the values."))
+        elif field in vocab["boolean"]:
+            if not isinstance(value, bool):
+                raise KelvinError(Reason.INVALID_VALUE,
+                                  f"filter {field!r} is boolean: pass true or false; got {value!r}")
+        else:                                            # numeric
+            if _is_number(value):
+                raise KelvinError(
+                    Reason.INVALID_VALUE,
+                    f"filter {field!r} is a numeric range: pass {{\"min\": x, \"max\": y}} "
+                    f"(either may be left out), e.g. \"{field}\": {{\"min\": {value!r}, "
+                    f"\"max\": {value!r}}} for exactly {value!r}. {UNITS_NOTE}")
+            if not isinstance(value, dict):
+                raise KelvinError(
+                    Reason.INVALID_VALUE,
+                    f"filter {field!r} is a numeric range {{\"min\": x, \"max\": y}} of plain "
+                    f"numbers in SI base units (100 V is 100, 4.7 uF is 4.7e-6), got {value!r}. "
+                    f"{UNITS_NOTE}")
+            extra = sorted(set(value) - {"min", "max"})
+            if extra:
+                raise KelvinError(
+                    Reason.INVALID_VALUE,
+                    f"filter {field!r} takes only \"min\" and \"max\", got {', '.join(extra)} "
+                    f"(e.g. \"{field}\": {{\"min\": 100}} means at least 100)")
+            for bound, number in value.items():
+                if not _is_number(number):
+                    raise KelvinError(
+                        Reason.INVALID_VALUE,
+                        f"filter {field!r}.{bound} must be a plain number in SI base units "
+                        f"(100 V is 100, 4.7 uF is 4.7e-6), got {number!r}. {UNITS_NOTE}")
+        out[field] = value
+    return out
+
+
+def _checked_sort(family: str, sort, notes: list[str]) -> dict | None:
+    if sort is None or sort == {}:
+        return None
+    vocab = _vocabulary(family)
+    if not isinstance(sort, dict) or "field" not in sort:
+        raise KelvinError(Reason.INVALID_VALUE,
+                          f"sort is {{\"field\": \"<numeric field>|mpn|manufacturer\", "
+                          f"\"dir\": \"asc\"|\"desc\"}}, got {sort!r}")
+    name = sort.get("field")
+    if isinstance(name, str) and name in vocab["categorical"] + vocab["boolean"]:
+        raise KelvinError(Reason.INVALID_VALUE,
+                          f"sort field {name!r} is not numeric; sort takes a numeric field "
+                          f"({', '.join(vocab['numeric'])}) or {', '.join(_SORT_SPECIAL)}")
+    field = _resolve_field(family, name, list(_SORT_SPECIAL) + vocab["numeric"], "sort", notes,
+                           vocab)
+    if "dir" in sort and sort["dir"] not in ("asc", "desc"):
+        raise KelvinError(Reason.INVALID_VALUE,
+                          f"sort dir must be \"asc\" or \"desc\", got {sort['dir']!r}")
+    return {**sort, "field": field}
+
+
+def _checked_numeric_field(family: str, field, notes: list[str]) -> str:
+    vocab = _vocabulary(family)
+    if isinstance(field, str) and field in vocab["categorical"] + vocab["boolean"]:
+        raise KelvinError(
+            Reason.INVALID_VALUE,
+            f"{field!r} is a categorical field; spec_distribution buckets a NUMERIC one "
+            f"({', '.join(vocab['numeric'])}). For the counts of each {field} value use "
+            f"search_parts(family={family!r}, with_facets=true, limit=0).")
+    return _resolve_field(family, field, vocab["numeric"], "distribution", notes, vocab)
+
+
+def _with_notes(result: CallToolResult, notes: list[str]) -> CallToolResult:
+    """Put every alias the call applied where the reader sees it: first in the text, and in the
+    contract's `caveat` where the result shape has one."""
+    if not notes:
+        return result
+    line = "Note: " + "; ".join(notes) + "."
+    text = result.content[0].text
+    result.content[0] = TextContent(type="text", text=line + "\n" + text)
+    payload = result.structuredContent
+    if isinstance(payload, dict) and payload.get("mode") in ("search", "recommend", "crossref"):
+        payload["caveat"] = line + (" " + payload["caveat"] if payload.get("caveat") else "")
+    return result
 
 
 def _candidate_brief(row: dict) -> str:
@@ -1157,7 +1426,8 @@ def _xref_start() -> subprocess.Popen:
     shard_dir = (os.environ.get("KELVIN_SHARD_DIR", "").strip()
                  or str(_REPO / "web" / "public" / "kelvin"))
     if not list(Path(shard_dir).glob("*.kidx")):
-        raise ValueError(
+        raise KelvinError(
+            Reason.CONFIGURATION,
             f"no prebuilt shards in {shard_dir} -- cross_reference runs the web app's own "
             f"pipeline over them. Build them (web/scripts/build-kelvin-shards.sh) or point "
             f"KELVIN_SHARD_DIR at a directory holding <family>.kidx + <family>.ndjson.")
@@ -1169,14 +1439,16 @@ def _xref_start() -> subprocess.Popen:
     handshake = json.loads(hello) if hello else {}
     if not handshake.get("ready"):
         proc.kill()
-        raise RuntimeError("the cross-reference worker did not start (see its stderr above)")
+        raise KelvinRuntimeError(Reason.WORKER_ERROR,
+                                 "the cross-reference worker did not start (see its stderr above)")
     # The worker hashes its own source; we hash what is on disk. A disagreement means the
     # files changed while it was starting, and the worker we just got is not the one we
     # think we started.
     expected = _xref_source_fingerprint()
     if handshake.get("fingerprint") != expected:
         proc.kill()
-        raise RuntimeError(
+        raise KelvinRuntimeError(
+            Reason.WORKER_ERROR,
             f"the cross-reference worker reports source {handshake.get('fingerprint')!r} but "
             f"the files on disk hash to {expected!r} -- they changed mid-start; try again")
     return proc
@@ -1200,7 +1472,8 @@ def _xref_idle_seconds() -> float:
         return 600.0
     value = float(raw)
     if not value > 0:
-        raise ValueError(f"KELVIN_XREF_IDLE_SECONDS must be a positive number of seconds, got {raw!r}")
+        raise KelvinError(Reason.CONFIGURATION,
+                          f"KELVIN_XREF_IDLE_SECONDS must be a positive number of seconds, got {raw!r}")
     return value
 
 
@@ -1218,8 +1491,9 @@ def _xref_max_families() -> int | None:
     if not raw:
         return None
     if not raw.isdigit() or int(raw) < 1:
-        raise ValueError(f"KELVIN_XREF_MAX_FAMILIES must be a whole number of families, at least 1, "
-                         f"got {raw!r}")
+        raise KelvinError(Reason.CONFIGURATION,
+                          f"KELVIN_XREF_MAX_FAMILIES must be a whole number of families, at least 1, "
+                          f"got {raw!r}")
     return int(raw)
 
 
@@ -1323,17 +1597,25 @@ class _XrefWorker:
                 line = self.proc.stdout.readline()
             except (BrokenPipeError, ValueError) as error:
                 self.proc = None
-                raise RuntimeError(f"the {self.name} cross-reference worker died mid-request: "
-                                   f"{error}") from error
+                raise KelvinRuntimeError(Reason.WORKER_ERROR,
+                                         f"the {self.name} cross-reference worker died "
+                                         f"mid-request: {error}") from error
             if not line:
                 self.proc = None
-                raise RuntimeError(f"the {self.name} cross-reference worker closed its output "
-                                   f"(it died)")
+                raise KelvinRuntimeError(Reason.WORKER_ERROR,
+                                         f"the {self.name} cross-reference worker closed its "
+                                         f"output (it died)")
             reply = json.loads(line)
         finally:
             self._release()
         if not reply.get("ok"):
-            raise ValueError(reply.get("error") or "cross-reference failed")
+            # The worker sets `reason` where it throws (xref.mjs); a reply without one is a
+            # failure nobody classified, so it is a WORKER_ERROR, never a guess from the text.
+            try:
+                reason = Reason(reply.get("reason"))
+            except ValueError:
+                reason = Reason.WORKER_ERROR
+            raise KelvinError(reason, reply.get("error") or "cross-reference failed")
         return reply["result"]
 
 
@@ -1373,6 +1655,15 @@ def _xref(request: dict) -> dict:
 
 # --- tools ------------------------------------------------------------------
 
+def _require_in_schema(tool: str, *names: str) -> None:
+    """Advertise `names` as required in a tool's input schema. For an argument that must keep a
+    Python default only because an OPTIONAL one precedes it (part_details' family before mpn,
+    kept in that order for every positional caller); the body refuses it missing with
+    MISSING_ARGUMENT, so the advertised schema states what the tool really requires."""
+    params = mcp._tool_manager.get_tool(tool).parameters
+    params["required"] = sorted(set(params.get("required") or []) | set(names))
+
+
 def _sync_tool(**options):
     """@mcp.tool for a plain (sync) tool body: register it to run in a worker thread.
 
@@ -1402,8 +1693,10 @@ def _sync_tool(**options):
     annotations=_READ_NOTES,
     title="List catalogue families",
     description=(
-        "Every component family in the TAS catalogue, with how many parts it holds and whether "
-        "it has a deterministic selector. Start here."
+        "The component families in the catalogue (MOSFETs, diodes, capacitors, resistors, "
+        "magnetics, controller ICs, IGBTs, BJTs, varistors, analog ICs, crystals / oscillators, "
+        "connectors), what each holds, and whether recommend_parts and cross_reference cover it. "
+        "Start here when the family of a part or question is unclear."
     ),
     structured_output=False,
 )
@@ -1436,9 +1729,11 @@ def list_families() -> CallToolResult:
     annotations=_READ_NOTES,
     title="Describe a family's query vocabulary",
     description=(
-        "The exact field names one family can be filtered, sorted and bucketed on, and the "
-        "designRequirements keys its selector reads. Call this before search_parts on an "
-        "unfamiliar family rather than guessing field names."
+        "One family's exact vocabulary: the snake_case fields search_parts and spec_distribution "
+        "filter, sort and bucket on (mosfet vds_rated, id_continuous, rds_on; capacitor "
+        "capacitance, v_rated), and the camelCase requirement keys recommend_parts reads, which of "
+        "them are required, and an example call. Call it before search_parts or recommend_parts "
+        "on an unfamiliar family rather than guessing names."
     ),
     structured_output=False,
 )
@@ -1448,21 +1743,32 @@ def describe_family(family: str) -> CallToolResult:
     Args:
         family: 'capacitor', 'mosfet', 'magnetic', ... (see list_families).
     """
-    key = _family(family)
+    notes: list[str] = []
+    key = _family_noted(family, notes)
     fields = kelvin.family_fields(key)
     note, requires = FAMILY_NOTES.get(key, ("", []))
     page = _browse(key, {"limit": 0})
     drift = _catalogue_drift(key, page.get("rowCount"))
-    return _result(
+    required = _aliases.REQUIRED_REQUIREMENTS.get(key, [])
+    required_opts = _aliases.REQUIRED_OPTIONS.get(key, [])
+    example_req, example_opts = _aliases.REQUIREMENT_EXAMPLES[key]
+    return _with_notes(_result(
         (f"WARNING: {drift}\n" if drift else "")
         + f"{key} — {note}, {page.get('rowCount'):,} parts.\n"
+        f"search_parts / spec_distribution field names (snake_case):\n"
         f"  numeric (filter {{min,max}}, sort, distribution): {', '.join(fields['numeric'])}\n"
         f"  categorical (filter as a list of values, facetable): "
         f"{', '.join(fields['string'] + fields['list']) or '(none)'}\n"
         f"  boolean: {', '.join(fields['boolean']) or '(none)'}\n"
         f"  always available: mpn (substring match), manufacturer (list of names)\n"
-        + (f"  recommend_parts reads: {', '.join(requires)}\n" if requires
-           else "  no selector — this family is browse-only.\n")
+        + (("recommend_parts requirement keys (camelCase, a different vocabulary): "
+            + ", ".join(requires) + "\n"
+            + ("  required: " + ", ".join(f"{k} ({unit})" for k, _, unit in required) + "\n"
+               if required else "  required: none\n")
+            + ("  required in options: " + ", ".join(f"{k} ({unit})" for k, _, unit in required_opts)
+               + "\n" if required_opts else "")
+            + f"  example: {_recommend_example(key, example_req, example_opts)}\n")
+           if requires else "  no selector — this family is browse-only.\n")
         + UNITS_NOTE,
         # `string` and `list` fields are one thing to a caller — both are filtered with an
         # array of values and both are facetable — so the contract's `categorical` covers
@@ -1474,16 +1780,27 @@ def describe_family(family: str) -> CallToolResult:
          "requires": requires, "selector": key not in BROWSE_ONLY,
          "crossReference": key in XREF_FAMILIES,
          **({"caveat": drift} if drift else {}),
-         "catalogueTotal": page.get("rowCount"), "units": UNITS_NOTE})
+         "catalogueTotal": page.get("rowCount"), "units": UNITS_NOTE}), notes)
+
+
+def _recommend_example(family: str, requirements: dict, options: dict) -> str:
+    return (f"recommend_parts(family={json.dumps(family)}, requirements={json.dumps(requirements)}"
+            + (f", options={json.dumps(options)}" if options else "") + ")")
 
 
 @_sync_tool(
     annotations=_READ_NOTES,
     title="Search the parts catalogue",
     description=(
-        "Parametric search over one family: numeric ranges, categorical values, MPN substring "
-        "and manufacturer, with optional facet counts. This is the catalogue question — 'what "
-        "parts do we have that ...' — and needs no converter design."
+        "Parametric catalogue search over one family — 'what 100 V 20 A MOSFETs exist', "
+        "'1 uF X7R MLCCs rated 50 V or more', 'parts whose MPN contains ...'. Filters: a numeric "
+        "field as {\"min\": x, \"max\": y} in SI base units (100 V is 100, 4.7 uF is 4.7e-6), a "
+        "categorical field as a list of values, a boolean as true/false, mpn as a substring, "
+        "manufacturer as a list of names. Field names are the family's snake_case fields from "
+        "describe_family (mosfet vds_rated, id_continuous, rds_on; capacitor capacitance, "
+        "v_rated, dielectric_code). with_facets=true adds the values and ranges left to narrow on. "
+        "Needs no design and no limit you have not chosen — the catalogue question, where "
+        "recommend_parts is the ranking against a complete requirement."
     ),
     meta=UI_PICKER_META,
     structured_output=False,
@@ -1502,10 +1819,14 @@ def search_parts(family: str, filters: dict | None = None, sort: dict | None = N
             every numeric one, each counted over all the OTHER filters (so narrowing one facet
             never empties its own option list).
     """
-    key = _family(family)
+    notes: list[str] = []
+    key = _family_noted(family, notes)
+    filters = _checked_filters(key, filters, notes)
+    sort = _checked_sort(key, sort, notes)
     query: dict = {"limit": max(0, min(int(limit), 200)), "offset": max(0, int(offset))}
     if PUBLIC_MODE and query["offset"] + query["limit"] > PUBLIC_MAX_WINDOW:
-        raise ValueError(
+        raise KelvinError(
+            Reason.PUBLIC_LIMIT,
             f"this public server returns at most the first {PUBLIC_MAX_WINDOW} matches of a "
             f"search (offset + limit); narrow the filters instead of paging. with_facets=true "
             f"shows which values and ranges are left to filter on, and spec_distribution shows "
@@ -1544,16 +1865,70 @@ def search_parts(family: str, filters: dict | None = None, sort: dict | None = N
                         + (f", +{len(values) - 8} more" if len(values) > 8 else "")
                         + (f" [{facet['omitted']:,} rarer values omitted]"
                            if facet.get("omitted") else ""))
-    return _result(summary, _no_nulls({
+    return _with_notes(_result(summary, _no_nulls({
         "mode": "search",
         "family": key,
         "candidates": [_row_candidate(r) for r in rows],
         "total": page.get("total"),                 # matched this query
         "catalogueTotal": page.get("rowCount"),     # the family's size — a different fact
         "shown": len(rows),
-        "filters": filters or None,
+        "filters": filters or None,                 # as applied: field names after any alias
         "facets": _facets(page) or None,
-    }))
+    })), notes)
+
+
+# --- the family of an MPN, from the exact-MPN part indexes ------------------------------------
+# "Find a replacement for IRF540N" rarely comes with a family, and a required `family` failed
+# those calls before any lookup. The part index sitemaps.py writes per family (mmapped, a lookup
+# touches a few pages) answers "which families hold this exact MPN" without loading any shard.
+# Exact matches only, and every resolution is reported; a substring or an orderable code still
+# needs the family, because only the family's shard can search those.
+
+def _families_holding(mpn: str) -> list[str]:
+    found = []
+    for fam in kelvin.family_names():
+        try:
+            rows = _part_index(fam).lookup(mpn)
+        except _sitemaps.PartIndexError as error:
+            raise KelvinError(Reason.INDEX_UNAVAILABLE,
+                              f"name the family: this server cannot look a part number up across "
+                              f"families ({error})") from error
+        if rows:
+            found.append(fam)
+    return found
+
+
+def _family_for_mpn(family, mpn, tool: str, notes: list[str]) -> str:
+    if isinstance(family, str) and family.strip():
+        return _family_noted(family, notes)
+    if not isinstance(mpn, str) or not mpn.strip():
+        raise KelvinError(Reason.MISSING_ARGUMENT,
+                          f"{tool} needs `mpn`, e.g. {tool}(mpn=\"IRF540N\")")
+    fams = _families_holding(mpn.strip())
+    if not fams:
+        raise KelvinError(
+            Reason.NOT_FOUND,
+            f"no part numbered exactly {mpn!r} in any family (exact match, case ignored). A "
+            f"partial number or an orderable code needs the family — {tool}(family=\"capacitor\", "
+            f"mpn={mpn!r}) matches substrings within it; list_families names the families.")
+    if len(fams) > 1:
+        raise KelvinError(
+            Reason.AMBIGUOUS,
+            f"{mpn!r} is a part number in {' and '.join(fams)}: name the family, e.g. "
+            f"{tool}(family={fams[0]!r}, mpn={mpn!r})")
+    notes.append(f"family {fams[0]!r} found from the exact part number {mpn.strip()!r}")
+    return fams[0]
+
+
+def _elsewhere_hint(key: str, mpn: str) -> str:
+    """For a NOT_FOUND: the other families that hold this exact MPN. Only a hint — when the
+    part indexes cannot answer, the hint is left out and the NOT_FOUND stands on its own."""
+    try:
+        others = [f for f in _families_holding(mpn.strip()) if f != key]
+    except KelvinError:
+        return ""
+    return (f" It IS in {' and '.join(others)}: call again with family={others[0]!r}."
+            if others else "")
 
 
 # How a part_details exact hit identified its row (the candidate's `_match`). An enum, so a
@@ -1589,21 +1964,31 @@ def _exact_hits(rows: list[dict], wanted: str) -> list[dict]:
     description=(
         "One part by MPN, or by an orderable code its maker lists under it (the base part "
         "comes back with the code that matched): its extracted specs and, optionally, the full "
-        "TAS catalogue record behind them (datasheet URL, mechanical drawing, provenance)."
+        "TAS catalogue record behind them (datasheet URL, lifecycle status, mechanical drawing, "
+        "provenance). The family may be left out for an exact part number — it is found from the "
+        "number and the result says so; a partial number or an orderable code needs the family."
     ),
     structured_output=False,
 )
-def part_details(family: str, mpn: str, manufacturer: str | None = None,
+def part_details(family: str | None = None, mpn: str = "", manufacturer: str | None = None,
                  include_record: bool = True) -> CallToolResult:
     """One part, by MPN.
 
     Args:
+        family: 'capacitor', 'mosfet', 'magnetic', ... (see list_families). Optional for an
+            exact MPN: left out, the family is found from the exact part number (and the
+            result says so). A partial MPN or an orderable code needs it.
         mpn: the manufacturer part number, or one of the orderable codes the maker lists
             under it (substring match; an exact hit on an MPN or a code wins).
         manufacturer: needed only when two vendors ship the same MPN string.
         include_record: include the raw TAS record, not just the extracted specs.
     """
-    key = _family(family)
+    notes: list[str] = []
+    key = _family_for_mpn(family, mpn, "part_details", notes)
+    if not isinstance(mpn, str) or not mpn.strip():
+        raise KelvinError(Reason.MISSING_ARGUMENT,
+                          f"part_details needs `mpn`, e.g. part_details(family={key!r}, "
+                          f"mpn=\"IRF540N\")")
     page = _browse(key, {"filters": {"mpn": mpn}, "limit": 50})
     rows = page.get("rows") or []
     if manufacturer:
@@ -1612,10 +1997,14 @@ def part_details(family: str, mpn: str, manufacturer: str | None = None,
     exact = _exact_hits(rows, mpn)
     rows = exact or rows
     if not rows:
-        raise ValueError(
+        raise KelvinError(
+            Reason.NOT_FOUND,
             f"no {key} whose MPN contains {mpn!r}"
             + (f" from a manufacturer matching {manufacturer!r}" if manufacturer else "")
-            + f" ({page['total']} row(s) matched the MPN before any manufacturer filter)")
+            + f" ({page['total']} row(s) matched the MPN before any manufacturer filter)."
+            + (_elsewhere_hint(key, mpn) if not page["total"] else "")
+            + (" A packaging or reel suffix the catalogue does not list stops a match: try the "
+               "part number's stem." if not page["total"] else ""))
     if len(rows) > 1:
         # An ambiguous MPN is a short search, not a broken lookup — so it comes back as one,
         # with the same candidate type, instead of a bespoke {ambiguous: true} shape the
@@ -1624,12 +2013,12 @@ def part_details(family: str, mpn: str, manufacturer: str | None = None,
                             + (f" (orderable code {r['matchedOrderCode']})"
                                if r.get("matchedOrderCode") else "")
                             for r in rows[:15])
-        return _result(
+        return _with_notes(_result(
             f"{len(rows)} {key}s match {mpn!r} — name the exact MPN (or the manufacturer):\n"
             + listing,
             {"mode": "search", "family": key,
              "candidates": [_row_candidate(r) for r in rows[:15]],
-             "total": page["total"], "shown": min(len(rows), 15)})
+             "total": page["total"], "shown": min(len(rows), 15)}), notes)
 
     row = rows[0]
     numeric = kelvin.family_fields(key)["numeric"]
@@ -1641,14 +2030,14 @@ def part_details(family: str, mpn: str, manufacturer: str | None = None,
     payload = {"mode": "details", "family": key, "part": part}
     specs = "\n".join(f"  {n}: {_eng(row.get(n))}" for n in numeric if row.get(n) is not None)
     cats = ", ".join(f"{n}={row[n]}" for n in kelvin.family_fields(key)["string"] if row.get(n))
-    return _result(
+    return _with_notes(_result(
         f"{row['mpn']} ({row['manufacturer']}) — {key}"
         + (f" (orderable code {row['matchedOrderCode']})" if row.get("matchedOrderCode") else "")
         + f"\n{specs}"
         + (f"\n  {cats}" if cats else "")
         + (f"\n  case {row.get('caseCode')}" if row.get("caseCode") else "")
         + ("\n(the full TAS record is in the structured output)" if include_record else ""),
-        payload)
+        payload), notes)
 
 
 def _watts(w) -> str:
@@ -1823,9 +2212,18 @@ def _spec_extras(c: dict) -> str:
     annotations=_READ_NOTES,
     title="Recommend parts for a requirement",
     description=(
-        "Kelvin's deterministic selector: rank real parts against a designRequirements block "
-        "and return the candidates with the margins that ranked them. Same authority Kirchhoff "
-        "and Heaviside select through — no LLM judgement, reproducible."
+        "Kelvin's deterministic selector: rank real parts against a complete requirement block "
+        "and return the candidates with the margins that ranked them (no LLM judgement, "
+        "reproducible; the selector Kirchhoff and Heaviside use). `requirements` takes camelCase "
+        "designRequirements keys in SI base units — not search_parts' field names — and every key "
+        "the family requires must be given; nothing is defaulted. Required: "
+        + "; ".join(f"{fam} " + ", ".join(k for k, _, _ in keys)
+                    for fam, keys in _aliases.REQUIRED_REQUIREMENTS.items() if keys)
+        + "; controller options.topology, options.inputVoltage, options.switchingFrequency; "
+        "magnetic and connector require none (magnetic ranks on magnetizingInductance, connector "
+        "on positions / minimumCurrentPerContact). describe_family shows each family's keys with "
+        "an example. To see what exists without fixing every limit (e.g. a MOSFET with no "
+        "on-resistance limit in mind), use search_parts instead."
     ),
     meta=UI_PICKER_META,
     structured_output=False,
@@ -1946,11 +2344,14 @@ def recommend_parts(family: str, requirements: dict, options: dict | None = None
             tiebreaker option.
         include_envelope: attach each candidate's full datasheet record (large).
     """
-    key = _family(family)
+    notes: list[str] = []
+    key = _family_noted(family, notes)
     if key in BROWSE_ONLY:
-        raise ValueError(
+        raise KelvinError(
+            Reason.NOT_SUPPORTED,
             f"'{key}' has no selector — it is a browse-only family (no requirements emitter "
             f"exists for it yet). Use search_parts.")
+    requirements = _checked_requirements(key, requirements, options, notes)
     opts = dict(options or {})
     opts["maxCandidates"] = max(1, min(int(max_results), 50))
     opts["includeEnvelope"] = bool(include_envelope)
@@ -1961,7 +2362,8 @@ def recommend_parts(family: str, requirements: dict, options: dict | None = None
         # rejecting, so the caller can relax THAT one instead of guessing.
         detail = json.loads(str(error).split("\n")[0]) if str(error).startswith("{") else {}
         buckets = detail.get("rejections") or {}
-        raise ValueError(
+        raise KelvinError(
+            Reason.NO_CANDIDATES,
             f"no {key} satisfies those requirements "
             f"({detail.get('totalRowsConsidered', '?')} parts considered). Rejections by gate: "
             + (", ".join(f"{k}={v}" for k, v in sorted(buckets.items(), key=lambda kv: -kv[1]))
@@ -1994,7 +2396,7 @@ def recommend_parts(family: str, requirements: dict, options: dict | None = None
                         _spec_extras(c) if key in ("timing", "analog") else _mosfet_extras(c))
                      + _status_extra(c))
     rejected = result.get("rejections") or {}
-    return _result(
+    return _with_notes(_result(
         f"{len(cands)} {key} candidate(s), best first "
         f"(tiebreaker {result.get('tiebreaker', 'n/a')}). "
         f"{result.get('alternativesConsidered', 0):,} of "
@@ -2016,16 +2418,119 @@ def recommend_parts(family: str, requirements: dict, options: dict | None = None
             # Why a part is NOT here, per gate. `total` already says how many survived, so
             # the two are complementary rather than two names for one count.
             "rejections": rejected or None,
-        }))
+        })), notes)
+
+
+def _recommend_hint(family: str) -> str:
+    """The family's required keys and one call the selector accepts."""
+    required = _aliases.REQUIRED_REQUIREMENTS.get(family, [])
+    required_opts = _aliases.REQUIRED_OPTIONS.get(family, [])
+    example_req, example_opts = _aliases.REQUIREMENT_EXAMPLES[family]
+    parts = []
+    if required:
+        parts.append(f"{family} requires " + ", ".join(f"{k} ({unit})" for k, _, unit in required))
+    if required_opts:
+        parts.append(f"{family} requires in options "
+                     + ", ".join(f"{k} ({unit})" for k, _, unit in required_opts))
+    parts.append("example: " + _recommend_example(family, example_req, example_opts))
+    return ". ".join(parts) + "."
+
+
+# For a requirement block with the voltage and current but no on-resistance limit — "what 100 V
+# 20 A MOSFETs exist" — the selector has no answer (it needs every key) and Kelvin picks no limit
+# for the caller; the catalogue question is search_parts', so the refusal says how to ask it.
+_SEARCH_INSTEAD = {
+    "mosfet": ('search_parts(family="mosfet", filters={"vds_rated": {"min": 100}, '
+               '"id_continuous": {"min": 20}}, sort={"field": "rds_on", "dir": "asc"})'),
+    "diode": 'search_parts(family="diode", filters={"vrrm_rated": {"min": 100}, "if_avg_rated": {"min": 3}})',
+    "capacitor": ('search_parts(family="capacitor", filters={"capacitance": {"min": 1e-5}, '
+                  '"v_rated": {"min": 50}})'),
+    "igbt": 'search_parts(family="igbt", filters={"vces_rated": {"min": 1200}, "ic_continuous": {"min": 40}})',
+    "bjt": 'search_parts(family="bjt", filters={"vceo_rated": {"min": 45}, "ic_continuous": {"min": 0.1}})',
+}
+
+
+def _checked_requirements(family: str, requirements, options, notes: list[str]) -> dict:
+    """The requirements block with exact aliases applied (noted) and every REQUIRED key present
+    in a form the selector reads. Nothing is filled in: a missing key is MISSING_ARGUMENT."""
+    if requirements is None:
+        requirements = {}
+    if not isinstance(requirements, dict):
+        raise KelvinError(Reason.INVALID_VALUE,
+                          f"requirements must be an object of designRequirements keys -> values, "
+                          f"got {requirements!r}. " + _recommend_hint(family))
+    required = _aliases.REQUIRED_REQUIREMENTS.get(family, [])
+    known = [k for k, _, _ in required] + list(FAMILY_NOTES.get(family, ("", []))[1])
+    table = _aliases.REQUIREMENT_ALIASES.get(family, {})
+    out: dict = {}
+    for name, value in requirements.items():
+        canon, how = _aliases.resolve_name(name, known, table, "camel") if isinstance(name, str) \
+            else (None, None)
+        if canon is None:
+            canon = name             # a key the selector may read optionally: passed as given
+        elif how:
+            notes.append(f"read requirement {name!r} as {canon!r}")
+        if canon in out:
+            raise KelvinError(Reason.INVALID_VALUE,
+                              f"requirement {canon!r} is given twice (once as {name!r}); give it once")
+        out[canon] = value
+    for key, kind, unit in required:
+        value = out.get(key)
+        if value is None:
+            close = _aliases.suggest(key, [k for k in requirements if isinstance(k, str)])
+            hinted = [k for k in requirements if isinstance(k, str)
+                      and key in _aliases.REQUIREMENT_HINTS.get(family, {}).get(k, [])]
+            unread = hinted or close
+            spoke = (f" You sent {', '.join(repr(k) for k in unread)} — the key is {key!r}."
+                     if unread else "")
+            instead = (f" Kelvin picks no limit for you; to list what exists without one, ask the "
+                       f"catalogue: {_SEARCH_INSTEAD[family]}." if family in _SEARCH_INSTEAD else "")
+            raise KelvinError(
+                Reason.MISSING_ARGUMENT,
+                f"designRequirements missing {'numeric ' if kind == 'num' else ''}{key!r} "
+                f"({unit}).{spoke} " + _recommend_hint(family) + instead)
+        if kind == "num" and not _is_number(value):
+            raise KelvinError(
+                Reason.INVALID_VALUE,
+                f"designRequirements {key!r} is one plain number in SI base units ({unit}) — "
+                f"the rating the part must meet, not a range — got {value!r}. "
+                + _recommend_hint(family))
+        bounds = ("nominal", "minimum", "maximum")
+        if kind == "dim" and not (_is_number(value) or (
+                isinstance(value, dict) and any(b in value for b in bounds)
+                and all(_is_number(value[b]) for b in bounds if b in value))):
+            raise KelvinError(
+                Reason.INVALID_VALUE,
+                f"designRequirements {key!r} is a number in SI base units ({unit}) or "
+                f"{{\"nominal\"|\"minimum\"|\"maximum\": number}}, got {value!r}. "
+                + _recommend_hint(family))
+        if kind == "str" and not (isinstance(value, str) and value):
+            raise KelvinError(Reason.INVALID_VALUE,
+                              f"designRequirements {key!r} is a string ({unit}), got {value!r}")
+    opts = options if isinstance(options, dict) else {}
+    for key, kind, unit in _aliases.REQUIRED_OPTIONS.get(family, []):
+        value = opts.get(key)
+        if key == "switchingFrequency" and value is None:
+            value = opts.get("opFsw", (opts.get("operatingPoint") or {}).get("fsw")
+                             if isinstance(opts.get("operatingPoint"), dict) else None)
+        ok = (_is_number(value) if kind == "num" else isinstance(value, str) and bool(value))
+        if not ok:
+            raise KelvinError(
+                Reason.MISSING_ARGUMENT if value is None else Reason.INVALID_VALUE,
+                f"{family} select needs options.{key} ({unit})"
+                + ("" if value is None else f", got {value!r}") + ". " + _recommend_hint(family))
+    return out
 
 
 @_sync_tool(
     annotations=_READ_NOTES,
     title="Distribution of a spec",
     description=(
-        "How one numeric spec is distributed across a filtered slice of a family — bucket counts "
-        "(log or linear) plus how many parts state the value at all. Answers 'what is available' "
-        "questions that a top-N list cannot."
+        "The distribution of one numeric spec across a family or a filtered slice of it — 'how is "
+        "Rds(on) spread across 100 V MOSFETs', 'which capacitances exist at 450 V'. Bucket counts "
+        "(log or linear) plus how many parts state the value at all. `field` is one of the "
+        "family's numeric snake_case fields (describe_family); for the value counts of a "
+        "categorical field use search_parts with with_facets=true."
     ),
     structured_output=False,
 )
@@ -2038,7 +2543,10 @@ def spec_distribution(family: str, field: str, filters: dict | None = None,
         log: log10 buckets (right for capacitance, resistance, inductance); False for linear
             (right for voltage, temperature, position count).
     """
-    key = _family(family)
+    notes: list[str] = []
+    key = _family_noted(family, notes)
+    field = _checked_numeric_field(key, field, notes)
+    filters = _checked_filters(key, filters, notes)
     query: dict = {"limit": 0, "histogram": {"field": field, "buckets": max(1, min(buckets, 60)),
                                              "log": bool(log)}}
     if filters:
@@ -2053,7 +2561,7 @@ def spec_distribution(family: str, field: str, filters: dict | None = None,
             continue
         bar = "#" * max(1, round(20 * n / peak)) if peak else ""
         lines.append(f"  {_eng(edges[i])} .. {_eng(edges[i + 1])}: {n:>7,} {bar}")
-    return _result(
+    return _with_notes(_result(
         f"{field} across {page['total']:,} matching {key}(s): {hist.get('present', 0):,} state it, "
         f"{hist.get('absent', 0):,} do not "
         f"({'log' if hist.get('log') else 'linear'} buckets)\n" + "\n".join(lines),
@@ -2065,27 +2573,33 @@ def spec_distribution(family: str, field: str, filters: dict | None = None,
             "present": hist.get("present"),
             "absent": hist.get("absent"),
             "filters": filters or None,
-        }))
+        })), notes)
 
 
 @_sync_tool(
     annotations=_READ_NOTES,
     title="Cross-reference a part",
     description=(
-        "Find substitutes for a part by MPN — the deterministic, program-only cross-reference "
-        "the Kelvin web app runs: pre-gate the catalogue at the ranker's own reject edges, then "
-        "score every candidate on value, ratings, footprint and mount type. No LLM judgement. "
-        "An original whose own specs are incomplete can never yield a clean 'recommended'."
+        "Find a replacement, second source or drop-in substitute for a part number — the "
+        "deterministic cross-reference the Kelvin web app runs: pre-gate the catalogue at the "
+        "ranker's own reject edges, then score every candidate on value, ratings, footprint and "
+        "mount type, with per-parameter verdicts. No LLM judgement. An original whose own specs "
+        "are incomplete can never yield a clean 'recommended'. The family may be left out for an "
+        "exact part number (found from the number, and said so). Families covered: "
+        + ", ".join(XREF_FAMILIES) + ". For a BOM file use crossref_bom where this server "
+        "offers it; otherwise call this once per BOM line."
     ),
     meta=UI_PICKER_META,
     structured_output=False,
 )
-def cross_reference(family: str, mpn: str, manufacturer: str | None = None,
+def cross_reference(family: str | None = None, mpn: str = "", manufacturer: str | None = None,
                     target_manufacturers: list[str] | None = None,
                     same_type: bool = True, max_results: int = 12) -> CallToolResult:
     """Scored substitutes for one catalogue part.
 
     Args:
+        family: the original's family (see list_families). Optional for an exact MPN: left
+            out, it is found from the exact part number (and the result says so).
         mpn: the original part number (it must be in the catalogue — look it up with
             part_details first if unsure).
         target_manufacturers: restrict substitutes to these vendors; omitted, every OTHER
@@ -2093,10 +2607,28 @@ def cross_reference(family: str, mpn: str, manufacturer: str | None = None,
         same_type: keep candidates of the original's own type (technology / device type /
             connector family). False widens the search across types.
     """
-    key = _family(family)
-    result = _xref({"op": "crossref", "family": key, "mpn": mpn, "manufacturer": manufacturer,
+    notes: list[str] = []
+    key = _family_for_mpn(family, mpn, "cross_reference", notes)
+    if key not in XREF_FAMILIES:
+        raise KelvinError(
+            Reason.NOT_SUPPORTED,
+            f"no cross-reference model for {key!r} — the ranker covers {', '.join(XREF_FAMILIES)}. "
+            f"For a {key}, compare candidates yourself: part_details for the original's specs, then "
+            f"search_parts(family={key!r}, filters=...) on the specs that matter.")
+    if not isinstance(mpn, str) or not mpn.strip():
+        raise KelvinError(Reason.MISSING_ARGUMENT,
+                          f"cross_reference needs `mpn`, e.g. cross_reference(family={key!r}, "
+                          f"mpn=\"IRF540N\")")
+    try:
+        result = _xref({"op": "crossref", "family": key, "mpn": mpn, "manufacturer": manufacturer,
                     "manufacturers": target_manufacturers or [],
-                    "sameType": bool(same_type), "maxResults": max(1, min(max_results, 40))})
+                        "sameType": bool(same_type), "maxResults": max(1, min(max_results, 40))})
+    except KelvinError as error:
+        if error.reason is Reason.NOT_FOUND:
+            raise KelvinError(Reason.NOT_FOUND, str(error) + "." + _elsewhere_hint(key, mpn)
+                              + " part_details(family, mpn) shows what the catalogue holds under "
+                                "a partial number.") from error
+        raise
     original = result["original"]
     ranked = result.pop("ranked")
     lines = []
@@ -2130,7 +2662,7 @@ def cross_reference(family: str, mpn: str, manufacturer: str | None = None,
     if result.get("targetsFromFacet"):
         header += f"\nTargets: every other vendor in the family ({len(result['targets'])})."
 
-    return _result(header + ":\n" + "\n".join(lines), _no_nulls({
+    return _with_notes(_result(header + ":\n" + "\n".join(lines), _no_nulls({
         "mode": "crossref",
         "family": key,
         "candidates": [_candidate(c) for c in ranked],
@@ -2148,7 +2680,11 @@ def cross_reference(family: str, mpn: str, manufacturer: str | None = None,
         "originalVerified": result.get("origVerified"),
         "missingSpecs": result.get("missingKeys") or None,
         "caveat": " ".join(caveats) or None,
-    }))
+    })), notes)
+
+
+_require_in_schema("part_details", "mpn")
+_require_in_schema("cross_reference", "mpn")
 
 
 # --- a bill of materials, cross-referenced ------------------------------------
@@ -2195,7 +2731,8 @@ def _work_dir() -> Path:
 
 def _crossref_dir(crossref: str) -> Path:
     if not re.fullmatch(r"[0-9a-f]{12}", crossref or ""):
-        raise ValueError(f"{crossref!r} is not a crossref_bom handle (12 hex characters)")
+        raise KelvinError(Reason.INVALID_VALUE,
+                          f"{crossref!r} is not a crossref_bom handle (12 hex characters)")
     return _work_dir() / f"bom-{crossref}"
 
 
@@ -2206,13 +2743,18 @@ def _read_bom(bom: str) -> tuple[dict, str]:
 
     name = display_name(bom)
     if PUBLIC_MODE and not str(bom).strip().startswith("artifact://"):
-        raise ValueError("this public server reads a BOM only as artifact://<id>; a path on the "
+        raise KelvinError(Reason.NOT_SUPPORTED,
+                          "this public server reads a BOM only as artifact://<id>; a path on the "
                          "server or an arbitrary URL is not accepted")
     with resolved(bom, "KELVIN", "BOM") as path:
         if path.is_dir():
-            raise ValueError(f"{bom} is a directory; crossref_bom reads one BOM file "
+            raise KelvinError(Reason.BOM_UNREADABLE,
+                              f"{bom} is a directory; crossref_bom reads one BOM file "
                              f"({', '.join(BOM_SUFFIXES)})")
-        return read_bom_file(path, name), name
+        try:
+            return read_bom_file(path, name), name
+        except ValueError as error:          # bomfile's refusals: the file is not a readable BOM
+            raise KelvinError(Reason.BOM_UNREADABLE, str(error)) from error
 
 
 def _ranked_inline(c: dict, best: bool) -> dict:
@@ -2523,7 +3065,8 @@ class _Jobs:
     @staticmethod
     def _path(job_id: str) -> Path:
         if not re.fullmatch(r"[0-9a-f]{12}", job_id or ""):
-            raise ValueError(f"{job_id!r} is not a Kelvin job id (12 hex characters)")
+            raise KelvinError(Reason.INVALID_VALUE,
+                              f"{job_id!r} is not a Kelvin job id (12 hex characters)")
         return _work_dir() / "jobs" / f"{job_id}.json"
 
     def _save(self, job: _Job) -> None:
@@ -2566,8 +3109,9 @@ class _Jobs:
         if job is not None:
             return job
         if not path.exists():
-            raise ValueError(f"no Kelvin job {job_id!r} — it was never submitted here, or "
-                             f"{path} was removed")
+            raise KelvinError(Reason.NOT_FOUND,
+                              f"no Kelvin job {job_id!r} — it was never submitted here, or "
+                              f"{path} was removed")
         stored = json.loads(path.read_text(encoding="utf-8"))
         job = _Job(job_id, stored.get("label", ""), stored["state"],
                    **{k: stored.get(k) for k in ("phase", "submittedAt", "finishedAt", "error",
@@ -2631,9 +3175,10 @@ def job_result(job: str) -> CallToolResult:
     """
     handle = JOBS.get(job)
     if handle.state != "done":
-        raise ValueError(f"job {job} is {handle.state}, not done"
-                         + (f" — {handle.error}" if handle.error else "")
-                         + ". Poll job_status until it reports 'done'.")
+        raise KelvinError(Reason.NOT_READY,
+                          f"job {job} is {handle.state}, not done"
+                          + (f" — {handle.error}" if handle.error else "")
+                          + ". Poll job_status until it reports 'done'.")
     return _result(handle.digest or "", handle.envelope(with_result=True))
 
 
@@ -2736,7 +3281,8 @@ def _crossref_bom_compute(bom, doc, name, targets, same_type, max_results, top, 
         answers.update({g["key"]: g for g in result["groups"]})
     missing = [k for k in groups if k not in answers]
     if missing:
-        raise RuntimeError(f"the cross-reference worker answered {len(answers)} of "
+        raise KelvinRuntimeError(Reason.WORKER_ERROR,
+                                 f"the cross-reference worker answered {len(answers)} of "
                            f"{len(groups)} BOM groups; it lost {len(missing)}")
     if progress:
         progress(f"writing the cross-reference of {len(keyed):,} BOM lines")
@@ -2908,17 +3454,19 @@ def crossref_bom_line(crossref: str, ref: str) -> CallToolResult:
     """
     path = _crossref_dir(crossref) / "crossref.json"
     if not path.exists():
-        raise ValueError(f"no BOM cross-reference {crossref!r} — it was never run here, or "
-                         f"{path.parent} was removed. Run crossref_bom again.")
+        raise KelvinError(Reason.NOT_FOUND,
+                          f"no BOM cross-reference {crossref!r} — it was never run here, or "
+                          f"{path.parent} was removed. Run crossref_bom again.")
     stored = json.loads(path.read_text(encoding="utf-8"))
     full = stored["full"]
     found = [line for line in full["lines"]
              if line["ref"] == ref or ref in (line.get("_refs") or ())]
     if not found:
         refs = [line["ref"] for line in full["lines"]]
-        raise ValueError(f"no line {ref!r} in BOM cross-reference {crossref} — it holds "
-                         f"{len(refs)} line(s): {', '.join(refs[:20])}"
-                         + (" …" if len(refs) > 20 else ""))
+        raise KelvinError(Reason.NOT_FOUND,
+                          f"no line {ref!r} in BOM cross-reference {crossref} — it holds "
+                          f"{len(refs)} line(s): {', '.join(refs[:20])}"
+                          + (" …" if len(refs) > 20 else ""))
     line = found[0]
     payload: dict = {"mode": "bom", "lines": [line], "total": 1,
                      "sourced": 1 if line["mpn"] else 0, "caveat": full["caveat"]}
@@ -2969,14 +3517,16 @@ def crossref_bom_lines(crossref: str, status: str | None = None, offset: int = 0
     """
     path = _crossref_dir(crossref) / "crossref.json"
     if not path.exists():
-        raise ValueError(f"no BOM cross-reference {crossref!r} — it was never run here, or "
-                         f"{path.parent} was removed. Run crossref_bom again.")
+        raise KelvinError(Reason.NOT_FOUND,
+                          f"no BOM cross-reference {crossref!r} — it was never run here, or "
+                          f"{path.parent} was removed. Run crossref_bom again.")
     stored = json.loads(path.read_text(encoding="utf-8"))
     full = stored["full"]
     inline = stored["inline"]
     known = ("exact", "recommended", "partial", "no_substitute", "unsourced")
     if status is not None and status not in known:
-        raise ValueError(f"status {status!r} is not one of {', '.join(known)}")
+        raise KelvinError(Reason.INVALID_VALUE,
+                          f"status {status!r} is not one of {', '.join(known)}")
     offset, limit = max(0, int(offset)), max(1, min(int(limit), 1000))
     chosen = [line for line in inline if status is None or line["status"] == status]
     page = chosen[offset:offset + limit]
@@ -3010,33 +3560,95 @@ def crossref_bom_lines(crossref: str, status: str | None = None, offset: int = 0
 # list them; they only tell the model WHICH tools to use and in what order — every verdict still
 # comes from the tools.
 
+# Argument descriptions travel in prompts/list, so a client can show what each one is for.
+from typing import Annotated                       # noqa: E402
+
+from pydantic import Field                          # noqa: E402
+
+_MPN_ARG = Annotated[str, Field(description="The manufacturer part number, e.g. IRF540N")]
+_FAMILY_OPT = Annotated[str, Field(description="Optional: mosfet, capacitor, magnetic, ... "
+                                               "(found from an exact part number when left out)")]
+_FAMILY_ARG = Annotated[str, Field(description="mosfet, diode, capacitor, resistor, magnetic, "
+                                               "controller, igbt, bjt, varistor, analog, timing "
+                                               "or connector")]
+_MAKERS_ARG = Annotated[str, Field(description="Optional: comma-separated manufacturers to take "
+                                               "substitutes from, e.g. 'Würth Elektronik, TDK'")]
+
+
 @mcp.prompt(title="Find a replacement for a part")
-def find_replacement(mpn: str, family: str = "", target_manufacturers: str = "") -> str:
-    """Second-source / drop-in replacement search for one MPN."""
-    fam = (f"in the {family} family" if family else
-           "(call list_families first if the family is unclear)")
-    maker = (f" restricted to {target_manufacturers}" if target_manufacturers else "")
-    return (f"Find replacements for {mpn} {fam}{maker}. Use part_details to confirm the original "
-            f"is in the catalogue, then cross_reference. Report each substitute's per-parameter "
-            f"verdicts and failing checks, and say plainly when the original's own record is "
-            f"incomplete (the honesty cap) instead of calling anything a drop-in.")
+def find_replacement(mpn: _MPN_ARG, family: _FAMILY_OPT = "",
+                     target_manufacturers: _MAKERS_ARG = "") -> str:
+    """Second source / drop-in replacement for one part number, with per-parameter verdicts."""
+    fam = f" (family: {family})" if family else ""
+    makers = ("" if not target_manufacturers else
+              f" Restrict substitutes to {target_manufacturers} (target_manufacturers).")
+    return (f"Find replacements for {mpn}{fam}.{makers} Call cross_reference with mpn={mpn!r}"
+            + (f" and family={family!r}" if family else
+               " (leave the family out: it is found from an exact part number; if Kelvin answers "
+               "that the number is partial or ambiguous, call part_details with the family it "
+               "names to pick the exact part)")
+            + ". Report each substitute's grade, the parameters that fail or are unverified, and "
+            "the datasheet links from the result. When the original's own record is incomplete "
+            "(the honesty cap), say so plainly instead of calling anything a drop-in.")
+
+
+@mcp.prompt(title="Replace an obsolete or last-time-buy part")
+def replace_obsolete(mpn: _MPN_ARG, family: _FAMILY_OPT = "",
+                     target_manufacturers: _MAKERS_ARG = "") -> str:
+    """An end-of-life / last-time-buy part: confirm what the catalogue says about it, then find
+    in-production substitutes."""
+    fam = f", family={family!r}" if family else ""
+    return (f"{mpn} is end of life or on last-time buy. 1) part_details(mpn={mpn!r}{fam}) and "
+            f"report the lifecycle status its record states (or that it states none). "
+            f"2) cross_reference(mpn={mpn!r}{fam}"
+            + (f", target_manufacturers=[{', '.join(repr(m.strip()) for m in target_manufacturers.split(',') if m.strip())}]"
+               if target_manufacturers else "")
+            + ") for substitutes. 3) List the best substitutes with their own lifecycle status "
+            "(from their records via part_details), grade, and every failing or unverified "
+            "parameter, and the datasheet links. Do not call a substitute in production unless "
+            "its record says so.")
+
+
+@mcp.prompt(name="check_bom", title="Check a BOM for substitutes")
+def crossref_bom_prompt(bom: Annotated[str, Field(description=(
+        "The BOM: an artifact:// reference or file path where this server reads BOM files, "
+        "or pasted lines of part numbers (one per line, optionally with the designator)"))],
+                        target_manufacturers: _MAKERS_ARG = "") -> str:
+    """Second sources for every line of a bill of materials."""
+    makers = (f" into {target_manufacturers} (target_manufacturers)" if target_manufacturers
+              else "")
+    if mcp._tool_manager.get_tool("crossref_bom") is not None:
+        route = ("If it is a file reference, call crossref_bom on it — it identifies every line and "
+                 "answers in one table; summarise totals and the lines worth a look rather than "
+                 "re-listing it. If it is pasted text, call cross_reference once per part number.")
+    else:
+        route = ("This server takes no BOM files, so call cross_reference once per part number "
+                 "(the family may be left out for an exact part number).")
+    return (f"Cross-reference this BOM{makers}:\n{bom}\n\n{route} For each line report whether "
+            f"the part was found, the best substitute with its grade, and anything failing or "
+            f"unverified. A part Kelvin cannot find is reported as such, never guessed.")
 
 
 @mcp.prompt(title="Shortlist parts for a requirement")
-def shortlist_parts(family: str, requirement: str) -> str:
-    """Rank real, stocked parts against a plain-language requirement."""
-    return (f"Shortlist {family} parts for: {requirement}. Call describe_family({family!r}) for the "
-            f"exact fields and requirement keys, then recommend_parts with SI-unit requirements, "
-            f"or search_parts with filters if no selector exists. Quote datasheet links from the "
-            f"results and say which requirement each candidate meets with least margin.")
+def shortlist_parts(family: _FAMILY_ARG, requirement: Annotated[str, Field(
+        description="The requirement in plain words, e.g. '100 V, 20 A, under 10 mOhm'")]) -> str:
+    """Rank real parts against a plain-language requirement."""
+    return (f"Shortlist {family} parts for: {requirement}. Call describe_family({family!r}) for "
+            f"the requirement keys recommend_parts needs and its example call. If the requirement "
+            f"gives every required key, call recommend_parts with them in SI base units; if it "
+            f"leaves one open (e.g. no on-resistance limit), do not invent one — use search_parts "
+            f"with filters on what was given and say which limit was left open. Quote datasheet "
+            f"links from the results and say which requirement each candidate meets with least "
+            f"margin.")
 
 
 @mcp.prompt(title="What is available for a spec")
-def spec_landscape(family: str, spec: str) -> str:
+def spec_landscape(family: _FAMILY_ARG, spec: Annotated[str, Field(
+        description="The numeric spec, e.g. 'rds_on' or 'on-resistance'")]) -> str:
     """How a spec is spread across the catalogue before choosing a value."""
-    return (f"Show how {spec} is distributed across {family} parts: describe_family to confirm the "
-            f"field name, then spec_distribution, and report how many parts state the value at "
-            f"all. Do not treat unstated values as zero.")
+    return (f"Show how {spec} is distributed across {family} parts: describe_family({family!r}) "
+            f"for the numeric field that holds it, then spec_distribution, and report how many "
+            f"parts state the value at all. Do not treat unstated values as zero.")
 
 
 @mcp.resource(
@@ -3098,7 +3710,7 @@ def build_app():
             mcp.remove_tool(tool)
         UI_BUNDLES.pop(UI_CROSSREF_URI, None)
         mcp._resource_manager._resources.pop(UI_CROSSREF_URI, None)
-    _instrument_usage()
+    _instrument_calls()
     assert_widgets_resolve()
     app = mcp.streamable_http_app()
     app.add_middleware(

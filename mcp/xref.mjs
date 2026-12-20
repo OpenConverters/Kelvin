@@ -15,7 +15,7 @@
 //   {"id":2,"op":"crossref","family":"capacitor","mpn":"...","manufacturer":"...",
 //    "manufacturers":["Vishay"],"sameType":true,"maxResults":12,"poolLimit":800}
 //
-//   {"id":1,"ok":true,"result":{...}} | {"id":1,"ok":false,"error":"..."}
+//   {"id":1,"ok":true,"result":{...}} | {"id":1,"ok":false,"error":"...","reason":"NOT_FOUND"|null}
 //
 //   node xref.mjs [--shards <dir>]
 
@@ -39,12 +39,21 @@ const SHARDS = resolve(arg('shards', join(KELVIN, 'web', 'public', 'kelvin')))
 const wasm = await import(pathToFileURL(join(KELVIN, 'web', 'public', 'kelvin.js')).href)
 const M = await wasm.default()
 
+// Why a request failed, as the server's fixed code (mcp/errors.py Reason), set where it is thrown
+// and sent as the reply's `reason`. The server decides on the code, never on the message; an error
+// thrown without one reaches it as WORKER_ERROR.
+function fail(reason, message) {
+  const err = new Error(message)
+  err.reason = reason
+  return err
+}
+
 const loaded = new Map() // family -> load_shard meta
 function ensureShard(family) {
   if (loaded.has(family)) return loaded.get(family)
   const p = join(SHARDS, `${family}.kidx`)
   if (!existsSync(p)) {
-    throw new Error(`no shard for '${family}' at ${p} — run web/scripts/build-kelvin-shards.sh`)
+    throw fail('DATA_ERROR', `no shard for '${family}' at ${p} — run web/scripts/build-kelvin-shards.sh`)
   }
   const out = M.load_shard(family, readFileSync(p))
   if (typeof out === 'string' && out.startsWith('Exception: ')) {
@@ -64,7 +73,7 @@ function ensureCurves(family) {
   if (curvesLoaded.has(family) || meta.curvesBuildId === undefined) return
   const p = join(SHARDS, `${family}.curves.kidx`)
   if (!existsSync(p)) {
-    throw new Error(`no curve shard for '${family}' at ${p} — run web/scripts/build-kelvin-shards.sh`)
+    throw fail('DATA_ERROR', `no curve shard for '${family}' at ${p} — run web/scripts/build-kelvin-shards.sh`)
   }
   const out = M.load_curve_shard(family, readFileSync(p))
   if (typeof out === 'string' && out.startsWith('Exception: ')) {
@@ -145,14 +154,14 @@ async function findOriginal(family, mpn, manufacturer) {
     rows = rows.filter((r) => (r.manufacturer ?? '').toLowerCase().includes(want))
   }
   if (!rows.length) {
-    throw new Error(`no ${family} in the catalogue whose MPN contains '${mpn}'` +
+    throw fail('NOT_FOUND', `no ${family} in the catalogue whose MPN contains '${mpn}'` +
       (manufacturer ? ` from a manufacturer matching '${manufacturer}'` : '') +
       ` (${page.total} row(s) matched the MPN filter before the manufacturer filter)`)
   }
   const exact = rows.filter((r) => r.mpn.toLowerCase() === mpn.toLowerCase())
   const pool = exact.length ? exact : rows
   if (pool.length > 1) {
-    const err = new Error(
+    const err = fail('AMBIGUOUS',
       `'${mpn}' matches ${pool.length} ${family} rows — name the manufacturer, or use the exact ` +
       `MPN: ${pool.slice(0, 10).map((r) => `${r.mpn} (${r.manufacturer})`).join(', ')}`)
     err.choices = pool.slice(0, 10).map((r) => ({ mpn: r.mpn, manufacturer: r.manufacturer }))
@@ -176,10 +185,10 @@ async function makersOf(family) {
 async function crossref(req) {
   const { family, mpn } = req
   if (!XREF.some((f) => f.key === family)) {
-    throw new Error(`no cross-reference model for '${family}' — the ranker covers ` +
+    throw fail('NOT_SUPPORTED', `no cross-reference model for '${family}' — the ranker covers ` +
       `${XREF.map((f) => f.key).join(', ')}`)
   }
-  if (!mpn) throw new Error('cross_reference needs an mpn')
+  if (!mpn) throw fail('MISSING_ARGUMENT', 'cross_reference needs an mpn')
   const original = await findOriginal(family, mpn, req.manufacturer)
 
   // Target vendors: the caller's list, or every other vendor that actually has parts in this
@@ -190,7 +199,7 @@ async function crossref(req) {
     manufacturers = (await makersOf(family)).filter((m) => m !== original.manufacturer)
     targetsFromFacet = true
     if (!manufacturers.length) {
-      throw new Error(`the ${family} catalogue has no vendor other than ${original.manufacturer}`)
+      throw fail('NO_CANDIDATES', `the ${family} catalogue has no vendor other than ${original.manufacturer}`)
     }
   }
   return rank(family, original, manufacturers, targetsFromFacet, req)
@@ -702,7 +711,7 @@ async function bom(req) {
     try { ensureShard(f) } catch (e) { broken.push(String(e.message || e)) }
   }
   if (broken.length) {
-    throw new Error(`the catalogue could not be opened, so its answers would be incomplete: ${broken.join('; ')}`)
+    throw fail('DATA_ERROR', `the catalogue could not be opened, so its answers would be incomplete: ${broken.join('; ')}`)
   }
   const groups = []
   for (const line of req.lines ?? []) {
@@ -752,6 +761,6 @@ for await (const line of rl) {
     reply({ id: req.id ?? null, ok: true, result })
   } catch (e) {
     reply({ id: req.id ?? null, ok: false, error: String(e.message || e),
-            choices: e.choices ?? null })
+            reason: e.reason ?? null, choices: e.choices ?? null })
   }
 }
