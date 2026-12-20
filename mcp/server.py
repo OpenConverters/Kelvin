@@ -28,6 +28,7 @@ Run:
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import hashlib
 import json
@@ -1127,24 +1128,79 @@ ENGINE_MAX_FAMILIES = _engine_max_families()
 _engine_families: list[str] = []   # the families the current engine has opened
 
 
-def _eng_for(family: str):
-    """The engine for a call that opens `family` (browse, select). At the limit, a family the
-    engine does not hold gets a fresh engine, and the old one is freed when its last caller
-    finishes. Record fetches by byte range open no family and keep using _eng_handle()."""
-    global _engine
-    with _engine_lock:
-        if _engine is None:
-            _engine = kelvin.Engine(_data_dir(), _index_dir(), False)
-            _engine_families.clear()
-        elif (ENGINE_MAX_FAMILIES is not None and family not in _engine_families
-                and len(_engine_families) >= ENGINE_MAX_FAMILIES):
-            print(f"kelvin: replaced the engine to open {family} (it held "
-                  f"{', '.join(_engine_families)}; at most {ENGINE_MAX_FAMILIES})", file=sys.stderr)
-            _engine = kelvin.Engine(_data_dir(), _index_dir(), False)
-            _engine_families.clear()
+# Callers that opened a family and are still using the engine. A swap waits until this is 0, so
+# the old engine (and the families it loaded) is gone before the new one loads anything: two
+# engines alive at once was the public server's OOM (resistor + capacitor > the 3 GB cap).
+_engine_cv = threading.Condition(_engine_lock)
+_engine_users = 0
+_swaps_waiting = 0          # callers waiting to swap; new callers queue behind them (no starvation)
+ENGINE_SWAP_WAIT_SECONDS = 30.0
+
+
+@contextlib.contextmanager
+def _engine_session(family: str):
+    """The engine for a call that opens `family` (browse, select), held for the whole call.
+
+    At the family limit, a family the engine does not hold gets a fresh engine, but only once
+    every caller of the current one has finished: the swap drops the old engine first, then
+    builds the new one, so at most one engine's families are ever resident. A swap that cannot
+    happen within ENGINE_SWAP_WAIT_SECONDS is refused with Reason.NOT_READY (retry shortly)
+    instead of risking the memory cap. Record fetches by byte range open no family and use
+    _eng_handle()."""
+    global _engine, _engine_users, _swaps_waiting
+    deadline = time.monotonic() + ENGINE_SWAP_WAIT_SECONDS
+    queued = False
+    with _engine_cv:
+        try:
+            while True:
+                if _engine is None:
+                    _engine = kelvin.Engine(_data_dir(), _index_dir(), False)
+                    _engine_families.clear()
+                swap = (ENGINE_MAX_FAMILIES is not None and family not in _engine_families
+                        and len(_engine_families) >= ENGINE_MAX_FAMILIES)
+                if not swap and (queued or _swaps_waiting == 0):
+                    break
+                if swap and _engine_users == 0:
+                    print(f"kelvin: replaced the engine to open {family} (it held "
+                          f"{', '.join(_engine_families)}; at most {ENGINE_MAX_FAMILIES})",
+                          file=sys.stderr)
+                    _engine = None                   # free the old engine BEFORE building the new
+                    _engine = kelvin.Engine(_data_dir(), _index_dir(), False)
+                    _engine_families.clear()
+                    break
+                if swap and not queued:
+                    queued = True
+                    _swaps_waiting += 1
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise KelvinError(
+                        Reason.NOT_READY,
+                        f"the server is busy with another component family "
+                        f"({', '.join(_engine_families)}) and holds one at a time; retry the call "
+                        f"for {family} in a few seconds.")
+                _engine_cv.wait(remaining)
+        finally:
+            if queued:
+                _swaps_waiting -= 1
+                _engine_cv.notify_all()
         if family not in _engine_families:
             _engine_families.append(family)
-        return _engine
+        _engine_users += 1
+        engine = _engine
+    try:
+        yield engine
+    finally:
+        with _engine_cv:
+            _engine_users -= 1
+            _engine_cv.notify_all()
+
+
+def _eng_for(family: str):
+    """The engine for `family`, for a caller that does not hold it across a call (tests, quick
+    lookups). Calls that load a family and use it must take _engine_session() instead, or a swap
+    cannot see them and two engines can be alive at once."""
+    with _engine_session(family) as engine:
+        return engine
 
 
 def _catalogue_drift(family: str, rows: int) -> str | None:
@@ -1175,7 +1231,8 @@ def _browse(family: str, query: dict) -> dict:
     (_checked_filters, _checked_sort, _checked_numeric_field), so a caller's mistake is refused
     with its reason and the family's vocabulary; what the engine still refuses comes back as its
     own InvalidOptions (reason ENGINE_REJECTED)."""
-    return _eng_for(family).browse(family, query)
+    with _engine_session(family) as engine:
+        return engine.browse(family, query)
 
 
 # --- the search vocabulary, checked before the engine ----------------------------------------
@@ -2356,7 +2413,8 @@ def recommend_parts(family: str, requirements: dict, options: dict | None = None
     opts["maxCandidates"] = max(1, min(int(max_results), 50))
     opts["includeEnvelope"] = bool(include_envelope)
     try:
-        result = _eng_for(key).select(key, requirements, opts)
+        with _engine_session(key) as engine:
+            result = engine.select(key, requirements, opts)
     except kelvin.NoCandidates as error:
         # The rejection histogram is the answer to "why nothing?" — it says which gate did the
         # rejecting, so the caller can relax THAT one instead of guessing.
