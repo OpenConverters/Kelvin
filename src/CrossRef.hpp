@@ -1728,6 +1728,8 @@ inline bool fail_noted_later(const std::string& cat, const std::string& key) {
     if (key == "temp_min_C" || key == "temp_max_C") return true;
     static const std::set<std::pair<std::string, std::string>> k = {
         {"resistor", "tcr"},          {"resistor", "max_voltage_V"},
+        // The working-voltage block names both overload voltages (ABT #3737).
+        {"resistor", "max_overload_voltage_V"},
         {"diode", "tj_max"},          {"igbt", "tj_max"},
         {"bjt", "tj_max"},            {"mosfet", "tj_max"},
         {"diode", "surge_current"},   {"diode", "esd_voltage_contact"},
