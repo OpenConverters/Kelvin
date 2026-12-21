@@ -83,6 +83,10 @@ export const XREF = [
       // -> null, never 'no'. A stated-automotive original is never 'recommended' against a
       // substitute not stated automotive.
       automotive: r.automotive || null,
+      // v32 (owner 2026-12-21, ABT #3649): MAS part.application ('power' / 'signalProcessing' /
+      // 'interferenceSuppression'), null when unstated. Two different stated applications are
+      // major_review; one stated by a single record caps the pair below drop_in.
+      application: r.application ?? null,
       ...magneticCurves(r) }),
     params: [
       { key: 'value', label: 'L', row: 'inductance', unit: 'H' },
@@ -93,6 +97,7 @@ export const XREF = [
       { key: 'srf', label: 'SRF', row: 'srf', unit: 'Hz' },
       { key: 'temp_max_C', label: 'T max', row: 'temp_max_c', unit: '°C' },
       { key: 'shielded', label: 'shielded', row: 'shielded', str: true },
+      { key: 'application', label: 'application', row: 'application', str: true },
     ],
   },
   {
@@ -891,6 +896,8 @@ const BEAD_VARIANT = {
     rated_current_points: r.rated_current_points ?? null,
     // v29 (owner 2026-12-08, ABT #3199): MAS part.automotive, as on the inductor model.
     automotive: r.automotive || null,
+    // v32 (owner 2026-12-21, ABT #3649): MAS part.application, as on the inductor model.
+    application: r.application ?? null,
     ...magneticCurves(r) }),
   params: [
     { key: 'impedance_100mhz', label: 'Z@100M', row: 'impedance_100mhz', unit: 'Ω' },
@@ -900,6 +907,7 @@ const BEAD_VARIANT = {
     { key: 'rated_current', label: 'I rated', row: 'rated_current', unit: 'A' },
     { key: 'temp_min_C', label: 'T min', row: 'temp_min_c', unit: '°C' },
     { key: 'temp_max_C', label: 'T max', row: 'temp_max_c', unit: '°C' },
+    { key: 'application', label: 'application', row: 'application', str: true },
   ],
 }
 

@@ -756,6 +756,15 @@ void row_io(Ar& ar, MagneticRow& r) {
     ar.dbl(r.impedance_spot);       // v29 (owner 2026-12-08, ABT #3077: |Z| at one frequency)
     ar.dbl(r.impedance_spot_freq);  // v29
     ar.str(r.automotive);           // v29 (owner 2026-12-08, ABT #3199: part.automotive)
+    {  // v32 (owner 2026-12-21, ABT #3649: part.application, MagneticApplication as u32)
+        uint32_t app = static_cast<uint32_t>(r.application);
+        ar.u32(app);
+        if constexpr (!Ar::writing) {
+            if (app > kMagneticApplicationMax)
+                throw std::runtime_error("kelvin: corrupt shard (magnetic application out of range)");
+            r.application = static_cast<MagneticApplication>(app);
+        }
+    }
     ar.boolean(r.is_production);
 }
 

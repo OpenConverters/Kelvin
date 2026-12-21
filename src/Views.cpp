@@ -3286,6 +3286,21 @@ std::optional<MagneticRow> extract_magnetic(const json& env) {
     // same tri-state way. Nothing is decoded from a part number or a series.
     if (const json* au = obj_get(*part, "automotive"); au && au->is_boolean())
         r.automotive = au->get<bool>() ? "yes" : "no";
+    // Application (v32, owner 2026-12-21, ABT #3649): MAS magneticDatasheetPart.application, the
+    // schema's enum (utils.json#/$defs/application). Read from part.application only (nine TAS
+    // records carry an unrelated object under datasheetInfo.application, which is not this
+    // field). Absent or null stays Unstated; any other value is a data error, never a guess.
+    if (const json* ap = obj_get(*part, "application"); ap && !ap->is_null()) {
+        const std::string a = ap->is_string() ? ap->get<std::string>() : std::string();
+        if (a == "power") r.application = MagneticApplication::Power;
+        else if (a == "signalProcessing") r.application = MagneticApplication::SignalProcessing;
+        else if (a == "interferenceSuppression")
+            r.application = MagneticApplication::InterferenceSuppression;
+        else
+            throw std::invalid_argument(*mpn + ": magnetic part.application " + ap->dump() +
+                                        " is not one of power / signalProcessing / "
+                                        "interferenceSuppression");
+    }
     // Operating-temperature range (v20): PEAS datasheetInfoThermal thermal.operatingTemperature,
     // the only temperature key the magnetic catalogue uses (survey of magnetics.ndjson,
     // 2026-11-09: 80,794 of 97,191 records state it, 74,954 with a minimum). Straight from the

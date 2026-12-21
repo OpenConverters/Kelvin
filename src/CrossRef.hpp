@@ -49,6 +49,7 @@
 #include "CrossRefMagneticCurves.hpp"  // magnetic curves (owner 2026-11-14)
 #include "CrossRefParams.hpp"
 #include "CrossRefScore.hpp"
+#include "Rows.hpp"  // MagneticApplication (v32, ABT #3649)
 #include "TerminalForm.hpp"
 
 namespace kelvin::crossref {
@@ -339,6 +340,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "temp_min_C" || name == "temp_max_C") return kOpTemp;
         if (name == "shielded") return {"part.shielded"};
         if (name == "automotive_grade") return {"part.automotive"};  // v29 (ABT #3199)
+        if (name == "application") return {"part.application"};     // v32 (ABT #3649)
         return {};
     }
     if (cat == "connector") {
@@ -5621,6 +5623,76 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         }
     }
 
+    // ── application (owner 2026-12-21, ABT #3649) ─────────────────────────────
+    // MAS magneticDatasheetPart.application (power / signalProcessing / interferenceSuppression,
+    // MAS 41f5ddc), carried as the schema's enum string and decided on MagneticApplication.
+    // Coilcraft LPS5010-471MRC (a power inductor) came back for Vanguard WW0805-470RKS (an 0805 RF
+    // wirewound chip inductor) with no device-class word. Alf's decisions 2026-12-21:
+    //   * both records state an application and they differ: the candidate stays listed (not a
+    //     hard gate), WARN, demoted with the warn penalty, a note naming both applications, and
+    //     the grade capped at major_review (magnetic_application_differs; the bead_impedance_far
+    //     cap);
+    //   * one record states it: UNVERIFIED with a note, demoted (at most 'partial') and capped
+    //     below drop_in, the direction 'unknown' if it read 'upgrade' / 'equivalent' — the
+    //     one-sided convention of the fully differential op amp (ABT #3649.6);
+    //   * the same application: PASS; neither: no row.
+    // Nothing is read from a series name, a part number or a device type.
+    bool magnetic_application_differs = false;
+    bool magnetic_application_one_sided = false;
+    if (cat == "magnetic" || cat == "chipBead") {
+        auto app = [](const json& j) -> MagneticApplication {
+            const auto it = j.find("application");
+            if (it == j.end() || it->is_null()) return MagneticApplication::Unstated;
+            const std::string a = it->is_string() ? it->get<std::string>() : std::string();
+            if (a == "power") return MagneticApplication::Power;
+            if (a == "signalProcessing") return MagneticApplication::SignalProcessing;
+            if (a == "interferenceSuppression") return MagneticApplication::InterferenceSuppression;
+            throw std::invalid_argument("cross_reference: '" + str(j, "mpn") + "' application " +
+                                        it->dump() +
+                                        " is not power / signalProcessing / "
+                                        "interferenceSuppression or null");
+        };
+        auto label = [](MagneticApplication a) {
+            switch (a) {
+                case MagneticApplication::Power: return std::string("power");
+                case MagneticApplication::SignalProcessing:
+                    return std::string("signal processing (RF / signal)");
+                case MagneticApplication::InterferenceSuppression:
+                    return std::string("interference suppression (EMI)");
+                case MagneticApplication::Unstated: break;
+            }
+            throw std::logic_error("cross_reference: application label asked for an unstated one");
+        };
+        const MagneticApplication oa = app(original), sa = app(cand);
+        const bool o_st = oa != MagneticApplication::Unstated;
+        const bool s_st = sa != MagneticApplication::Unstated;
+        if (o_st && s_st) {
+            if (oa != sa) {
+                params.push_back({{"name", "application"}, {"verdict", WARN}});
+                demote();
+                penalty += opt.gate_weight * kVerdictWarnPenalty;
+                magnetic_application_differs = true;
+                notes.push_back("application differs: the original is stated a " + label(oa) +
+                                " part, the substitute a " + label(sa) +
+                                " part — a different class of magnetic (core, winding, Q and "
+                                "rating basis are made for another job); not a drop-in, review "
+                                "it against the circuit");
+            } else {
+                params.push_back({{"name", "application"}, {"verdict", PASS}});
+            }
+        } else if (o_st || s_st) {
+            params.push_back({{"name", "application"}, {"verdict", UNVERIFIED}});
+            demote();
+            magnetic_application_one_sided = true;
+            notes.push_back(std::string("application stated by one record only: the ") +
+                            (o_st ? "original" : "substitute") + " is stated a " +
+                            label(o_st ? oa : sa) + " part; the " +
+                            (o_st ? "substitute's" : "original's") +
+                            " record states no application — confirm both are the same class "
+                            "of magnetic from the datasheets");
+        }
+    }
+
     // ── inductance tolerance (owner 2026-11-21, C1) ──────────────────────────
     // The band each record guarantees, compared by the resistor table rule (tolerance_pct,
     // Lower, 2x): the substitute's band equal or tighter -> PASS, up to 2x the original's ->
@@ -7067,6 +7139,25 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                 " — it stops behaving as the same inductor at a lower "
                                 "frequency; verify against the circuit's working frequency");
             }
+        }
+    }
+    // An SRF stated by the substitute only (owner 2026-12-21, ABT #3649 item 3): the row is
+    // UNVERIFIED and, until now, nothing said so (the original-only case is named by the
+    // magnetic_unweighed note). Note only: a secondary axis, no demotion, no cap.
+    if (cat == "magnetic" || cat == "chipBead") {
+        for (const auto& p : params) {
+            if (p.value("name", "") != "srf" || p.value("verdict", "") != UNVERIFIED) continue;
+            const auto o_srf = num(original, "srf"), s_srf = num(cand, "srf");
+            if (!o_srf && s_srf) {
+                char b[200];
+                std::snprintf(b, sizeof b,
+                              "self-resonant frequency stated by one record only: the substitute "
+                              "states %g MHz, the original's record states none",
+                              *s_srf / 1e6);
+                notes.push_back(std::string(b) +
+                                " — SRF unverified; confirm the original's from its datasheet");
+            }
+            break;
         }
     }
 
@@ -11078,6 +11169,15 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     //   MOSFET Rds(on) specified above the original's Vgs max
     //     (ABT #3395; rds_on_over_gate_rating)                primary    note, cap minor_review
     //   magnetic / bead SRF, DCR one-sided                    secondary  direction 'unknown'
+    //   magnetic / bead SRF stated by the substitute only
+    //     (ABT #3649 item 3)                                  secondary  note only
+    //   magnetic / bead application, both stated, differ
+    //     (owner 2026-12-21, ABT #3649;
+    //     magnetic_application_differs)                       established WARN, cap major_review
+    //   magnetic / bead application stated by one record
+    //     only (magnetic_application_one_sided)               primary    note, demoted, cap
+    //                                                                    minor_review, direction
+    //                                                                    'unknown'
     // Identity rows of a connector, the land, and the ratings in the owner's list are
     // primary; every other axis is secondary.
     // * primary, but never had a one-sided cap: "primary axes keep their caps" keeps what
@@ -11107,10 +11207,14 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                     !orig_unstated_primary.empty() ||
                                     !both_unstated_primary.empty() || cand_no_physical_data ||
                                     ac_rating_unverified || varistor_surge_waveform_unstated ||
-                                    cand_inferred_only;
+                                    cand_inferred_only ||
+                                    // Application stated by one record only (ABT #3649).
+                                    magnetic_application_one_sided;
     out["grade"] = grade_for(status, tier, any_warn, any_fail, primary_unverified,
                              missing_required_data || connector_identity_gaps_major ||
-                                 timebase_tech_major || bead_impedance_far,
+                                 timebase_tech_major || bead_impedance_far ||
+                                 // Two stated, different applications (ABT #3649).
+                                 magnetic_application_differs,
                              hfit);
 
     // Direction: on the directional parameters we could actually compare, did
@@ -11149,6 +11253,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                             // A fully differential amplifier on one record only
                                             // (ABT #3649): not shown to be the same kind of part.
                                             analog_fda_one_sided ||
+                                            // An application stated by one record only (ABT
+                                            // #3649): not shown to be the same class of magnetic.
+                                            magnetic_application_one_sided ||
                                             // A supply range on one record only (ABT #3347): a
                                             // part that may not run on the rail is not shown to
                                             // be level or ahead (HMC674LC3C for TL391B-Q1).

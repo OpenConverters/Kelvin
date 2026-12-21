@@ -943,6 +943,30 @@ struct VaristorRow : RowBase {
     bool is_production = false;
 };
 
+// v32 (owner 2026-12-21, ABT #3649): MAS magneticDatasheetPart.application (schemas/magnetic.json
+// -> utils.json#/$defs/application, MAS 41f5ddc): the application class the maker states for the
+// part. Unstated is its own value, never read as any of the three. An application string other
+// than the schema's three is a data error (the extractor throws), never mapped to one of them.
+enum class MagneticApplication : uint32_t {
+    Unstated = 0,
+    Power = 1,
+    SignalProcessing = 2,
+    InterferenceSuppression = 3,
+};
+inline constexpr uint32_t kMagneticApplicationMax =
+    static_cast<uint32_t>(MagneticApplication::InterferenceSuppression);
+
+// The schema's enum string for a stated application; throws for Unstated (there is no string).
+inline const char* magnetic_application_name(MagneticApplication a) {
+    switch (a) {
+        case MagneticApplication::Power: return "power";
+        case MagneticApplication::SignalProcessing: return "signalProcessing";
+        case MagneticApplication::InterferenceSuppression: return "interferenceSuppression";
+        case MagneticApplication::Unstated: break;
+    }
+    throw std::logic_error("magnetic_application_name: the application is not stated");
+}
+
 // A catalogue magnetic (inductor / transformer / coupled-inductor / choke / chip-bead). Every
 // electrical datum is nullable (NaN when the datasheet omits it) — that is deliberate: the
 // magnetic selector RANKS on what is present rather than gating on it, so a part with a null
@@ -1045,6 +1069,11 @@ struct MagneticRow : RowBase {
     // magnetic records state true and 9,185 false (TAS shards 2026-12-06). A stated-automotive
     // original against a substitute not stated automotive is never 'recommended'.
     std::string automotive;
+    // v32 (owner 2026-12-21, ABT #3649): MAS part.application as the record states it (see
+    // MagneticApplication). 42,893 of 135,888 TAS magnetics state it (TAS 52e4834). The
+    // cross-reference grades two different stated applications major_review and one stated by a
+    // single record at most partial.
+    MagneticApplication application = MagneticApplication::Unstated;
     // v20: the operating-temperature range (PEAS thermal.operatingTemperature, degC), which the
     // cross-reference compares: a 200 degC original took 125 degC parts with no caveat (Qarlos
     // 2026-11-09, seed 20680025). NaN = not stated, never a typical range.

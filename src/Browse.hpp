@@ -643,6 +643,11 @@ inline void curve_row_json(const MagneticRow& r, json& o) {
 // [{current, percent_drop, temperature}], a criterion or temperature the record does not state
 // is null. null when the record states no Isat at all — never an empty table.
 inline void scalar_extra_json(const MagneticRow& r, json& o) {
+    // The stated application (v32, owner 2026-12-21, ABT #3649) as the schema's enum string, null
+    // when the record states none. Emitted for the cross-reference, not a filter field.
+    o["application"] = r.application == MagneticApplication::Unstated
+                           ? json(nullptr)
+                           : json(magnetic_application_name(r.application));
     // The whole turns-ratio array (v22), null when the record states none.
     o["turns_ratios"] = r.turns_ratios.empty() ? json(nullptr) : json(r.turns_ratios);
     // Every wiring configuration's ratios (v22, owner 2026-11-13 W4), null when none states one.
