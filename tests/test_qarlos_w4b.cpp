@@ -1,4 +1,5 @@
-// Qarlos r48 decisions (2026-12-21): ABT #3737 (resistor maximum overload voltage). Every case runs on REAL catalogue
+// Qarlos r48 decisions (2026-12-21): ABT #3737 (resistor maximum overload voltage) and ABT #3738
+// (an unknown TVS polarity ranks below a verified match). Every case runs on REAL catalogue
 // records copied verbatim from TAS main into tests/fixtures/qarlos_373x_*.ndjson: extracted into
 // a shard, written and read back, browsed with curves (the row the web receives), turned into
 // the ranker spec the way web/src/crossref.js builds it, and ranked.
@@ -219,3 +220,30 @@ TEST_CASE("ABT #3737: a resistor's maximum overload voltage is read and compared
     }
 }
 
+// ABT #3738 (Qarlos r48 #93; decision 2026-12-21): Bourns P4SMA30CA is bidirectional (stated).
+// Vishay P4SMA30CA-M3/5A is a verified bidirectional match with Ipp 9.7 A against 9.9 A (a 2 %
+// WARN); Vishay SMA5J26A-M3/5A states no polarity and sits in no decoded series. The unknown
+// polarity cost nothing and SMA5J26A-M3/5A ranked first. Now it is unverified on a primary
+// identity axis: below the verified match, demoted, never drop_in.
+TEST_CASE("ABT #3738: an unknown TVS polarity ranks below a verified bidirectional match",
+          "[qarlos][crossref][diode][tvs][abt3738]") {
+    const auto rows = diode_rows("qarlos_3738_tvs_polarity_unknown.ndjson");
+    const json o = diode_spec(row(rows, "P4SMA30CA"));
+    REQUIRE(o.at("tvs_polarity") == "bidirectional");
+    REQUIRE(diode_spec(row(rows, "SMA5J26A-M3/5A")).at("tvs_polarity").is_null());
+    const json r = kelvin::crossref::cross_reference(
+        "diode", o,
+        json::array({diode_spec(row(rows, "SMA5J26A-M3/5A")),
+                     diode_spec(row(rows, "P4SMA30CA-M3/5A"))}));
+    const json& unknown = only_cand(r, "SMA5J26A-M3/5A");
+    const json& verified = only_cand(r, "P4SMA30CA-M3/5A");
+    INFO(r.dump(1));
+    CHECK(verdict_of(verified, "polarity") == "pass");
+    CHECK(verdict_of(unknown, "polarity") == "unverified");
+    CHECK(has_note(unknown, "the substitute's polarity cannot be read"));
+    CHECK(unknown.value("grade", "") != "drop_in");
+    CHECK(unknown.value("status", "") != "recommended");
+    CHECK(unknown.value("penalty", 0.0) > verified.value("penalty", 0.0));
+    REQUIRE(r.at("candidates").size() == 2);
+    CHECK(r.at("candidates")[0].value("mpn", "") == "P4SMA30CA-M3/5A");
+}

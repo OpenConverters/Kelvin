@@ -2846,6 +2846,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // transistor is the ordinary case, and most records state nothing). The gain and
     // saturation rows keep their own verdicts.
     bool bjt_darlington_unverified = false;
+    // A TVS polarity that cannot be established on either side (ABT #3738, Qarlos r48 #93;
+    // set in the TVS polarity block). Unverified on a primary identity axis: see there.
+    bool tvs_polarity_unverified = false;
     if (cat == "bjt") {
         auto darlington = [](const json& j) -> std::optional<bool> {
             auto it = j.find("darlington");
@@ -7711,6 +7714,19 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                 "ground");
             } else if (op == TvsPolarity::Unknown || sp == TvsPolarity::Unknown) {
                 params.push_back({{"name", "polarity"}, {"verdict", UNVERIFIED}});
+                // Unverified on a primary identity axis (ABT #3738, decision 2026-12-21; Qarlos
+                // r48 #93): P4SMA30CA (bidirectional) ranked SMA5J26A-M3/5A, whose polarity
+                // neither its record nor its part number gives (a unidirectional part on its
+                // datasheet), above P4SMA30CA-M3/5A, a verified bidirectional match with a 2 %
+                // Ipp shortfall. Uni / bi is what the part clamps, so an unknown one is not a
+                // secondary gap: demoted, capped at minor_review (primary_unverified), and
+                // the FAIL penalty of missing required data, so it ranks below a verified
+                // match whose ratings fall short by a WARN. Either side unknown counts: with
+                // the original's polarity unknown no candidate is verified, and every one
+                // carries the same penalty.
+                tvs_polarity_unverified = true;
+                demote();
+                penalty += opt.gate_weight * kVerdictFailPenalty;
                 for (const auto* side : {&osp, &ssp})
                     if (side->conflict)
                         notes.push_back(std::string("the ") +
@@ -11288,6 +11304,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     //     (owner 2026-11-21, B1;
     //     analog_electricals_unverified)                      primary    note, cap minor_review
     //   resistor power at rating temp (power_basis_unverif.)  primary    cap minor_review
+    //   TVS polarity unknown on either side (ABT #3738;
+    //     tvs_polarity_unverified)                            primary    note, demoted, FAIL
+    //                                                                    penalty, cap minor_review
     //   capacitor ripple-current basis (ripple_basis_unv.)    primary    cap minor_review
     //   capacitor ripple TEMPERATURE basis differs / unstated
     //     (ripple_temp_basis_unverified; owner 2026-11-13 Z3) primary    cap minor_review
@@ -11392,7 +11411,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                     analog_primary_one_sided || analog_electricals_unverified ||
                                     analog_gbw_unverified ||
                                     bjt_bias_unverified ||
-                                    bjt_darlington_unverified ||
+                                    bjt_darlington_unverified || tvs_polarity_unverified ||
                                     timebase_prog_order || current_rating_one_sided ||
                                     hard_rating_unverified ||
                                     cable_core_unverified || turns_ratio_unstated_both ||
