@@ -274,6 +274,9 @@ constexpr char kCurveMagic[8] = {'K', 'E', 'L', 'V', 'C', 'R', 'V', '\1'};
 // record states it as a printed maximum only (CapacitorRow.dissipation_factor_is_maximum; ruling
 // 189: an upper bound, not a typical value). v31 shards may be live, so every one must be rebuilt
 // and every engine redeployed together.
+// Next format (number assigned at integration; Qarlos r48, ABT #3737): a resistor's maximum
+// overload voltage (ResistorRow.max_overload_voltage; RAS electrical.maxOverloadVoltage). Not
+// bumped here: a row field was added, so the integration tree must bump kFormatVersion.
 constexpr uint32_t kFormatVersion = 32;
 
 // Identity of the code that produces rows, so a cached shard can be recognised as
@@ -648,6 +651,7 @@ void row_io(Ar& ar, ResistorRow& r) {
     ar.dbl(r.max_voltage);               // v21
     ar.dbl(r.number_of_elements);        // v22 (RAS 3ba21f6)
     ar.str(r.internal_connection);       // v22 (RAS 3ba21f6)
+    ar.dbl(r.max_overload_voltage);      // ABT #3737 (next format after v32)
 }
 
 template <class Ar>

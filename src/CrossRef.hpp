@@ -6597,6 +6597,27 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                 " V; the substitute's record states none — confirm it from the "
                                 "datasheet");
             }
+            // The maximum overload voltage (max_overload_voltage_V in kResistor; ABT #3737,
+            // Qarlos r48 #63), compared as stated beside the working voltage above. A WARN /
+            // FAIL names both voltages; one side only is UNVERIFIED with a note naming the
+            // side that states it. No demotion, no cap.
+            const auto o_ov = num(original, "max_overload_voltage_V"),
+                       s_ov = num(cand, "max_overload_voltage_V");
+            const std::string vo = verdict_of("max_overload_voltage_V");
+            if ((vo == WARN || vo == FAIL) && o_ov && s_ov) {
+                notes.push_back("lower maximum overload voltage: the substitute is rated " +
+                                volts(*s_ov) + " V against the original's " + volts(*o_ov) +
+                                " V — check the surge / pulse voltage the resistor sees in the "
+                                "design");
+            } else if (vo == UNVERIFIED && o_ov && !s_ov) {
+                notes.push_back("the original's maximum overload voltage is " + volts(*o_ov) +
+                                " V; the substitute's record states none — confirm it from the "
+                                "datasheet");
+            } else if (vo == UNVERIFIED && !o_ov && s_ov) {
+                notes.push_back("the substitute's maximum overload voltage is " + volts(*s_ov) +
+                                " V; the original's record states none — confirm from the "
+                                "original's datasheet that it does not need more");
+            }
         }
         for (const char* k : {"temp_min_C", "temp_max_C"}) {
             if (verdict_of(k) == UNVERIFIED && num(original, k) && !num(cand, k)) {
@@ -11322,6 +11343,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     //   diode junction capacitance absent (owner kept cap)   missing_required -> major_review
     //   diode Cj bias basis differs / unstated (cj basis)     secondary  note only
     //   resistor maximum working voltage                      secondary  note only
+    //   resistor maximum overload voltage (ABT #3737)         secondary  note only
     //   capacitor ESR absent (was missing_required)           secondary  note + FAIL penalty
     //   capacitor ESR basis (esr_basis_unverified)            secondary  note only
     //   capacitance tolerance band                            secondary  note only

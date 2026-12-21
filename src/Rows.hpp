@@ -828,6 +828,12 @@ struct ResistorRow : RowBase {
     //     diagonalCommon, verbatim.
     double number_of_elements = kNaN();
     std::string internal_connection;
+    // electrical.maxOverloadVoltage (RAS), the maximum short-pulse / overload voltage, in V.
+    // NaN = not stated, never derived from max_voltage or from P x R. Compared as stated, beside
+    // the working-voltage rule (ABT #3737, Qarlos r48 #63: an 800 V high-voltage chip took
+    // 200 V general-purpose parts as drop-ins on min(Vmax, sqrt(P x R)) alone). Next format
+    // after v32.
+    double max_overload_voltage = kNaN();
 };
 
 struct IgbtRow : RowBase {

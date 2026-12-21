@@ -1062,6 +1062,12 @@ inline const std::vector<ParamSpec>& params_for(const std::string& category) {
         // rated voltage: equal or higher passes, down to 90 % warns, lower FAILs. Absent ->
         // UNVERIFIED and noted (CrossRef.hpp), no cap.
         {"max_voltage_V", D::Higher, 0.9, std::nullopt, false, false, nullptr},
+        // Maximum overload (short-pulse) voltage, RAS electrical.maxOverloadVoltage (ABT #3737,
+        // Qarlos r48 #63). Compared as stated, beside the working-voltage rule of max_voltage_V
+        // (which stays): the same band, equal or higher passes, down to 90 % warns, lower
+        // FAILs. One side only -> UNVERIFIED with a note (CrossRef.hpp), no demotion, no cap;
+        // neither side -> no row.
+        {"max_overload_voltage_V", D::Higher, 0.9, std::nullopt, false, false, nullptr},
     };
     static const std::vector<ParamSpec> kMagnetic = {
         {"saturation_current", D::Higher, 0.9, std::nullopt, false, true, nullptr},
@@ -1405,6 +1411,7 @@ inline std::string param_label(const std::string& key) {
         {"rated_current_A", "rated current"},
         {"rated_voltage_V", "rated voltage"},
         {"max_voltage_V", "maximum working voltage"},
+        {"max_overload_voltage_V", "maximum overload voltage"},
         {"vz_tolerance_pct", "breakdown-voltage tolerance"},
         {"vce_sat", "collector-emitter saturation voltage"},
         {"rth_jc", "junction-to-case thermal resistance Rth(j-c)"},

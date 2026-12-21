@@ -2247,6 +2247,8 @@ std::optional<ResistorRow> extract_resistor(const json& env) {
     r.pulse_withstanding = fn.pulse_withstanding;
     // v21: the maximum continuous working voltage, as stated. Absent / non-positive stays NaN.
     if (auto v = get_num(*elec, "maxVoltage"); pos(v)) r.max_voltage = *v;
+    // ABT #3737: the maximum overload voltage, as stated. Absent / non-positive stays NaN.
+    if (auto v = get_num(*elec, "maxOverloadVoltage"); pos(v)) r.max_overload_voltage = *v;
     // v22: the network structure the record states. Only an integer >= 2 is a count (RAS
     // minimum); anything else is unreadable and stays NaN, never rounded into one.
     if (auto n = get_num(*elec, "numberOfElements"); n && *n >= 2 && *n == std::floor(*n))

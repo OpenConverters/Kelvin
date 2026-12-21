@@ -203,6 +203,7 @@ inline const FieldTable<ResistorRow>& fields<ResistorRow>() {
          {"temp_min_c", &ResistorRow::temp_min_c},
          {"temp_max_c", &ResistorRow::temp_max_c},
          {"max_voltage", &ResistorRow::max_voltage},
+         {"max_overload_voltage", &ResistorRow::max_overload_voltage},  // ABT #3737
          {"number_of_elements", &ResistorRow::number_of_elements},
          {"body_length", &ResistorRow::length_m},
          {"body_width", &ResistorRow::width_m},

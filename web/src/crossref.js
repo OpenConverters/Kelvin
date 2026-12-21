@@ -198,6 +198,9 @@ export const XREF = [
       // v21 (Qarlos r8/r10): the maximum continuous working voltage (RAS electrical.maxVoltage),
       // which the substitute must reach. Absent -> null -> UNVERIFIED in the ranker.
       max_voltage_V: nz(r.max_voltage),
+      // ABT #3737: the maximum overload voltage (RAS electrical.maxOverloadVoltage), compared as
+      // stated beside the working voltage. Absent -> null -> UNVERIFIED (one side) / no row.
+      max_overload_voltage_V: nz(r.max_overload_voltage),
       // v22 (RAS 3ba21f6): the network structure the record states — element count
       // (electrical.numberOfElements, or the count of elements[]) and part.internalConnection.
       // Both graded as identities; null when unstated, never guessed.
@@ -210,6 +213,7 @@ export const XREF = [
       { key: 'tcr', label: 'TCR', row: 'tcr', unit: 'ppm/K' },
       { key: 'temp_max_C', label: 'T max', row: 'temp_max_c', unit: '°C' },
       { key: 'max_voltage_V', label: 'V max', row: 'max_voltage', unit: 'V' },
+      { key: 'max_overload_voltage_V', label: 'V overload', row: 'max_overload_voltage', unit: 'V' },
     ],
   },
   {
