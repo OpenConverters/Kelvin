@@ -734,8 +734,9 @@ json Engine::select(const std::string& category, const json& req, const json& op
     if (f == Family::Resistor) {
         ResistorConstraints c = resistor_constraints(req);
         // Optional tighter value/tolerance windows (Heaviside assemble.py uses
-        // max_value_deviation=0.05, max_tolerance=0.01); absent -> resistor_constraints'
-        // kirchhoff_fill defaults (0.2 deviation, req.tolerance-or-0.05 tolerance).
+        // max_value_deviation=0.05, max_tolerance=0.01); absent -> resistor_constraints' values
+        // (the kirchhoff_fill 0.2 deviation; the requirement's tolerance, or no tolerance limit
+        // when it states none, ABT #3693).
         if (auto v = opt_num(options, "maxValueDeviation")) c.max_value_deviation = *v;
         if (auto v = opt_num(options, "maxTolerance")) c.max_tolerance = *v;
         c.exclude_discontinued = opt_bool(options, "excludeDiscontinued", true);

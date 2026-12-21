@@ -11,9 +11,33 @@
 
 namespace kelvin {
 
+// Why a request was refused, as a fixed code (ABT #3693). Callers (PyKelvin -> the MCP's Reason)
+// decide on THIS, never on the message, which is for people and may be reworded freely. A raise
+// site not yet given its code is Unclassified: it says "the engine refused", nothing more, so a
+// caller treats it as a generic refusal rather than guessing from the text. A new kind of refusal
+// gets a new value here, never a sentence for callers to match.
+enum class InvalidReason {
+    Unclassified,        // a raise site with no code yet
+    MissingRequirement,  // a designRequirements key the selector needs is absent
+    UnknownRequirement,  // a designRequirements key the selector does not read (refused, not dropped)
+    InvalidValue,        // a key is present but its value has the wrong type / form / range
+};
+inline const char* to_string(InvalidReason r) {
+    switch (r) {
+        case InvalidReason::Unclassified: return "UNCLASSIFIED";
+        case InvalidReason::MissingRequirement: return "MISSING_REQUIREMENT";
+        case InvalidReason::UnknownRequirement: return "UNKNOWN_REQUIREMENT";
+        case InvalidReason::InvalidValue: return "INVALID_VALUE";
+    }
+    return "UNCLASSIFIED";
+}
+
 // Thrown for invalid options/constraints (maps Python ValueError). Distinct from NoCandidates.
 struct InvalidOptions : std::runtime_error {
+    InvalidReason reason = InvalidReason::Unclassified;
     using std::runtime_error::runtime_error;
+    InvalidOptions(InvalidReason r, const std::string& message)
+        : std::runtime_error(message), reason(r) {}
 };
 
 enum class MosfetTiebreaker {
@@ -126,11 +150,20 @@ struct MosfetConstraints {
     // Price at this quantity (options.priceQuantity), echoed per candidate; nullopt = none asked.
     std::optional<double> price_quantity;
     bool over_rating_tier = false;
+    // SAS designRequirements.maximumJunctionTemperature (degC, the junction temperature the
+    // design runs the part to): the part's stated Tj max (MosfetRow::tj_max) must be >= it.
+    // Absent = no limit. A record stating no Tj max cannot be shown to meet it and is rejected
+    // as tj_max_unstated, never passed (ABT #3693).
+    std::optional<double> tj_required;
     void validate() const {
         auto pos = [](double v, const char* n) {
             if (!(v > 0)) throw InvalidOptions(std::string("MosfetConstraints.") + n +
                                                " must be a positive number");
         };
+        if (tj_required && !std::isfinite(*tj_required))
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "MosfetConstraints.tj_required (maximumJunctionTemperature) "
+                                 "must be a finite temperature in degC");
         pos(vds_min, "vds_min");
         pos(id_min, "id_min");
         pos(rds_on_max, "rds_on_max");
@@ -189,6 +222,20 @@ struct DiodeLossOperatingPoint {
 struct DiodeConstraints {
     double vrrm_min = 0, if_avg_min = 0;
     std::optional<double> qrr_max;  // absent = no Qrr filter
+    // SAS designRequirements.maximumForwardVoltage (V): Vf "at the rated current", i.e. at
+    // if_avg_min. The row's Vf (DiodeRow::vf_typ, electrical.forwardVoltage) is stated at its
+    // own test current (vf_test_current), and Vf rises with If, so (ABT #3693):
+    //   stated Vf <= limit at a test current >= if_avg_min  -> meets it (pass);
+    //   stated Vf >  limit at a test current <= if_avg_min  -> fails it (vf_high);
+    //   any other pair is not on the requirement's basis   -> vf_basis_mismatch;
+    //   no stated test current                              -> vf_basis_unstated;
+    //   no stated Vf                                        -> vf_unstated.
+    // Only a proven pass passes. Absent = no limit.
+    std::optional<double> vf_max;
+    // SAS designRequirements.maximumReverseRecoveryTime (s): the row's stated trr must be <= it.
+    // A stated 0 (Schottky / SiC) is a value; a record stating none is trr_unstated. SAS states
+    // no trr test conditions, so two values compare as stated. Absent = no limit (ABT #3693).
+    std::optional<double> trr_max;
     bool exclude_discontinued = true;
     std::optional<DiodeLossOperatingPoint> loss_op;  // LowestOperatingPointLoss's point
     // Gross over-rating (owner 2026-11-14, as MosfetConstraints): Vrrm or If(avg) more than
@@ -202,6 +249,12 @@ struct DiodeConstraints {
         if (!(if_avg_min > 0)) throw InvalidOptions("DiodeConstraints.if_avg_min must be positive");
         if (qrr_max && *qrr_max < 0)
             throw InvalidOptions("DiodeConstraints.qrr_max must be non-negative");
+        if (vf_max && !(*vf_max > 0))
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "DiodeConstraints.vf_max (maximumForwardVoltage) must be positive (V)");
+        if (trr_max && !(*trr_max >= 0))
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "DiodeConstraints.trr_max (maximumReverseRecoveryTime) must be >= 0 (s)");
     }
 };
 
@@ -249,6 +302,11 @@ struct CapacitorOperatingPoint {
 struct CapacitorConstraints {
     double capacitance_min = 0, capacitance_max = 0, v_rated_min = 0;
     std::optional<double> ripple_current_min;  // absent = skip filter (MLCC)
+    // CAS designRequirements.maximumEsr (ohm): the row's stated ESR must be <= it. The
+    // requirement states no frequency, so the record's ESR is compared as stated (as the ripple
+    // rating is); a record stating no ESR is esr_unstated, never passed. Absent = no limit
+    // (ABT #3693).
+    std::optional<double> esr_max;
     std::set<std::string> technology_allowed;  // empty = any
     bool exclude_discontinued = true;
     std::optional<CapacitorOperatingPoint> loss_op;  // LowestOperatingPointLoss's operating point
@@ -269,6 +327,9 @@ struct CapacitorConstraints {
             throw InvalidOptions("CapacitorConstraints.v_rated_min must be positive");
         if (ripple_current_min && *ripple_current_min < 0)
             throw InvalidOptions("CapacitorConstraints.ripple_current_min must be non-negative");
+        if (esr_max && !(*esr_max > 0))
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "CapacitorConstraints.esr_max (maximumEsr) must be positive (ohm)");
         if (capacitance_min > capacitance_max)
             throw InvalidOptions("CapacitorConstraints.capacitance_min > capacitance_max");
     }
@@ -287,13 +348,27 @@ struct ControllerConstraints {
 
 struct ResistorConstraints {
     double target_ohms = 0;
-    double max_tolerance = 0.01;
+    // The loosest tolerance accepted (fraction). Absent = the caller set no tolerance limit, so
+    // none is applied (ABT #3693: it used to default to 5 % in resistor_constraints). The
+    // ranking still prefers the tightest stated tolerance.
+    std::optional<double> max_tolerance;
     double max_value_deviation = 0.05;
+    // designRequirements.powerRating (W): the part's stated power rating must be >= it. Absent =
+    // no power limit. A record stating no rating cannot be shown to meet it and is rejected
+    // under its own reason, as an unstated tolerance is (ABT #3693).
+    std::optional<double> power_min;
     // Lifecycle (owner 2026-11-15, every family; ABT #2507) — as ControllerConstraints.
     bool exclude_discontinued = true;
     void validate() const {
         if (!(target_ohms > 0))
-            throw InvalidOptions("ResistorConstraints.target_ohms must be positive");
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "ResistorConstraints.target_ohms must be positive");
+        if (max_tolerance && !(*max_tolerance >= 0))
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "ResistorConstraints.max_tolerance must be >= 0 (a fraction)");
+        if (power_min && !(*power_min > 0))
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "ResistorConstraints.power_min (powerRating) must be positive (W)");
     }
 };
 

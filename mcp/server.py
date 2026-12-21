@@ -90,15 +90,17 @@ from errors import KelvinError, KelvinRuntimeError, Reason, reason_of   # noqa: 
 # stops being accepted fails there rather than misleading a caller here.
 FAMILY_NOTES = {
     "mosfet": ("Si / SiC / GaN switches",
-               ["ratedDrainSourceVoltage", "ratedContinuousDrainCurrent", "maximumOnResistance"]),
+               ["ratedDrainSourceVoltage", "ratedContinuousDrainCurrent", "maximumOnResistance",
+                "maximumJunctionTemperature"]),
     "diode": ("schottky, fast-recovery, rectifier and zener diodes",
-              ["ratedReverseVoltage", "ratedForwardCurrent"]),
+              ["ratedReverseVoltage", "ratedForwardCurrent", "maximumForwardVoltage",
+               "maximumReverseRecoveryTime"]),
     "capacitor": ("MLCC, electrolytic and film capacitors",
-                  ["capacitance", "ratedVoltage", "minimumRippleCurrent"]),
+                  ["capacitance", "ratedVoltage", "minimumRippleCurrent", "maximumEsr"]),
     "resistor": ("chip, power and current-sense resistors",
-                 # powerRating was listed here but Requirements.cpp never reads it: a caller who
-                 # sent it got a selection that silently ignored the power (2026-12-20).
-                 ["resistance", "tolerance"]),
+                 # powerRating: the part's stated power rating must meet it (Requirements.cpp
+                 # reads it since ABT #3693; before, it was silently ignored).
+                 ["resistance", "tolerance", "powerRating"]),
     "controller": ("PWM / PFC / resonant controller ICs",
                    ["topology (via options)", "inputVoltage (via options)",
                     "switchingFrequency (via options)"]),
@@ -1230,7 +1232,8 @@ def _browse(family: str, query: dict) -> dict:
     """The engine's browse(). The tools check field names and value forms BEFORE this
     (_checked_filters, _checked_sort, _checked_numeric_field), so a caller's mistake is refused
     with its reason and the family's vocabulary; what the engine still refuses comes back as its
-    own InvalidOptions (reason ENGINE_REJECTED)."""
+    own InvalidOptions (its reason from the engine's InvalidReason; ENGINE_REJECTED when the
+    engine did not classify it)."""
     with _engine_session(family) as engine:
         return engine.browse(family, query)
 
@@ -2292,7 +2295,22 @@ def recommend_parts(family: str, requirements: dict, options: dict | None = None
     Args:
         requirements: that family's designRequirements block, SI units. The keys each family
             reads are listed by describe_family (e.g. mosfet: ratedDrainSourceVoltage,
-            ratedContinuousDrainCurrent, maximumOnResistance).
+            ratedContinuousDrainCurrent, maximumOnResistance). A key the family's selector does
+            not read is refused, never ignored, so a limit cannot silently drop out (besides the
+            labels name, role and deviceType). resistor: tolerance (fraction) is a limit only
+            when given; powerRating (W) rejects a part whose stated rating is lower or whose
+            record states none. The resistor value window is a fixed ranking policy: parts
+            within 20 % of the nominal resistance are candidates, nearest first (pass
+            options.maxValueDeviation for a tighter window); it is a matching window, not a
+            stand-in for a missing limit. diode maximumForwardVoltage (V, at
+            ratedForwardCurrent): a part passes only when its stated Vf is at or under the limit
+            at a test current at or above ratedForwardCurrent (Vf rises with current); a part
+            stating no Vf, or no test current, or one on another basis, is rejected under its
+            own bucket (vf_unstated, vf_basis_unstated, vf_basis_mismatch). diode
+            maximumReverseRecoveryTime (s), capacitor maximumEsr (ohm, compared as stated) and
+            mosfet maximumJunctionTemperature (degC, against the part's stated Tj max) reject a
+            part over the limit, and one whose record states no value (trr_unstated,
+            esr_unstated, tj_max_unstated).
         options: selector options — tiebreaker, excludeDiscontinued (default true, every
             family that takes it: a stated non-production lifecycle status drops a part; a
             record stating none is kept, "status" joins its unverified list with a 'status not

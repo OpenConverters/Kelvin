@@ -205,6 +205,12 @@ json select_mosfet(const Shard<MosfetRow>& shard, const MosfetConstraints& c, Mo
         // A row with no stated Qg (NaN) is not rejected by a Qg ceiling: the constraint is
         // vacuous for it, and the evidence tier below ranks it as incomplete.
         if (present(m.qg_total) && m.qg_total > c.qg_max) { rej["qg_total_high"]++; continue; }
+        // The design's junction temperature (ABT #3693): a stated Tj max below it fails; a
+        // record stating none cannot be shown to reach it (NaN < x is false, so its own bucket).
+        if (c.tj_required) {
+            if (!present(m.tj_max)) { rej["tj_max_unstated"]++; continue; }
+            if (m.tj_max < *c.tj_required) { rej["tj_max_low"]++; continue; }
+        }
         passing.push_back(&m);
     }
     if (passing.empty())
@@ -475,6 +481,21 @@ json select_diode(const Shard<DiodeRow>& shard, const DiodeConstraints& c, Diode
         if (!(d.vrrm_rated >= c.vrrm_min)) { rej["vrrm_low"]++; continue; }
         if (!(d.if_avg_rated >= c.if_avg_min)) { rej["if_avg_low"]++; continue; }
         if (c.qrr_max.has_value() && d.qrr > *c.qrr_max) { rej["qrr_high"]++; continue; }
+        // Vf at the required current (ABT #3693; the rule is on DiodeConstraints::vf_max).
+        if (c.vf_max) {
+            if (!present(d.vf_typ)) { rej["vf_unstated"]++; continue; }
+            if (!present(d.vf_test_current)) { rej["vf_basis_unstated"]++; continue; }
+            if (d.vf_typ <= *c.vf_max) {
+                if (!(d.vf_test_current >= c.if_avg_min)) { rej["vf_basis_mismatch"]++; continue; }
+            } else {
+                if (d.vf_test_current <= c.if_avg_min) { rej["vf_high"]++; continue; }
+                rej["vf_basis_mismatch"]++; continue;
+            }
+        }
+        if (c.trr_max) {
+            if (!present(d.trr)) { rej["trr_unstated"]++; continue; }
+            if (d.trr > *c.trr_max) { rej["trr_high"]++; continue; }
+        }
         passing.push_back(&d);
     }
     if (passing.empty())
@@ -746,6 +767,12 @@ json select_capacitor(const Shard<CapacitorRow>& shard, const CapacitorConstrain
             // "no published rating" rather than burying it in ripple_low.
             if (!present(x.ripple_current_rms)) { rej["ripple_unknown"]++; continue; }
             if (x.ripple_current_rms < *c.ripple_current_min) { rej["ripple_low"]++; continue; }
+        }
+        // The ESR ceiling (ABT #3693), compared as stated (the requirement names no frequency);
+        // a record stating no ESR cannot be shown to meet it.
+        if (c.esr_max) {
+            if (!present(x.esr)) { rej["esr_unstated"]++; continue; }
+            if (x.esr > *c.esr_max) { rej["esr_high"]++; continue; }
         }
         passing.push_back(&x);
     }
@@ -1056,10 +1083,19 @@ json select_resistor(const Shard<ResistorRow>& shard, const ResistorConstraints&
     std::vector<const ResistorRow*> passing;
     for (const auto& r : shard.rows) {
         if (!status_gate(r, c.exclude_discontinued, rej)) continue;
-        // A row whose record states no tolerance (NaN) cannot be shown to meet the limit,
-        // so it is rejected under its own reason, never passed as if it were tight.
-        if (std::isnan(r.tolerance)) { rej["tolerance_unknown"]++; continue; }
-        if (r.tolerance > c.max_tolerance) { rej["tolerance_loose"]++; continue; }
+        // A tolerance limit applies only when the caller states one (ABT #3693). A row whose
+        // record states no tolerance (NaN) cannot be shown to meet it, so it is rejected under
+        // its own reason, never passed as if it were tight.
+        if (c.max_tolerance) {
+            if (std::isnan(r.tolerance)) { rej["tolerance_unknown"]++; continue; }
+            if (r.tolerance > *c.max_tolerance) { rej["tolerance_loose"]++; continue; }
+        }
+        // The caller's power rating (ABT #3693), the same way: a stated rating below it fails,
+        // a record stating none cannot be shown to meet it and is rejected under its own reason.
+        if (c.power_min) {
+            if (std::isnan(r.power_rating)) { rej["power_unstated"]++; continue; }
+            if (r.power_rating < *c.power_min) { rej["power_low"]++; continue; }
+        }
         // Not stated (retracted-only, NaN): a NaN deviation would compare false and pass.
         if (!present(r.resistance)) { rej["no_resistance"]++; continue; }
         double dev = std::fabs(r.resistance - c.target_ohms) / c.target_ohms;
@@ -1077,9 +1113,14 @@ json select_resistor(const Shard<ResistorRow>& shard, const ResistorConstraints&
     // A record stating no lifecycle status is one UNVERIFIED item: it ranks after the parts
     // stating one (owner 2026-11-15, every family; ABT #2507).
     auto unv = [&](const ResistorRow* r) { return status_unverified(*r, c.exclude_discontinued) ? 1 : 0; };
+    // With no tolerance limit a record stating no tolerance passes; it sorts after every stated
+    // tolerance (its own key, so a NaN never enters the comparison).
+    auto tol_key = [](const ResistorRow* r) {
+        return std::isnan(r->tolerance) ? std::make_pair(1, 0.0) : std::make_pair(0, r->tolerance);
+    };
     std::sort(passing.begin(), passing.end(), [&](const ResistorRow* a, const ResistorRow* b) {
-        return std::make_tuple(unv(a), a->tolerance, dev_of(a), a->lineno) <
-               std::make_tuple(unv(b), b->tolerance, dev_of(b), b->lineno);
+        return std::make_tuple(unv(a), tol_key(a), dev_of(a), a->lineno) <
+               std::make_tuple(unv(b), tol_key(b), dev_of(b), b->lineno);
     });
 
     json result;
@@ -1096,7 +1137,8 @@ json select_resistor(const Shard<ResistorRow>& shard, const ResistorConstraints&
         json cd = base_candidate(r, fetcher);
         cd["margins"] = json::object();
         cd["deviation"] = (r->resistance - c.target_ohms) / c.target_ohms;  // signed
-        cd["sortKey"] = {{"tolerance", r->tolerance}, {"absDeviation", dev_of(r)}};
+        cd["sortKey"] = {{"tolerance", std::isnan(r->tolerance) ? json(nullptr) : json(r->tolerance)},
+                         {"absDeviation", dev_of(r)}};
         if (status_unverified(*r, c.exclude_discontinued)) mark_status_unverified(cd);
         cands.push_back(std::move(cd));
     }

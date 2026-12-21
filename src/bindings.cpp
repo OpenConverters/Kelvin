@@ -43,6 +43,15 @@ PYBIND11_MODULE(PyKelvin, m) {
     static py::exception<kelvin::InvalidOptions> invalid_opt(m, "InvalidOptions");
     static py::exception<kelvin::DataError> data_err(m, "DataError");
 
+    // Why the engine refused (ABT #3693): every InvalidOptions raised into Python carries
+    // `.reason`, one of these, so a caller (the MCP's reason_of) decides on the code, never on
+    // the message text.
+    py::enum_<kelvin::InvalidReason>(m, "InvalidReason")
+        .value("UNCLASSIFIED", kelvin::InvalidReason::Unclassified)
+        .value("MISSING_REQUIREMENT", kelvin::InvalidReason::MissingRequirement)
+        .value("UNKNOWN_REQUIREMENT", kelvin::InvalidReason::UnknownRequirement)
+        .value("INVALID_VALUE", kelvin::InvalidReason::InvalidValue);
+
     py::register_exception_translator([](std::exception_ptr p) {
         try {
             if (p) std::rethrow_exception(p);
@@ -54,7 +63,11 @@ PYBIND11_MODULE(PyKelvin, m) {
                             {"totalRowsConsidered", e.total_rows_considered}};
             no_cand(payload.dump().c_str());
         } catch (const kelvin::InvalidOptions& e) {
-            invalid_opt(e.what());
+            // Raise an instance carrying the reason (py::exception's call operator sets only the
+            // message).
+            py::object exc = py::reinterpret_borrow<py::object>(invalid_opt.ptr())(e.what());
+            exc.attr("reason") = py::cast(e.reason);
+            PyErr_SetObject(invalid_opt.ptr(), exc.ptr());
         } catch (const kelvin::DataError& e) {
             data_err(e.what());
         }

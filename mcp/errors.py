@@ -35,7 +35,7 @@ class Reason(str, enum.Enum):
     NOT_READY = "NOT_READY"                  # a job asked for before it finished
     BOM_UNREADABLE = "BOM_UNREADABLE"        # the BOM file could not be read as a BOM
     # Below the tool.
-    ENGINE_REJECTED = "ENGINE_REJECTED"      # the native engine refused the request (InvalidOptions)
+    ENGINE_REJECTED = "ENGINE_REJECTED"      # the native engine refused, reason not classified
     DATA_ERROR = "DATA_ERROR"                # the engine could not read the catalogue (DataError)
     INDEX_UNAVAILABLE = "INDEX_UNAVAILABLE"  # the exact-MPN part index is missing or stale
     WORKER_ERROR = "WORKER_ERROR"            # the cross-reference worker died or failed unclassified
@@ -85,10 +85,27 @@ def reason_of(error: BaseException, engine=None) -> Reason:
             return Reason.INDEX_UNAVAILABLE
         if engine is not None:
             if isinstance(current, engine.InvalidOptions):
-                return Reason.ENGINE_REJECTED
+                return _engine_refusal(current, engine)
             if isinstance(current, engine.NoCandidates):
                 return Reason.NO_CANDIDATES
             if isinstance(current, engine.DataError):
                 return Reason.DATA_ERROR
         current = current.__cause__
     return Reason.UNCLASSIFIED
+
+
+def _engine_refusal(error: BaseException, engine) -> Reason:
+    """The Reason for the engine's InvalidOptions, from the reason enum the engine attaches
+    (PyKelvin.InvalidReason, ABT #3693) — never from its message. A refusal the engine has not
+    classified, or an engine too old to classify any, stays ENGINE_REJECTED."""
+    codes = getattr(engine, "InvalidReason", None)
+    code = getattr(error, "reason", None)
+    if codes is None or code is None:
+        return Reason.ENGINE_REJECTED
+    table = {
+        codes.MISSING_REQUIREMENT: Reason.MISSING_ARGUMENT,
+        codes.UNKNOWN_REQUIREMENT: Reason.UNKNOWN_FIELD,
+        codes.INVALID_VALUE: Reason.INVALID_VALUE,
+        codes.UNCLASSIFIED: Reason.ENGINE_REJECTED,
+    }
+    return table.get(code, Reason.ENGINE_REJECTED)

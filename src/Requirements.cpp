@@ -9,45 +9,43 @@
 namespace kelvin {
 namespace {
 
+using R = InvalidReason;
+
 // req[key] must be a number; throw with the field name (no silent fallback — mirrors the
-// Python float(req["..."]) KeyError/TypeError surfacing as a loud failure).
+// Python float(req["..."]) KeyError/TypeError surfacing as a loud failure). Absent and present-
+// but-not-a-number are told apart by their reason (ABT #3693).
 double req_num(const json& req, const char* key) {
-    if (!req.is_object() || !req.contains(key) || !req.at(key).is_number())
-        throw InvalidOptions(std::string("designRequirements missing numeric '") + key + "'");
+    if (!req.is_object() || !req.contains(key) || req.at(key).is_null())
+        throw InvalidOptions(R::MissingRequirement,
+                             std::string("designRequirements missing numeric '") + key + "'");
+    if (!req.at(key).is_number())
+        throw InvalidOptions(R::InvalidValue, std::string("designRequirements '") + key +
+                                                  "' must be a number, got " + req.at(key).dump());
     return req.at(key).get<double>();
 }
 
 // A required dimensionWithTolerance input field, collapsed with the canonical resolver (never a
 // hand-read of `.nominal`). Throws if the field is absent or unresolvable (no silent fallback).
 double req_dim(const json& req, const char* key) {
-    if (!req.is_object() || !req.contains(key))
-        throw InvalidOptions(std::string("designRequirements missing '") + key + "'");
+    if (!req.is_object() || !req.contains(key) || req.at(key).is_null())
+        throw InvalidOptions(R::MissingRequirement,
+                             std::string("designRequirements missing '") + key + "'");
     try {
         return PEAS::resolve_dimensional_values(req.at(key));
     } catch (const std::exception& e) {
-        throw InvalidOptions(std::string("designRequirements '") + key + "' unresolvable: " +
-                             e.what());
+        throw InvalidOptions(R::InvalidValue, std::string("designRequirements '") + key +
+                                                  "' unresolvable: " + e.what());
     }
 }
 
-std::optional<double> opt_num(const json& req, const char* key) {
-    if (req.is_object() && req.contains(key) && req.at(key).is_number())
-        return req.at(key).get<double>();
-    return std::nullopt;
-}
-
-std::string opt_str(const json& req, const char* key) {
-    if (req.is_object() && req.contains(key) && req.at(key).is_string())
-        return req.at(key).get<std::string>();
-    return std::string();
-}
-
-// Optional inputs of the selectors added 2026-11-15 (timing, analog). Absent or null = not
-// given; present with the wrong type is a caller error and throws — never skipped silently.
+// Optional inputs. Absent or null = not given; present with the wrong type is a caller error and
+// throws — never skipped silently (the timing / analog rule of 2026-11-15, applied to every
+// family by ABT #3693).
 std::optional<double> given_num(const json& req, const char* key) {
     if (!req.is_object() || !req.contains(key) || req.at(key).is_null()) return std::nullopt;
     if (!req.at(key).is_number())
-        throw InvalidOptions(std::string("designRequirements '") + key + "' must be a number");
+        throw InvalidOptions(R::InvalidValue, std::string("designRequirements '") + key +
+                                                  "' must be a number, got " + req.at(key).dump());
     return req.at(key).get<double>();
 }
 std::optional<double> given_dim(const json& req, const char* key) {
@@ -57,14 +55,51 @@ std::optional<double> given_dim(const json& req, const char* key) {
 std::optional<std::string> given_str(const json& req, const char* key) {
     if (!req.is_object() || !req.contains(key) || req.at(key).is_null()) return std::nullopt;
     if (!req.at(key).is_string() || req.at(key).get<std::string>().empty())
-        throw InvalidOptions(std::string("designRequirements '") + key +
-                             "' must be a non-empty string");
+        throw InvalidOptions(R::InvalidValue, std::string("designRequirements '") + key +
+                                                  "' must be a non-empty string");
     return req.at(key).get<std::string>();
+}
+
+// Every designRequirements key must be one the family's selector reads (ABT #3693). A key it does
+// not read — misspelt, or a limit the selector cannot apply (maximumJunctionTemperature,
+// maximumEsr, ...) — is refused rather than dropped, so a limit never silently disappears from
+// the ranking. Besides the keys read, only labels that impose no limit are accepted: `name`
+// (designRequirementsBase's label), `role` (a label wherever it is not read) and `deviceType`,
+// which must then name this family. null counts as not given.
+void check_keys(const json& req, const char* family, std::initializer_list<const char*> read) {
+    if (req.is_null()) return;
+    if (!req.is_object())
+        throw InvalidOptions(R::InvalidValue,
+                             std::string("designRequirements must be an object, got ") + req.dump());
+    for (const auto& [k, v] : req.items()) {
+        if (v.is_null()) continue;
+        if (k == "name" || k == "role") continue;
+        if (k == "deviceType") {
+            if (!v.is_string() || v.get<std::string>() != family)
+                throw InvalidOptions(R::InvalidValue,
+                                     std::string("designRequirements 'deviceType' is ") + v.dump() +
+                                         ", but this is the " + family + " selector");
+            continue;
+        }
+        bool known = false;
+        for (const char* r : read)
+            if (k == r) { known = true; break; }
+        if (known) continue;
+        std::string list;
+        for (const char* r : read) list += (list.empty() ? "" : ", ") + std::string(r);
+        throw InvalidOptions(R::UnknownRequirement,
+                             "designRequirements '" + k + "' is not read by the " + family +
+                                 " selector, so it is refused rather than ignored. It reads: " +
+                                 (list.empty() ? std::string("(no keys)") : list) +
+                                 " (plus the labels name, role, deviceType).");
+    }
 }
 
 }  // namespace
 
 MosfetConstraints mosfet_constraints(const json& req, std::optional<double> op_fsw) {
+    check_keys(req, "mosfet", {"ratedDrainSourceVoltage", "ratedContinuousDrainCurrent",
+                               "maximumOnResistance", "channel", "maximumJunctionTemperature"});
     double vds_min = req_num(req, "ratedDrainSourceVoltage");
     double id_min = req_num(req, "ratedContinuousDrainCurrent");
     double rds_on_max = req_num(req, "maximumOnResistance");
@@ -73,7 +108,8 @@ MosfetConstraints mosfet_constraints(const json& req, std::optional<double> op_f
     c.id_min = id_min;
     c.rds_on_max = rds_on_max;
     c.qg_max = INFINITY;  // Kirchhoff emits no gate-charge limit (Python math.inf)
-    if (std::string ch = opt_str(req, "channel"); !ch.empty()) c.channel = ch;
+    if (auto ch = given_str(req, "channel")) c.channel = *ch;
+    c.tj_required = given_num(req, "maximumJunctionTemperature");  // degC
     if (op_fsw && *op_fsw > 0 && vds_min > kHvSwitchingLossVds) {
         c.op_i_rms = id_min;
         c.op_vds = vds_min;
@@ -84,92 +120,123 @@ MosfetConstraints mosfet_constraints(const json& req, std::optional<double> op_f
 }
 
 DiodeConstraints diode_constraints(const json& req) {
+    check_keys(req, "diode", {"ratedReverseVoltage", "ratedForwardCurrent",
+                              "maximumForwardVoltage", "maximumReverseRecoveryTime"});
     DiodeConstraints c;
     c.vrrm_min = req_num(req, "ratedReverseVoltage");
     c.if_avg_min = req_num(req, "ratedForwardCurrent");
+    c.vf_max = given_num(req, "maximumForwardVoltage");        // at ratedForwardCurrent
+    c.trr_max = given_num(req, "maximumReverseRecoveryTime");
+    c.validate();
     return c;
 }
 
 CapacitorConstraints capacitor_constraints(const json& req) {
+    check_keys(req, "capacitor",
+               {"capacitance", "ratedVoltage", "minimumRippleCurrent", "maximumEsr", "role"});
     double cnom = req_dim(req, "capacitance");
-    auto ripple = opt_num(req, "minimumRippleCurrent");
+    auto ripple = given_num(req, "minimumRippleCurrent");
     double v_rated = req_num(req, "ratedVoltage");
     CapacitorConstraints c;
     c.v_rated_min = v_rated;
     c.ripple_current_min = ripple;
-    if (opt_str(req, "role") == "resonant") {
+    c.esr_max = given_num(req, "maximumEsr");
+    if (given_str(req, "role") == std::optional<std::string>("resonant")) {
         c.capacitance_min = cnom * (1.0 - kResonantCapTol);
         c.capacitance_max = cnom * (1.0 + kResonantCapTol);
     } else {
         c.capacitance_min = cnom;
         c.capacitance_max = cnom * kCapOversizeMax;
     }
+    c.validate();
     return c;
 }
 
 ResistorConstraints resistor_constraints(const json& req) {
+    check_keys(req, "resistor", {"resistance", "tolerance", "powerRating"});
     ResistorConstraints c;
     c.target_ohms = req_dim(req, "resistance");
-    auto tol = opt_num(req, "tolerance");
-    c.max_tolerance = tol.value_or(0.05);
-    c.max_value_deviation = 0.2;  // kirchhoff_fill uses ±20% for the power-path match
+    // A tolerance limit only when the caller states one (ABT #3693: no 5 % default).
+    c.max_tolerance = given_num(req, "tolerance");
+    // The part's stated power rating must meet the caller's (ABT #3693: it used to be dropped).
+    c.power_min = given_num(req, "powerRating");
+    // Ranking policy, not a default for missing data: a part whose resistance is within 20 % of
+    // the nominal asked for is a candidate (nearest first). The window comes from Heaviside
+    // kirchhoff_fill c039ac4, where the resistors sourced (snubber damping, bias / bleed) are
+    // budget parts whose exact value the design tolerates; a caller wanting a tighter window
+    // passes options.maxValueDeviation (decision 2026-12-21, ABT #3693).
+    c.max_value_deviation = 0.2;
+    c.validate();
     return c;
 }
 
 ControllerConstraints controller_constraints(const json& req, const std::string& topology,
                                              double vin_nom, double fsw_hz) {
+    check_keys(req, "controller", {"category"});
     ControllerConstraints c;
     c.topology = topology;
     c.vin_nom = vin_nom;
     c.fsw_khz = fsw_hz / 1000.0;
     c.integrated_fet = std::nullopt;  // kirchhoff_fill passes integrated_fet=None
-    std::string cat = opt_str(req, "category");
-    if (!cat.empty()) c.category = cat;
+    if (auto cat = given_str(req, "category")) c.category = *cat;
     return c;
 }
 
 IgbtConstraints igbt_constraints(const json& req) {
+    check_keys(req, "igbt", {"ratedCollectorEmitterVoltage", "ratedCollectorCurrent",
+                             "maximumSaturationVoltage"});
     IgbtConstraints c;
     c.vces_min = req_num(req, "ratedCollectorEmitterVoltage");
     c.ic_min = req_num(req, "ratedCollectorCurrent");
-    c.vce_sat_max = opt_num(req, "maximumSaturationVoltage");
+    c.vce_sat_max = given_num(req, "maximumSaturationVoltage");
     return c;
 }
 
 BjtConstraints bjt_constraints(const json& req) {
+    check_keys(req, "bjt", {"ratedCollectorEmitterVoltage", "ratedCollectorCurrent",
+                            "minimumDcCurrentGain", "polarity"});
     BjtConstraints c;
     c.vceo_min = req_num(req, "ratedCollectorEmitterVoltage");
     c.ic_min = req_num(req, "ratedCollectorCurrent");
-    c.hfe_min = opt_num(req, "minimumDcCurrentGain");
-    if (std::string pol = opt_str(req, "polarity"); !pol.empty()) c.polarity = pol;
+    c.hfe_min = given_num(req, "minimumDcCurrentGain");
+    if (auto pol = given_str(req, "polarity")) c.polarity = *pol;
     return c;
 }
 
 VaristorConstraints varistor_constraints(const json& req) {
+    check_keys(req, "varistor", {"ratedContinuousVoltage", "maximumClampingVoltage",
+                                 "minimumPeakSurgeCurrent", "maximumCapacitance"});
     VaristorConstraints c;
     c.rated_continuous_voltage = req_num(req, "ratedContinuousVoltage");
-    c.max_clamping_voltage = opt_num(req, "maximumClampingVoltage");
-    c.min_peak_surge_current = opt_num(req, "minimumPeakSurgeCurrent");
-    c.max_capacitance = opt_num(req, "maximumCapacitance");
+    c.max_clamping_voltage = given_num(req, "maximumClampingVoltage");
+    c.min_peak_surge_current = given_num(req, "minimumPeakSurgeCurrent");
+    c.max_capacitance = given_num(req, "maximumCapacitance");
     return c;
 }
 
 ConnectorConstraints connector_constraints(const json& req) {
+    check_keys(req, "connector", {"positions", "minimumCurrentPerContact", "ratedCurrentPerContact",
+                                  "minimumRatedVoltage", "ratedVoltage", "family",
+                                  "matingPolarity", "polarity"});
     ConnectorConstraints c;
-    c.positions = opt_num(req, "positions");
-    c.current_min = opt_num(req, "minimumCurrentPerContact");
-    if (!c.current_min) c.current_min = opt_num(req, "ratedCurrentPerContact");
-    c.voltage_min = opt_num(req, "minimumRatedVoltage");
-    if (!c.voltage_min) c.voltage_min = opt_num(req, "ratedVoltage");
-    std::string fam = opt_str(req, "family");
-    if (!fam.empty()) c.family = fam;
-    std::string pol = opt_str(req, "matingPolarity");
-    if (pol.empty()) pol = opt_str(req, "polarity");
-    if (!pol.empty()) c.polarity = pol;
+    c.positions = given_num(req, "positions");
+    c.current_min = given_num(req, "minimumCurrentPerContact");
+    if (!c.current_min) c.current_min = given_num(req, "ratedCurrentPerContact");
+    c.voltage_min = given_num(req, "minimumRatedVoltage");
+    if (!c.voltage_min) c.voltage_min = given_num(req, "ratedVoltage");
+    if (auto fam = given_str(req, "family")) c.family = *fam;
+    auto pol = given_str(req, "matingPolarity");
+    if (!pol) pol = given_str(req, "polarity");
+    if (pol) c.polarity = *pol;
     return c;
 }
 
 TimingConstraints timing_constraints(const json& req) {
+    check_keys(req, "timing",
+               {"frequency", "maximumFrequencyDeviation", "maximumFrequencyTolerance",
+                "maximumFrequencyStability", "loadCapacitance", "supplyVoltage",
+                "minimumOperatingTemperature", "maximumOperatingTemperature", "maximumLength",
+                "maximumWidth", "maximumHeight", "technology", "outputType"});
     TimingConstraints c;
     c.frequency = req_dim(req, "frequency");
     c.max_frequency_deviation = req_num(req, "maximumFrequencyDeviation");
@@ -233,12 +300,15 @@ const std::set<std::string>& analog_requirement_keys(const std::string& device_t
                              "the analog index — browse it");
     std::string known;
     for (const auto& kv : m) known += (known.empty() ? "" : ", ") + kv.first;
-    throw InvalidOptions("unknown analog deviceType '" + device_type + "' (" + known + ")");
+    throw InvalidOptions(R::InvalidValue,
+                         "unknown analog deviceType '" + device_type + "' (" + known + ")");
 }
 
 AnalogConstraints analog_constraints(const json& req) {
     auto type = given_str(req, "deviceType");
-    if (!type) throw InvalidOptions("designRequirements missing 'deviceType' (analog)");
+    if (!type)
+        throw InvalidOptions(R::MissingRequirement,
+                             "designRequirements missing 'deviceType' (analog)");
     const std::set<std::string>& keys = analog_requirement_keys(*type);
     // Every analog requirement key: one that does not apply to the asked type is refused.
     static const char* const kAll[] = {
@@ -246,10 +316,24 @@ AnalogConstraints analog_constraints(const json& req) {
         "maximumInputBiasCurrent", "minimumGainBandwidthProduct", "minimumSlewRate",
         "minimumCommonModeRejectionRatio", "minimumResolution", "minimumSampleRate",
         "maximumOnResistance", "architecture", "inputStage"};
+    // A key no analog type reads is refused too, not dropped (ABT #3693); deviceType is the
+    // analog type here, so check_keys' family rule does not apply to it.
+    for (const auto& [k, v] : req.items()) {
+        if (v.is_null() || k == "deviceType" || k == "name" || k == "role") continue;
+        bool known = false;
+        for (const char* a : kAll)
+            if (k == a) { known = true; break; }
+        if (!known)
+            throw InvalidOptions(R::UnknownRequirement,
+                                 "designRequirements '" + k + "' is not read by the analog "
+                                 "selector, so it is refused rather than ignored (the keys of "
+                                 "deviceType '" + *type + "': describe_family analog)");
+    }
     for (const char* k : kAll)
         if (req.contains(k) && !req.at(k).is_null() && !keys.count(k))
-            throw InvalidOptions(std::string("designRequirements '") + k +
-                                 "' does not apply to analog deviceType '" + *type + "'");
+            throw InvalidOptions(R::UnknownRequirement,
+                                 std::string("designRequirements '") + k +
+                                     "' does not apply to analog deviceType '" + *type + "'");
     AnalogConstraints c;
     c.device_type = *type;
     c.channels = given_num(req, "numberOfChannels");
@@ -269,35 +353,53 @@ AnalogConstraints analog_constraints(const json& req) {
 }
 
 MagneticConstraints magnetic_constraints(const json& req) {
+    check_keys(req, "magnetic", {"magnetizingInductance", "inductance", "desiredInductance",
+                                 "peakCurrent", "maximumCurrent", "rmsCurrent", "ratedCurrent",
+                                 "turnsRatios"});
     MagneticConstraints c;
     // Target inductance (dimensionWithTolerance -> nominal): the MAS requirement is
     // `magnetizingInductance` for both inductors and transformers; accept a couple of aliases.
+    // An inductance that is given but cannot be read is refused (ABT #3693): it used to be
+    // skipped, so the part was ranked as if no inductance had been asked for.
     for (const char* k : {"magnetizingInductance", "inductance", "desiredInductance"}) {
-        if (req.is_object() && req.contains(k)) {
-            try {
-                c.target_inductance = PEAS::resolve_dimensional_values(req.at(k));
-                break;
-            } catch (const std::exception&) {
-                // present-but-unresolvable -> leave the target neutral (rank-not-gate); keep trying.
-            }
+        if (auto l = given_dim(req, k)) {
+            if (!(*l > 0))
+                throw InvalidOptions(R::InvalidValue, std::string("designRequirements '") + k +
+                                                          "' must be a positive inductance (H)");
+            c.target_inductance = *l;
+            break;
         }
     }
-    // Operating-point currents (best-effort; absent -> those ranking terms stay neutral).
-    c.peak_current = opt_num(req, "peakCurrent");
-    if (!c.peak_current) c.peak_current = opt_num(req, "maximumCurrent");
-    c.rms_current = opt_num(req, "rmsCurrent");
-    if (!c.rms_current) c.rms_current = opt_num(req, "ratedCurrent");
+    // Operating-point currents (absent -> those ranking terms stay neutral; given but not a
+    // number -> refused).
+    c.peak_current = given_num(req, "peakCurrent");
+    if (!c.peak_current) c.peak_current = given_num(req, "maximumCurrent");
+    c.rms_current = given_num(req, "rmsCurrent");
+    if (!c.rms_current) c.rms_current = given_num(req, "ratedCurrent");
     // kind hint (annotation only): a non-empty turnsRatios array reads as a transformer. Its first entry
-    // is the primary:secondary ratio select_magnetic ranks catalog transformers against.
-    if (req.is_object() && req.contains("turnsRatios") && req.at("turnsRatios").is_array() &&
-        !req.at("turnsRatios").empty()) {
+    // is the primary:secondary ratio select_magnetic ranks catalog transformers against. A ratio
+    // that is given but unreadable is refused, as the inductance (ABT #3693).
+    const bool has_ratios = req.is_object() && req.contains("turnsRatios") &&
+                            !req.at("turnsRatios").is_null();
+    if (has_ratios && !req.at("turnsRatios").is_array())
+        throw InvalidOptions(R::InvalidValue,
+                             "designRequirements 'turnsRatios' must be an array, got " +
+                                 req.at("turnsRatios").dump());
+    if (has_ratios && !req.at("turnsRatios").empty()) {
         c.kind = "transformer";
         c.secondary_windings = static_cast<int>(req.at("turnsRatios").size());
+        double tr;
         try {
-            double tr = PEAS::resolve_dimensional_values(req.at("turnsRatios").at(0));
-            if (tr > 0) c.target_turns_ratio = tr;
-        } catch (const std::exception&) {
+            tr = PEAS::resolve_dimensional_values(req.at("turnsRatios").at(0));
+        } catch (const std::exception& e) {
+            throw InvalidOptions(R::InvalidValue,
+                                 std::string("designRequirements 'turnsRatios'[0] unresolvable: ") +
+                                     e.what());
         }
+        if (!(tr > 0))
+            throw InvalidOptions(R::InvalidValue,
+                                 "designRequirements 'turnsRatios'[0] must be positive");
+        c.target_turns_ratio = tr;
     } else {
         c.kind = "inductor";
         if (c.target_inductance) c.secondary_windings = 0;

@@ -114,6 +114,7 @@ if (KELVIN_BUILD_TESTS AND NOT EMSCRIPTEN AND KELVIN_TOP)
         tests/test_index.cpp
         tests/test_select.cpp
         tests/test_requirements.cpp
+        tests/test_requirements_strict.cpp
         tests/test_parity.cpp
         tests/test_determinism.cpp
         tests/test_components.cpp

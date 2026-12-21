@@ -51,8 +51,13 @@ AnalogConstraints analog_constraints(const json& req);
 
 // Magnetic design requirements -> targets. Target inductance is the MAS `magnetizingInductance`
 // (falling back to `inductance` / `desiredInductance`), resolved from a dimensionWithTolerance.
-// Operating-point currents are read best-effort (peak/rms) — all fields are optional and this
-// never throws, because the magnetic path returns ranked matches even for a spec-less seed.
+// Every field is optional (the magnetic path returns ranked matches even for a spec-less seed),
+// but one that is given must be readable: an unresolvable inductance or turns ratio, a current
+// that is not a number, or a key the selector does not read is refused (ABT #3693).
+//
+// Every *_constraints reader refuses a designRequirements key its selector does not read
+// (InvalidReason::UnknownRequirement) instead of dropping it; the labels name, role and
+// deviceType (which must name the family) are accepted.
 MagneticConstraints magnetic_constraints(const json& req);
 
 }  // namespace kelvin
