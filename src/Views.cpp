@@ -3402,6 +3402,8 @@ std::optional<AnalogRow> extract_analog(const json& env) {
         set_if_pos(r.input_bias_current, get_num(*elec, "inputBiasCurrent"));
         set_if_pos(r.gain_bandwidth, get_num(*elec, "gainBandwidthProduct"));
         set_if_pos(r.slew_rate, get_num(*elec, "slewRate"));
+        // An op-amp's rated output drive current per channel (ABT #3731), A.
+        set_if_pos(r.output_current, get_num(*elec, "outputCurrent"));
         set_if_pos(r.cmrr, get_num(*elec, "commonModeRejectionRatio"));
         set_if_pos(r.resolution, get_num(*elec, "resolution"));
         set_if_pos(r.sample_rate, get_num(*elec, "sampleRate"));

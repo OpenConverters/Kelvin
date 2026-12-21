@@ -376,6 +376,7 @@ inline const FieldTable<AnalogRow>& fields<AnalogRow>() {
          {"isolated_power_vout_min", &AnalogRow::isolated_power_vout_min},  // v27 (ABT #3169)
          {"isolated_power_vout_max", &AnalogRow::isolated_power_vout_max},  // v27 (ABT #3169)
          {"cmti", &AnalogRow::cmti},                          // v27 (ABT #3171)
+         {"output_current", &AnalogRow::output_current},      // ABT #3731
          {"body_length", &AnalogRow::length_m},
          {"body_width", &AnalogRow::width_m},
          {"body_height", &AnalogRow::height_m}},

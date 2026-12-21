@@ -714,7 +714,9 @@ export const XREF = [
       isolated_power_vout_min: nz(r.isolated_power_vout_min),
       isolated_power_vout_max: nz(r.isolated_power_vout_max),
       // v27 (ABT #3171): a digital isolator's CMTI (V/s); a lower one WARNs (rule R1).
-      cmti: nz(r.cmti) }),
+      cmti: nz(r.cmti),
+      // ABT #3731: an op-amp's rated output current (A); a lower one WARNs (rule R1).
+      output_current: nz(r.output_current) }),
     // For an ADC original the architecture is a hard key too, so an ADC that does not state it
     // is not a verified original (the FAE honesty rule); for a switch or a multiplexer the
     // configuration is. Other subtypes compare neither.
@@ -764,6 +766,7 @@ export const XREF = [
       { key: 'sfdr_db', label: 'SFDR', row: 'sfdr', unit: 'dB' },
       { key: 'output_enable', label: 'OE', row: 'output_enable', str: true },
       { key: 'cmti', label: 'CMTI', row: 'cmti', unit: 'V/s' },
+      { key: 'output_current', label: 'Iout', row: 'output_current', unit: 'A' },
     ],
   },
   {

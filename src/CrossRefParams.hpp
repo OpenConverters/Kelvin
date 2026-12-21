@@ -1443,6 +1443,7 @@ inline std::string param_label(const std::string& key) {
         {"output_enable", "output enable"},
         {"integrated_isolated_power", "integrated isolated power"},
         {"cmti", "common-mode transient immunity (CMTI)"},
+        {"output_current", "rated output current"},
         {"endurance_h", "rated endurance"},
     };
     for (const auto& [k, label] : kLabels)

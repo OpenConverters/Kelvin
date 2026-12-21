@@ -457,6 +457,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "integrated_isolated_power")
             return {"electrical.integratedIsolatedPower"};                             // #3169
         if (name == "cmti") return {"electrical.isolation"};                           // #3171
+        if (name == "output_current") return {"electrical.outputCurrent"};             // #3731
         if (name == "on_resistance") return {"electrical.onResistance"};
         if (name == "architecture") return {"electrical.architecture"};
         if (name == "gain_min") return {"electrical.minimumGain"};
@@ -1711,6 +1712,122 @@ inline std::string ambient_id_text(const std::map<double, double>& pts) {
         t += b;
     }
     return t + " ambient";
+}
+
+// ── A FAIL that is not a rejection names both values (ABT #3733) ─────────────
+// The PARAM_SPECS loop demotes and penalises a non-hard FAIL; a bare 'fail' row with no note
+// left the engineer guessing what failed and by how much (Qarlos r48: TE 345-024-521-678, 3 A
+// per contact, took Molex 2089886478, 0.5 A, with no word on current). The rows below are named
+// with both values by a rule of their own AFTER the loop, so the loop does not add a second note
+// for them; anything else the loop FAILs gets fail_shortfall_note. A rule that adds a FAIL note
+// for a PARAM_SPECS key after the loop lists the key here.
+inline bool fail_noted_later(const std::string& cat, const std::string& key) {
+    // The operating-range block names both temperatures for every category.
+    if (key == "temp_min_C" || key == "temp_max_C") return true;
+    static const std::set<std::pair<std::string, std::string>> k = {
+        {"resistor", "tcr"},          {"resistor", "max_voltage_V"},
+        {"diode", "tj_max"},          {"igbt", "tj_max"},
+        {"bjt", "tj_max"},            {"mosfet", "tj_max"},
+        {"diode", "surge_current"},   {"diode", "esd_voltage_contact"},
+        {"diode", "esd_voltage_air"}, {"mosfet", "power_dissipation"},
+        {"bjt", "power_dissipation"}, {"bjt", "vcbo"},
+        {"analog", "snr_db"},         {"analog", "data_rate"},
+        {"analog", "bandwidth"},      {"analog", "supply_min_V"},
+        {"analog", "supply_max_V"},   {"capacitor", "endurance_h"},
+        {"magnetic", "srf"},
+        // The pin-field rule names the pitch (or the row counts) and the plating block both
+        // finishes.
+        {"connector", "pitch_mm"},    {"connector", "contact_plating"},
+        // The dielectric block decides and names a code change (dielectric_regression, or an
+        // undecidable pair turned UNVERIFIED); the crystal-pull gate names both load
+        // capacitances.
+        {"capacitor", "dielectric_code"}, {"timeBase", "load_capacitance_pF"},
+        // The gate-drive block names both Vgs(th) maxima for a higher threshold.
+        {"mosfet", "vgs_threshold_max"}};
+    return k.count({cat, key}) > 0;
+}
+// The SI unit a PARAM_SPECS key is stated in, for the note; "" when the key carries none or it
+// is not listed (the values are still named, unit-less).
+inline std::string param_unit(const std::string& key) {
+    static const std::map<std::string, std::string> k = {
+        {"rated_current", "A"},     {"saturation_current", "A"}, {"ripple_current", "A"},
+        {"quiescent_current", "A"}, {"current_consumption", "A"}, {"input_bias_current", "A"},
+        {"surge_current", "A"},     {"peak_surge_current", "A"}, {"peak_pulse_current", "A"},
+        {"voltage", "V"},           {"clamping_voltage", "V"},   {"input_offset_voltage", "V"},
+        {"vce_sat", "V"},           {"vf", "V"},                 {"vcbo", "V"},
+        {"dcr", "ohm"},             {"esr", "ohm"},              {"on_resistance", "ohm"},
+        {"resonant_impedance", "ohm"}, {"impedance_100mhz", "ohm"}, {"impedance_peak", "ohm"},
+        {"impedance_spot", "ohm"},  {"rds_on", "ohm"},           {"srf", "Hz"},
+        {"gbw", "Hz"},              {"bandwidth", "Hz"},         {"frequency", "Hz"},
+        {"impedance_peak_freq", "Hz"}, {"transition_frequency", "Hz"}, {"sample_rate", "S/s"},
+        {"data_rate", "bit/s"},     {"slew_rate", "V/s"},        {"capacitance", "F"},
+        {"inductance", "H"},        {"power_rating", "W"},       {"power_dissipation", "W"},
+        {"peak_pulse_power", "W"},  {"energy_absorption", "J"},  {"eoff", "J"},
+        {"tcr", "ppm/K"},           {"offset_drift", "V/K"},     {"rth_jc", "K/W"},
+        {"tj_max", "degC"},         {"propagation_delay", "s"},  {"short_circuit_time", "s"},
+        {"cmrr_db", "dB"},          {"snr_db", "dB"},            {"sfdr_db", "dB"},
+        {"tolerance_ppm", "ppm"},   {"stability_ppm", "ppm"},    {"load_capacitance_pF", "pF"},
+        {"endurance_h", "h"}};
+    if (const auto it = k.find(key); it != k.end()) return it->second;
+    auto ends = [&](const char* suf) {
+        const std::string sf(suf);
+        return key.size() > sf.size() && key.compare(key.size() - sf.size(), sf.size(), sf) == 0;
+    };
+    if (ends("_A")) return "A";
+    if (ends("_V")) return "V";
+    if (ends("_C")) return "degC";
+    if (ends("_m")) return "m";
+    if (ends("_s")) return "s";
+    if (ends("_h")) return "h";
+    if (ends("_pct")) return "%";
+    if (ends("_db")) return "dB";
+    return "";
+}
+// A stated value as a note prints it: a number with its unit, a string as stated, a flag as
+// yes / no. Empty when the record states nothing usable.
+inline std::string stated_value_text(const json& rec, const std::string& key,
+                                     const std::string& unit) {
+    const auto it = rec.find(key);
+    if (it == rec.end() || it->is_null()) return "";
+    char b[64];
+    if (it->is_number()) {
+        std::snprintf(b, sizeof b, "%g", it->get<double>());
+        return unit.empty() ? std::string(b) : std::string(b) + " " + unit;
+    }
+    if (it->is_boolean()) return it->get<bool>() ? "yes" : "no";
+    if (it->is_string()) return it->get<std::string>().empty() ? "" : "'" + it->get<std::string>() + "'";
+    return "";
+}
+// The note for a non-rejecting FAIL: the parameter, the substitute's value, the original's, and
+// for a numeric direction the signed share. o / s are the two values the verdict was read on
+// (a curve point or a rating-temperature power where one decided it), else the stated scalars.
+// None when a side has no value to name (a FAIL without both operands has a note of its own).
+inline std::optional<std::string> fail_shortfall_note(const ParamSpec& spec, const json& original,
+                                                      const json& cand,
+                                                      const std::optional<double>& o,
+                                                      const std::optional<double>& s) {
+    const std::string label = param_label(spec.key), unit = param_unit(spec.key);
+    const bool numeric = spec.dir == Dir::Lower || spec.dir == Dir::Higher;
+    if (numeric && o && s) {
+        const double so = spec.magnitude ? std::fabs(*s) : *s;
+        const double oo = spec.magnitude ? std::fabs(*o) : *o;
+        const std::string u = unit.empty() ? "" : " " + unit;
+        char b[256];
+        std::snprintf(b, sizeof b, "%s %g%s against the original's %g%s", label.c_str(), so,
+                      u.c_str(), oo, u.c_str());
+        std::string n(b);
+        if (oo != 0.0) n += " (" + signed_pct(100.0 * (so / oo - 1.0)) + ")";
+        return n + (spec.dir == Dir::Higher
+                        ? " — below the original's, beyond what this comparison accepts; confirm "
+                          "the application's requirement is covered from the datasheet"
+                        : " — above the original's, beyond what this comparison accepts; confirm "
+                          "the application tolerates it from the datasheet");
+    }
+    const std::string sv = stated_value_text(cand, spec.key, unit),
+                      ov = stated_value_text(original, spec.key, unit);
+    if (sv.empty() || ov.empty()) return std::nullopt;
+    return label + " differs: the substitute's " + sv + " against the original's " + ov +
+           " — not a match for the original; confirm the design accepts it";
 }
 
 // Score one candidate against the original. Returns a per-candidate JSON verdict.
@@ -4105,6 +4222,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     bool dielectric_order_unknown = false;
     // ── PARAM_SPECS verdicts (the shared Heaviside table) ────────────────────
     for (const ParamSpec& spec : params_for(cat)) {
+        // Where this row's notes start: a FAIL that reaches the end of the row with none of its
+        // own gets the shortfall note (ABT #3733, fail_shortfall_note).
+        const std::size_t notes_at_row = notes.size();
         // The supply current (current_consumption, v22) is a supply parameter like the range:
         // a passive crystal or resonator has none, so it is skipped for them too.
         const bool supply_key = spec.key == "supply_min_V" || spec.key == "supply_max_V" ||
@@ -4863,6 +4983,22 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                               "confirm both pin 1 functions match from the datasheets");
             }
         }
+        // An oscillator's output type (LVPECL / LVDS / HCSL / CMOS ...) stated by one record only
+        // (ABT #3734: ECX-P35CM-50.000, LVPECL, took 8NJ-50.000MBE-T, whose record states none,
+        // with an UNVERIFIED row and no word). A hard identity (is_hard_param): the termination
+        // network is on the board, so the note says what to confirm. Note only: the verdict,
+        // penalty and grade are the ones the table and the hard-key rules already give.
+        if (cat == "timeBase" && spec.key == "output_type" && verdict == UNVERIFIED) {
+            const std::string o_t = str(original, "output_type"), s_t = str(cand, "output_type");
+            if (!o_t.empty() && s_t.empty())
+                notes.push_back("the original's output type is '" + o_t +
+                                "'; the substitute's record states no output type — confirm "
+                                "its output and termination from the datasheet");
+            else if (o_t.empty() && !s_t.empty())
+                notes.push_back("the substitute's output type is '" + s_t +
+                                "'; the original's record states no output type — confirm "
+                                "both outputs and their termination match from the datasheets");
+        }
         if (cat == "timeBase" && (spec.key == "tolerance_ppm" || spec.key == "stability_ppm")) {
             const char* what = spec.key == "tolerance_ppm" ? "frequency tolerance"
                                                            : "frequency stability";
@@ -5190,6 +5326,11 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                   : "a critical rating falls far below the original");
             demote();
             penalty += opt.gate_weight * kVerdictFailPenalty;
+            // A FAIL that is not a rejection must say so, with both values (ABT #3733: connector
+            // rated current 0.5 A against 3 A per contact was a bare 'fail' row). Only when this
+            // row has said nothing yet and no rule after the loop names it (fail_noted_later).
+            if (notes.size() == notes_at_row && !fail_noted_later(cat, spec.key))
+                if (auto n = fail_shortfall_note(spec, original, cand, o, s)) notes.push_back(*n);
         } else if (verdict == WARN) {
             demote();
             // A WARN the comparison produced carries its depth; one rewritten to WARN above
@@ -6749,6 +6890,38 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                           "record states no maximum data rate",
                           *o_r / 1e6);
             notes.push_back(std::string(b) + " — confirm it from the datasheet");
+        }
+    }
+    // An op-amp's rated output current (AAS electrical.outputCurrent, A; ABT #3731: THS4631, 95 mA,
+    // and THS3061, 145 mA, came back 'upgrade' for the power current-feedback LT1210X with no word
+    // on drive). Rule R1 (2026-12-08), as for CMTI: higher is better; a lower stated figure is a
+    // WARN (demoted, the warn penalty, a regression) with a note naming both. One side unstated is
+    // UNVERIFIED and noted; no cap. Only stated values are compared: none is assumed.
+    if (cat == "analog") {
+        const auto o_i = num(original, "output_current"), s_i = num(cand, "output_current");
+        char b[256];
+        if (o_i && s_i && *s_i < *o_i && !same_stated_value(*s_i, *o_i)) {
+            params.push_back({{"name", "output_current"}, {"verdict", WARN}});
+            demote();
+            penalty += opt.gate_weight * kVerdictWarnPenalty;
+            ++worse;
+            std::snprintf(b, sizeof b,
+                          "lower rated output current: %g mA against the original's %g mA",
+                          *s_i * 1e3, *o_i * 1e3);
+            notes.push_back(std::string(b) + " — check the load current the output must drive "
+                                             "(peak, into the lowest load impedance) against it");
+        } else if (o_i && s_i) {
+            params.push_back({{"name", "output_current"}, {"verdict", PASS}});
+            note_direction(Dir::Higher, o_i, s_i);
+        } else if (o_i || s_i) {
+            params.push_back({{"name", "output_current"}, {"verdict", UNVERIFIED}});
+            std::snprintf(b, sizeof b,
+                          o_i ? "the original's rated output current is %g mA; the substitute's "
+                                "record states none"
+                              : "the substitute's rated output current is %g mA; the original's "
+                                "record states none",
+                          (o_i ? *o_i : *s_i) * 1e3);
+            notes.push_back(std::string(b) + " — confirm the drive current from the datasheet");
         }
     }
     // A switch / multiplexer's -3 dB on-path bandwidth (bandwidth in kAnalog; ABT #2977), the same

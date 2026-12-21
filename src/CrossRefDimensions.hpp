@@ -963,11 +963,42 @@ inline bool names_through_hole_sot(const std::string& upper_package) {
     }
     return false;
 }
+// The JEITA (EIAJ) "SC-nn" registrations of the surface-mount outlines the catalogue uses
+// (ABT #3732). package_aliases() already maps several of them to their JEDEC / NXP names
+// (SC-59 = SOT-23, SC-62 = SOT-89, SC-70 = SOT-323, SC-73 = SOT-223, SC-74A = SOT-23-5,
+// SC-88 = SOT-363, SC-88A = SOT-353), and the catalogue's own case strings state the others
+// beside the SMD name: "SOT-26 (SC-74)", "SOT-523W (SC-75)" / "SOT-543 (SC-75-4)",
+// "SOD-523 (SC-79)", "SOT-523 (SC-89)", "SC-82FL / MCPH-4", and Nexperia's SC-90 (SOD323F,
+// mechanical.assemblyType "smt" on all its PMEG records). Unclassified, a bare "SC-70" read
+// mount 'not stated': ROHM 2SC4081U3T106R (SMD) against Nexperia 2PC4081Q "SC-70" was "mount
+// type not established" (Qarlos r48), and a stated-SMD original could not reject a
+// through-hole candidate against an SC-xx part. Case-string occurrences on TAS main 3734165:
+// SC-70 1,343, SC-79 506, SC-90 348, SC-73 218, SC-88 202, SC-75 82, SC-59 80, SC-89 77,
+// SC-74 40, SC-82 4. NOT here: the through-hole registrations (SC-43 TO-92, SC-64 IPAK, SC-65
+// TO-3P, SC-67 TO-220F, ...); "TO-3P-3, SC-65-3" (2 IGBT records) stays leaded on its TO-3P.
+// Matched as a WHOLE outline name: "SC" not preceded by a letter, an optional hyphen, the two
+// digits, and no third digit (a variant suffix "A" / "R" / "FL" / "W" or a pin count "-3" may
+// follow: SC-88A, SC-74R-6, SC-70FL, PG-SC59-3, SOT-SC70 all classify).
+inline bool names_smd_sc_outline(const std::string& upper_package) {
+    static const std::set<int> kSmd{59, 62, 70, 73, 74, 75, 79, 82, 88, 89, 90};
+    const std::string& p = upper_package;
+    auto digit = [](char c) { return std::isdigit(static_cast<unsigned char>(c)) != 0; };
+    for (std::size_t at = p.find("SC"); at != std::string::npos; at = p.find("SC", at + 1)) {
+        if (at > 0 && std::isalpha(static_cast<unsigned char>(p[at - 1]))) continue;
+        std::size_t d = at + 2;
+        if (d < p.size() && p[d] == '-') ++d;
+        if (d + 1 >= p.size() || !digit(p[d]) || !digit(p[d + 1])) continue;
+        if (d + 2 < p.size() && digit(p[d + 2])) continue;
+        if (kSmd.count((p[d] - '0') * 10 + (p[d + 1] - '0'))) return true;
+    }
+    return false;
+}
 inline bool is_smd(const std::string& package) {
     if (wide_terminal_chip_code(package)) return true;
     const std::string p = dims_detail::upper(package);
     if (names_sot227(p)) return false;
     if (names_through_hole_sot(p)) return false;
+    if (names_smd_sc_outline(p)) return true;
     for (const auto& tok : smd_tokens())
         if (p.find(tok) != std::string::npos) return true;
     return package_says_smd_word(p);

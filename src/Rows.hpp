@@ -1222,6 +1222,10 @@ struct AnalogRow : RowBase {
     // electrical.isolation.cmti, V/s). Stated by 109 of the 144 isolator records (2026-12-08);
     // NaN when unstated.
     double cmti = kNaN();
+    // ABT #3731: an op-amp's rated output drive current per channel (AAS operationalAmplifier
+    // electrical.outputCurrent, A). Stated by 1,456 of the 3,624 op-amp records (TAS 3734165);
+    // NaN when unstated.
+    double output_current = kNaN();
     bool is_production = false;
 };
 
