@@ -187,7 +187,8 @@ if (KELVIN_BUILD_TESTS AND NOT EMSCRIPTEN AND KELVIN_TOP)
         tests/test_qarlos_w3_conn-timing-bjt.cpp
         tests/test_qarlos_w3_magnetic.cpp
         tests/test_qarlos_3649_magnetic.cpp
-        tests/test_qarlos_w4a.cpp)
+        tests/test_qarlos_w4a.cpp
+        tests/test_qarlos_3736_rated_far.cpp)
     target_compile_definitions(test_kelvin PRIVATE
         KELVIN_TEST_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
     target_link_libraries(test_kelvin PRIVATE kelvin Catch2::Catch2WithMain)

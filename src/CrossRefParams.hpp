@@ -47,6 +47,14 @@ struct ParamSpec {
     std::optional<double> pass_abs = std::nullopt;
 };
 
+// Magnetic / chip-bead rated current far above the original's (Alf's decision 2026-12-21,
+// ABT #3736; Qarlos r48 #36: TDK B86305L0035R000, a 35 A EMC power reactor, came back
+// minor_review for Vanguard XT27059, a 16 mA SMT chip inductor). A substitute whose rated current
+// is MORE than this many times the original's is a part made for a different job (size,
+// parasitics and SRF differ): a WARN row with a note, capped like the other "different job"
+// WARNs (score_candidate). Both rated currents must be stated; otherwise the rule does nothing.
+constexpr double kRatedCurrentFarAboveRatio = 100.0;
+
 // ── Class-rank maps (mirror param_check.py) ──────────────────────────────────
 // _DIELECTRIC_RANK — insertion order preserved (CLASS_MATCH: first SUBSTRING wins).
 inline const ClassRank& dielectric_rank() {

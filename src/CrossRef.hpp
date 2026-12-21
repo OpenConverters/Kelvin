@@ -333,6 +333,8 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "saturation_current")
             return {"electrical.saturationCurrents", "electrical.saturationCurrentPeak"};
         if (name == "rated_current") return {"electrical.ratedCurrents", "electrical.ratedCurrentPoints"};
+        if (name == "rated_current_far_above")  // ABT #3736
+            return {"electrical.ratedCurrents", "electrical.ratedCurrentPoints"};
         if (name == "dcr") return {"electrical.dcResistance", "electrical.dcResistances"};
         if (name == "srf") return {"electrical.selfResonantFrequency"};
         if (name == "impedance_100mhz" || name == "impedance_peak" || name == "impedance_peak_freq")
@@ -5739,6 +5741,35 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                     "capacitance spec", Interp::LogLog);
         curve_param("esl_curve", "esl_curve", "ESL", "H", "frequency", "Hz", kEslSpec,
                     "ESR spec", Interp::LogLog, &useful_band.esl);
+    }
+
+    // ── rated current far above the original's (Alf 2026-12-21, ABT #3736) ──
+    // Qarlos r48 #36: TDK B86305L0035R000 (a 35 A EMC power reactor) came back minor_review for
+    // Vanguard XT27059 (a 16 mA SMT chip inductor): the rated_current row PASSES (higher is
+    // better) and the Y4 over-rating step (kGrossOverRatingPenalty) only orders. A substitute
+    // whose rated current is more than kRatedCurrentFarAboveRatio (100x) the original's is a part
+    // made for a different job: its own WARN row (rated_current_far_above), demoted with the warn
+    // penalty, a note, and the grade capped at major_review, the cap of the other "different job"
+    // WARNs (bead_impedance_far); applied after the grade is computed (end of score_candidate).
+    // Magnetic and chipBead. Both rated currents must be stated (and positive); either one
+    // unstated: no row, the rated_current row's own rules apply. Not counted as a direction.
+    bool magnetic_rated_current_far = false;
+    if (cat == "magnetic" || cat == "chipBead") {
+        const auto o_ir = num(original, "rated_current"), s_ir = num(cand, "rated_current");
+        if (o_ir && s_ir && *o_ir > 0.0 && *s_ir > kRatedCurrentFarAboveRatio * *o_ir) {
+            params.push_back({{"name", "rated_current_far_above"}, {"verdict", WARN}});
+            demote();
+            penalty += opt.gate_weight * kVerdictWarnPenalty;
+            magnetic_rated_current_far = true;
+            char b[400];
+            std::snprintf(b, sizeof b,
+                          "rated current %g A is %.3gx the original's %g A — more than %gx: a "
+                          "part made for a different job (body size, parasitics and "
+                          "self-resonant frequency differ from the original's); not a drop-in, "
+                          "review it against the circuit",
+                          *s_ir, *s_ir / *o_ir, *o_ir, kRatedCurrentFarAboveRatio);
+            notes.push_back(b);
+        }
     }
 
     // ── shielding (owner 2026-11-30, ABT #2665 follow-up) ────────────────────
@@ -11375,6 +11406,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     //   chip-bead |Z| at 100 MHz above 4x or below 0.5x the
     //     original's (owner 2026-12-03, ABT #2774;
     //     bead_impedance_far)                                 established WARN, cap major_review
+    //   magnetic / bead rated current more than 100x the
+    //     original's, both stated (Alf 2026-12-21, ABT #3736;
+    //     magnetic_rated_current_far)                         different job WARN, cap major_review
     //   programmable blank for a fixed-frequency original
     //     (owner 2026-11-13, M0; timebase_prog_order)          ordering   cap minor_review + note
     //   MOSFET Vgs(th) max, Coss, Qg and other secondary
@@ -11507,6 +11541,12 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // stated waveform: grade and verdict unchanged, ranked after the others of its tier
     // (owner 2026-12-08, ABT #3090; see cross_reference).
     if (varistor_surge_below_unweighed) out["surge_below_original_unweighed"] = true;
+    // A magnetic / bead rated more than 100x the original's current (Alf 2026-12-21, ABT #3736;
+    // see magnetic_rated_current_far): capped at major_review, a worse grade stands.
+    if (magnetic_rated_current_far) {
+        const std::string g = out["grade"];
+        if (g == "drop_in" || g == "minor_review") out["grade"] = "major_review";
+    }
     return out;
 }
 
