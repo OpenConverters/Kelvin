@@ -1,15 +1,26 @@
 #!/usr/bin/env bash
-# Copy the sitemaps built by build-sitemaps.sh to the box and prove they are served.
+# Copy the sitemaps + part index built by build-sitemaps.sh to the box and prove they are served.
 #
-#   web/scripts/ship-sitemaps.sh [SITEMAP_DIR]        # default web/.sitemaps
+#   web/scripts/ship-sitemaps.sh [MODE] [SITEMAP_DIR]        # dir default web/.sitemaps
+#
+#   (no mode)   upload, activate and verify in one go, rolling back on a failed verify. Safe on
+#               its own after a data deploy that left the service running.
+#   --upload    rsync to <remote>.new only. The service keeps reading the live directory. Used
+#               BEFORE the release window, so the multi-hundred-MB copy is not part of the downtime.
+#   --activate  two renames on the box: live -> <remote>.old, <remote>.new -> live. Instant.
+#               Used inside the window, while kelvin-mcp-public is stopped.
+#   --verify    live checks only (sitemap.xml 200 and a spread of listed part URLs all 200). On
+#               success deletes <remote>.old; on failure it exits 1 and leaves <remote>.old: the
+#               release path never "rolls back" to an index of the OLD catalogue, which would be
+#               just as out of step with the new data.
 #
 # The service refuses (503) a sitemap built from a different catalogue than the one it serves,
-# so a bad ship is caught by the first request below — and the previous sitemaps are put back.
-# Then a spread of the listed URLs is fetched: every one must be a real part page (200).
-# Called at the end of deploy-kelvin-data.sh; safe to run on its own after a data deploy.
+# so a bad ship is caught by the first request of the verify. Called by deploy-kelvin-data.sh.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
+MODE=all
+case "${1:-}" in --upload) MODE=upload; shift;; --activate) MODE=activate; shift;; --verify) MODE=verify; shift;; esac
 DIR="$(cd "${1:-$HERE/.sitemaps}" && pwd)"
 HOST=root@51.15.253.66
 SSH="ssh -i $HOME/.ssh/om_scaleway -o StrictHostKeyChecking=no"
@@ -19,15 +30,29 @@ SAMPLE="${SAMPLE:-60}"
 
 [[ -f "$DIR/build.json" && -f "$DIR/sitemap.xml" ]] || { echo "no finished sitemap build in $DIR" >&2; exit 1; }
 
-echo "shipping $(ls "$DIR" | wc -l) sitemap files ($(du -sh "$DIR" | cut -f1)) -> $REMOTE"
-rsync -az --delete -e "$SSH" "$DIR/" "$HOST:$REMOTE.new/" --rsync-path="mkdir -p $REMOTE.new && rsync"
-$SSH "$HOST" "set -e; rm -rf $REMOTE.old; [ -d $REMOTE ] && mv $REMOTE $REMOTE.old; mv $REMOTE.new $REMOTE"
-
+upload() {
+  echo "shipping $(ls "$DIR" | wc -l) sitemap files ($(du -sh "$DIR" | cut -f1)) -> $REMOTE.new"
+  rsync -az --delete -e "$SSH" "$DIR/" "$HOST:$REMOTE.new/" --rsync-path="mkdir -p $REMOTE.new && rsync"
+}
+activate() {
+  $SSH "$HOST" "set -e; [ -f $REMOTE.new/build.json ] || { echo 'no uploaded sitemap build at $REMOTE.new' >&2; exit 1; }
+    rm -rf $REMOTE.old; [ -d $REMOTE ] && mv $REMOTE $REMOTE.old; mv $REMOTE.new $REMOTE"
+}
 restore() {
+  if [[ "$MODE" == verify ]]; then
+    echo "the sitemaps/part index are NOT serving; the previous directory is kept at $REMOTE.old" >&2
+    exit 1
+  fi
   echo "ROLLING BACK the sitemaps" >&2
   $SSH "$HOST" "set -e; if [ -d $REMOTE.old ]; then rm -rf $REMOTE; mv $REMOTE.old $REMOTE; else rm -rf $REMOTE; fi"
   exit 1
 }
+
+case "$MODE" in
+  upload)   upload; echo "part index uploaded to $REMOTE.new (not active)"; exit 0;;
+  activate) activate; echo "part index activated"; exit 0;;
+  all)      upload; activate;;
+esac
 
 code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/sitemap.xml")
 if [[ "$code" != 200 ]]; then

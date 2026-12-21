@@ -20,6 +20,26 @@
 #     manifest, so the fabricated parts appeared to still be there. Sidecars are now
 #     regenerated for every file shipped, always.
 #
+#  3. THE MCP MUST NOT RUN ACROSS THE SWAP (ABT #3687). Swapping the NDJSON under a running
+#     kelvin-mcp-public made it rebuild shards in-process (OOM) and left part pages on 500/503 for
+#     ~30 minutes. The deploy now stages everything first, then runs a short window in which the
+#     MCPs are stopped, the files are renamed in, the index dirs relinked and the part index
+#     activated, and only then starts them. Its length is printed ("MCP DOWNTIME ... s").
+#     See the numbered comment at the PLAN step for the full order.
+#
+#     Environment (all optional):
+#       KELVIN_FORMAT_BUMP=1      acknowledge a shard format change (unchanged)
+#       SKIP_SITEMAPS=1           do not build/ship the part index (part pages then answer 503
+#                                 until ship-sitemaps.sh runs); the data-version guard is skipped
+#       SKIP_QUALITY=1            do not ship the /quality page (unchanged)
+#       SKIP_PREWARM=1            do not pre-warm the MCPs after the window
+#       KELVIN_WINDOW_HOOK='cmd'  run (locally, via bash -c) inside the window after the relink,
+#                                 before the MCPs start: a release stages its engine files here
+#       KELVIN_WINDOW_SERVICES    services stopped/started in the window
+#                                 (default "kelvin-mcp-public moebius-kelvin"; a format-bump
+#                                 release adds moebius-kirchhoff if it reads these shards)
+#       KELVIN_INDEX_DIRS         engine index dirs to relink (default both MCP index dirs)
+#
 # The shard, its NDJSON and the manifest MUST move together — manifest.sourceSize is
 # what the client checks before trusting a byte offset — so they are staged and then
 # swapped, never rsynced piecemeal into the live directory.
@@ -202,45 +222,91 @@ if [[ -n "$DRY_RUN" ]]; then
   exit 0
 fi
 
-# 3+4. Stage and swap ONE FAMILY AT A TIME (ABT #3510, Alf 2026-12-09).
-#     Staging the whole set at once needed ~10 GB free on /cache, which /cache (74 GB, shared
-#     with the nightly 2.3 GB OpenMagnetics DB dump and other services) no longer has. Per
-#     family, the peak extra space is that family's changed files only.
-#     - A file byte-identical to what is live (sha256) is not shipped: an extractor-only
-#       release re-ships shards, not the multi-GB catalogue NDJSON.
-#     - Free space is measured before every family and the family is refused unless its
-#       changed bytes plus a 1 GB margin fit.
-#     - The manifest still moves WITH its shards: each family's swap publishes the LIVE manifest
-#       with only the families swapped so far replaced by the local entries, so at every
-#       moment the manifest describes exactly the files prod serves. After the last family
-#       it must equal the local manifest for every deployed family (checked).
-#     (--copy-links: public/kelvin/*.ndjson are symlinks into the public-data checkout.)
+# 3. PLAN (read-only on the box). Per family: which files differ from live (sha256; a file
+#    byte-identical to live is not shipped, so an extractor-only release re-ships shards, not the
+#    multi-GB catalogue NDJSON) and how much space staging needs.
+#
+#    ORDER OF A DATA DEPLOY (ABT #3687; r51 2026-12-20 gave the public MCP ~30 minutes of errors):
+#      A. before the window, kelvin-mcp-public still serving the OLD data untouched:
+#           build the part index (sitemaps + parts-*.idx) from the NEW data, upload it to
+#           <sitemaps>.new, stage every changed file (+ .gz sidecars + one manifest per step)
+#           in a staging dir ON THE SAME FILESYSTEM as /cache/kelvin.
+#      B. the window (this is the only downtime; its length is printed):
+#           stop the health timer (it restarts a dead public MCP within a minute), stop the MCPs,
+#           rename the staged files over the live ones, relink the engines' index dirs to the new
+#           shards, activate the part index, run KELVIN_WINDOW_HOOK (a release stages its engine
+#           files here), prove the part index matches the data, start the MCPs, wait for /health.
+#      C. after the window: pre-warm, check what browsers receive, sample the part pages live.
+#    Why the MCP must be OFF during the swap and not merely restarted afterwards: its engines hold
+#    the OLD shards (hard links in KELVIN_INDEX_DIR) and re-check them against the NDJSON path on
+#    every open. Once the path holds the new file the check fails ("the index does not match its
+#    source") and the engine rebuilds the shard in-process under MemoryMax=3G: 112 errors and two
+#    OOM kills in r51. And the part index must change in the same window as the data, or every part
+#    page answers 503 PartIndexError until it is shipped (848 x 503 in r51).
+#
+#    Space: staging holds ALL changed files at once now (the swap must be renames only), so the
+#    plan refuses unless the changed bytes (+ about half again for the .gz of each shard) plus a
+#    1 GB margin fit. If /cache is too small, deploy the families in groups (a second group is
+#    refused while live is mixed-format, so a FORMAT BUMP needs the space in one go) -- free
+#    space, do not shrink the guard.
 MARGIN_KB=$((1024 * 1024))
-MERGED="$(mktemp -d)"; trap 'rm -rf "$MERGED"' EXIT
-$SSH "$HOST" "cat '$REMOTE/manifest.json'" > "$MERGED/manifest.json" \
+WINDOW_SERVICES="${KELVIN_WINDOW_SERVICES:-kelvin-mcp-public moebius-kelvin}"
+INDEX_DIRS="${KELVIN_INDEX_DIRS:-/cache/kelvin-mcp-public/index /cache/moebius-kelvin-index}"
+REMOTE_TAS_DIR="${KELVIN_REMOTE_TAS_DIR:-/cache/kelvin-tas}"   # the engines' KELVIN_TAS_DATA_DIR
+REMOTE_MCP_DIR="${KELVIN_REMOTE_MCP_DIR:-/cache/kelvin-mcp-public/mcp}"
+REMOTE_PY="${KELVIN_REMOTE_PY:-/cache/moebius/venv/bin/python}"
+HEALTH_URL="${KELVIN_HEALTH_URL:-http://127.0.0.1:8412/health}"
+SITEMAP_OUT="$HERE/.sitemaps"
+MERGED="$(mktemp -d)"
+WINDOW_OPEN=""
+on_exit() {
+  local rc=$?
+  rm -rf "$MERGED"
+  if [[ $rc -ne 0 && -n "$WINDOW_OPEN" ]]; then
+    {
+      echo
+      echo "!!! The deploy failed INSIDE the window. The MCPs (${WINDOW_SERVICES}) and"
+      echo "!!! kelvin-mcp-health.timer are STOPPED on purpose: starting them with data and part"
+      echo "!!! index out of step is exactly the failure this order exists to prevent."
+      echo "!!! Inspect $REMOTE and the staging dir $STAGE, fix, then on the box:"
+      echo "!!!   systemctl start ${WINDOW_SERVICES}; systemctl start kelvin-mcp-health.timer"
+    } >&2
+  fi
+}
+trap on_exit EXIT
+
+$SSH "$HOST" "cat '$REMOTE/manifest.json'" > "$MERGED/manifest.live.json" \
   || { echo "REFUSING: could not read the live manifest" >&2; exit 1; }
+declare -A PLAN_SHIP
+TOTAL_NEED_KB=0
+STEP=0
 DONE=()
 for family in "${FAMILIES[@]}"; do
   CAND=("$family.kidx" "$family.ndjson")
-  # v23: the family's curve shard (gzip sidecar regenerated below with the rest).
+  # v23: the family's curve shard.
   [[ -f "$SRC/$family.curves.kidx" ]] && CAND+=("$family.curves.kidx")
   REMOTE_SUMS="$($SSH "$HOST" "cd '$REMOTE' && for f in ${CAND[*]}; do \
     [ -f \"\$f\" ] && sha256sum \"\$f\" || echo \"absent  \$f\"; done")"
-  SHIP=(); NEED_KB=0
+  SHIP=()
   for f in "${CAND[@]}"; do
     l="$(sha256sum "$(realpath "$SRC/$f")" | cut -d' ' -f1)"
     r="$(awk -v f="$f" '$2==f{print $1}' <<<"$REMOTE_SUMS")"
     if [[ "$l" == "$r" ]]; then echo "  $f: identical to live, not shipped"; continue; fi
     SHIP+=("$f")
-    NEED_KB=$((NEED_KB + $(du -kL "$SRC/$f" | cut -f1)))
+    kb=$(du -kL "$SRC/$f" | cut -f1)
+    TOTAL_NEED_KB=$((TOTAL_NEED_KB + kb))
+    [[ "$f" == *.ndjson ]] || TOTAL_NEED_KB=$((TOTAL_NEED_KB + kb / 2))   # its .gz sidecar
   done
+  PLAN_SHIP[$family]="${SHIP[*]:-}"
   DONE+=("$family")
-  # The manifest for this step: live entries, with every family swapped so far replaced.
-  python3 - "$SRC/manifest.json" "$MERGED/manifest.json" "${DONE[@]}" <<'MERGE'
+  STEP=$((STEP + 1))
+  # The manifest for step N: live entries, with every family swapped up to N replaced. It moves
+  # WITH its shards, so at every moment the manifest describes exactly the files prod serves.
+  python3 - "$SRC/manifest.json" "$MERGED/manifest.live.json" "$MERGED/manifest.$STEP.json" "${DONE[@]}" <<'MERGE'
 import json, sys
 local = json.load(open(sys.argv[1]))
 merged = json.load(open(sys.argv[2]))
-for fam in sys.argv[3:]:
+for fam in sys.argv[4:]:
     merged["families"][fam] = local["families"][fam]
 merged["formatVersion"] = local["formatVersion"]
 # The MCP servers fingerprint the catalogue with the manifest's exact BYTES (server.py
@@ -249,47 +315,153 @@ merged["formatVersion"] = local["formatVersion"]
 # format (indent=2 + newline). On 2026-12-10 an indent=1 merge made every part page and the
 # sitemap answer 503 "built from a different catalogue" although the content was identical.
 if merged == local:
-    open(sys.argv[2], "w").write(open(sys.argv[1]).read())
+    open(sys.argv[3], "w").write(open(sys.argv[1]).read())
 else:
-    open(sys.argv[2], "w").write(json.dumps(merged, indent=2) + "\n")
+    open(sys.argv[3], "w").write(json.dumps(merged, indent=2) + "\n")
 MERGE
-  FREE_KB="$($SSH "$HOST" "df -k --output=avail '$REMOTE' | tail -1" | tr -d ' ')"
-  if (( FREE_KB < NEED_KB + MARGIN_KB )); then
-    echo "REFUSING $family: it ships $((NEED_KB / 1024)) MB but $REMOTE has $((FREE_KB / 1024)) MB" \
-         "free (1 GB margin kept). Families already swapped: ${DONE[*]:0:${#DONE[@]}-1}" >&2
-    exit 1
-  fi
-  echo "staging $family (${SHIP[*]:-manifest only}, $((NEED_KB / 1024)) MB; $((FREE_KB / 1024)) MB free) -> $STAGE"
-  if (( ${#SHIP[@]} > 0 )); then
-    (cd "$SRC" && rsync -az --copy-links -e "$SSH" "${SHIP[@]}" \
-      "$HOST:$STAGE/" --rsync-path="mkdir -p $STAGE && rsync")
-  fi
-  rsync -az -e "$SSH" "$MERGED/manifest.json" "$HOST:$STAGE/manifest.json" \
-    --rsync-path="mkdir -p $STAGE && rsync"
-  # Swap: data files first, the manifest last; regenerate every shipped file's .gz sidecar
-  # (see header note 2). NDJSON is Range-served, never gzip_static.
-  $SSH "$HOST" "set -e
-    cd '$STAGE'
-    for f in ${SHIP[*]:-}; do mv -f \"\$f\" '$REMOTE'/\"\$f\"; done
-    mv -f manifest.json '$REMOTE'/manifest.json
-    cd '$REMOTE'
-    for f in ${SHIP[*]:-} manifest.json; do
-      case \"\$f\" in *.ndjson) continue;; esac
-      gzip -kf9 \"\$f\"
-    done
-    chown alf:sudo ${SHIP[*]:-} manifest.json manifest.json.gz 2>/dev/null || true
-    rmdir '$STAGE'"
-  echo "  $family swapped in"
 done
-python3 - "$SRC/manifest.json" "$MERGED/manifest.json" "${FAMILIES[@]}" <<'FINAL'
+python3 - "$SRC/manifest.json" "$MERGED/manifest.$STEP.json" "${FAMILIES[@]}" <<'FINAL'
 import json, sys
 local = json.load(open(sys.argv[1]))["families"]
 merged = json.load(open(sys.argv[2]))["families"]
 bad = [f for f in sys.argv[3:] if merged.get(f) != local[f]]
 if bad:
     sys.exit("published manifest differs from the local one for: " + ", ".join(bad))
-print("published manifest carries the local entry for every deployed family")
+print("published manifest will carry the local entry for every deployed family")
 FINAL
+FREE_KB="$($SSH "$HOST" "df -k --output=avail '$REMOTE' | tail -1" | tr -d ' ')"
+if (( FREE_KB < TOTAL_NEED_KB + MARGIN_KB )); then
+  echo "REFUSING: staging needs $((TOTAL_NEED_KB / 1024)) MB but $REMOTE has $((FREE_KB / 1024)) MB" \
+       "free (1 GB margin kept). Free space on the box, or deploy fewer families per run." >&2
+  exit 1
+fi
+echo "plan: $((TOTAL_NEED_KB / 1024)) MB to stage, $((FREE_KB / 1024)) MB free on $REMOTE"
+
+# 3b. The part index is built from the LOCAL data set and must describe what the box will serve
+#     after the swap. Its data version hashes the NDJSON file sizes and the manifest bytes, so it
+#     matches only if (a) the manifest the deploy ends on is the local manifest byte for byte
+#     (checked above for the deployed families; the whole file here) and (b) every family NOT
+#     being shipped has the size prod already has. Refuse BEFORE building if it cannot match.
+if [[ -z "${SKIP_SITEMAPS:-}" ]]; then
+  REMOTE_SIZES="$($SSH "$HOST" "stat -L -c '%n %s' '$REMOTE'/*.ndjson")"
+  python3 - "$SRC" "$MERGED/manifest.$STEP.json" "$REMOTE_SIZES" "${FAMILIES[@]}" <<'VERSION'
+import json, os, sys
+src, final, sizes, shipped = sys.argv[1], sys.argv[2], sys.argv[3], set(sys.argv[4:])
+if open(final, "rb").read() != open(os.path.join(src, "manifest.json"), "rb").read():
+    sys.exit("REFUSING: after this deploy the box's manifest would differ from the local one "
+             "(families not being shipped are at another version). The part index is built from "
+             "the local data and the server refuses one built from other data: deploy every "
+             "family whose live entry differs from the local manifest, or SKIP_SITEMAPS=1 and "
+             "ship the part index yourself once the data is complete.")
+remote = {os.path.basename(l.rsplit(" ", 1)[0]): int(l.rsplit(" ", 1)[1]) for l in sizes.splitlines()}
+bad = []
+for family in json.load(open(os.path.join(src, "manifest.json")))["families"]:
+    if family in shipped:
+        continue
+    local = os.path.getsize(os.path.realpath(os.path.join(src, f"{family}.ndjson")))
+    if remote.get(f"{family}.ndjson") != local:
+        bad.append(f"{family}.ndjson: box {remote.get(f'{family}.ndjson')} B, local {local} B")
+if bad:
+    sys.exit("REFUSING: families not being shipped differ from the local data, so the part index "
+             "built from it could never match what the box serves:\n  " + "\n  ".join(bad))
+print("part index will match the data the box serves after the swap")
+VERSION
+fi
+
+# A. BEFORE THE WINDOW ---------------------------------------------------------------------------
+if [[ -z "${SKIP_SITEMAPS:-}" ]]; then
+  "$HERE/scripts/build-sitemaps.sh" "$SRC" "$SITEMAP_OUT"
+  "$HERE/scripts/ship-sitemaps.sh" --upload "$SITEMAP_OUT"
+else
+  echo "WARNING: SKIP_SITEMAPS set -- the part index is NOT built or shipped. Part pages answer" \
+       "503 until ship-sitemaps.sh runs against the new data." >&2
+fi
+STAGED=()
+for family in "${FAMILIES[@]}"; do
+  [[ -n "${PLAN_SHIP[$family]}" ]] && STAGED+=(${PLAN_SHIP[$family]})
+done
+echo "staging ${#STAGED[@]} file(s) + $STEP manifest step(s) -> $STAGE"
+if (( ${#STAGED[@]} > 0 )); then
+  (cd "$SRC" && rsync -az --copy-links -e "$SSH" "${STAGED[@]}" \
+    "$HOST:$STAGE/" --rsync-path="mkdir -p $STAGE && rsync")
+fi
+(cd "$MERGED" && rsync -az -e "$SSH" manifest.[0-9]*.json "$HOST:$STAGE/" \
+  --rsync-path="mkdir -p $STAGE && rsync")
+# STALE .gz SIDECARS (header note 2): every shipped non-NDJSON file and every manifest step gets
+# its sidecar made HERE, so the window only renames. NDJSON is Range-served, never gzip_static.
+$SSH "$HOST" "set -e; cd '$STAGE'
+  for f in ${STAGED[*]:-} manifest.[0-9]*.json; do
+    case \"\$f\" in *.ndjson) continue;; esac
+    nice -n 10 gzip -kf9 \"\$f\"
+  done
+  chown alf:sudo * 2>/dev/null || true"
+
+# B. THE WINDOW ----------------------------------------------------------------------------------
+# The shard cache key is FNV-1a 64 of the engines' data dir (KelvinApi.cpp Engine::shard_path); the
+# relink must name the index files exactly as the engines will look for them.
+KEY="$(python3 -c "
+import sys
+h = 1469598103934665603
+for c in sys.argv[1].encode(): h = ((h ^ c) * 1099511628211) % (1 << 64)
+print('%016x' % h)" "$REMOTE_TAS_DIR")"
+SWAP="set -e; cd '$STAGE'"$'\n'
+STEP=0
+for family in "${FAMILIES[@]}"; do
+  STEP=$((STEP + 1))
+  for f in ${PLAN_SHIP[$family]}; do
+    SWAP+="mv -f '$f' '$REMOTE/$f'"$'\n'
+    [[ "$f" == *.ndjson ]] || SWAP+="mv -f '$f.gz' '$REMOTE/$f.gz'"$'\n'
+  done
+  SWAP+="mv -f manifest.$STEP.json '$REMOTE/manifest.json'; mv -f manifest.$STEP.json.gz '$REMOTE/manifest.json.gz'"$'\n'
+done
+SWAP+="cd /; rm -rf '$STAGE'"$'\n'
+RELINK="set -e; cd '$REMOTE'
+  for f in *.kidx; do fam=\${f%%.*}; rest=\${f#*.}
+    for d in $INDEX_DIRS; do
+      ln -f '$REMOTE'/\$f \$d/\$fam-$KEY.\$rest
+      [ \"\$(stat -c %i \$f)\" = \"\$(stat -c %i \$d/\$fam-$KEY.\$rest)\" ] || { echo \"relink failed \$d \$f\" >&2; exit 1; }
+    done
+  done"
+
+echo "=== WINDOW OPEN: stopping ${WINDOW_SERVICES} ==="
+T0=$(date +%s.%N)
+WINDOW_OPEN=1
+# The health timer restarts a public MCP that stops answering (kelvin-mcp-health.sh): without
+# stopping it first, it would bring the service back on the OLD shards inside the window.
+$SSH "$HOST" "systemctl stop kelvin-mcp-health.timer kelvin-mcp-health.service; systemctl stop ${WINDOW_SERVICES}
+  for s in ${WINDOW_SERVICES}; do [ \"\$(systemctl is-active \$s)\" != active ] || { echo \"\$s still active\" >&2; exit 1; }; done"
+$SSH "$HOST" "$SWAP"
+echo "  data swapped"
+$SSH "$HOST" "$RELINK"
+echo "  index dirs relinked (key $KEY)"
+if [[ -z "${SKIP_SITEMAPS:-}" ]]; then "$HERE/scripts/ship-sitemaps.sh" --activate "$SITEMAP_OUT"; fi
+if [[ -n "${KELVIN_WINDOW_HOOK:-}" ]]; then
+  echo "  window hook: $KELVIN_WINDOW_HOOK"
+  KELVIN_WINDOW_SERVICES="$WINDOW_SERVICES" bash -c "$KELVIN_WINDOW_HOOK"
+fi
+if [[ -z "${SKIP_SITEMAPS:-}" ]]; then
+  # Never start the MCP with a part index built from other data: ask the box's own server code
+  # (the very function the part pages compare against) and compare with the index's version.
+  BUILT_VER="$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['dataVersion'])" "$SITEMAP_OUT/build.json")"
+  BOX_VER="$($SSH "$HOST" "cd '$REMOTE_MCP_DIR' && KELVIN_TAS_DATA_DIR='$REMOTE_TAS_DIR' KELVIN_SHARD_DIR='$REMOTE' \
+    '$REMOTE_PY' -W ignore -c 'import server; print(server._data_version())' 2>/dev/null | tail -1")"
+  [[ "$BOX_VER" == "$BUILT_VER" ]] \
+    || { echo "REFUSING TO START: the part index is version $BUILT_VER, the data on the box is $BOX_VER" >&2; exit 1; }
+  echo "  part index matches the data (version $BUILT_VER)"
+fi
+$SSH "$HOST" "systemctl start ${WINDOW_SERVICES}; systemctl start kelvin-mcp-health.timer
+  for i in \$(seq 1 120); do curl -fsS -m 5 -o /dev/null '$HEALTH_URL' && exit 0; sleep 1; done
+  echo 'kelvin-mcp-public did not answer /health within 120 s' >&2; exit 1"
+T1=$(date +%s.%N)
+WINDOW_OPEN=""
+$SSH "$HOST" "systemctl is-active ${WINDOW_SERVICES}" | grep -vx active && { echo "a service is not active" >&2; exit 1; } || true
+DOWN="$(python3 -c "print(f'{$T1 - $T0:.0f}')")"
+echo "=== WINDOW CLOSED: MCP DOWNTIME ${DOWN} s (systemctl stop -> /health 200) ==="
+
+# C. AFTER THE WINDOW ----------------------------------------------------------------------------
+# Pre-warm: each new shard's first load streams its NDJSON through a hash (~90 s capacitor/
+# resistor). Slow, not wrong, and only for the first call of a family.
+if [[ -z "${SKIP_PREWARM:-}" ]]; then "$HERE/scripts/prewarm-mcp.sh" "${FAMILIES[@]}"; fi
 
 # 5. Verify what browsers actually receive (--compressed => the .gz path).
 echo "verifying live…"
@@ -309,14 +481,10 @@ print(f"  {base}: serving the deployed buildIds")
 PY
   rm -f /tmp/kelvin-live-manifest.$$
 done
-# 6. Sitemaps for the per-part pages. Built from the data set just shipped (never the master
-# TAS data) and proven live by ship-sitemaps.sh, which rolls back if the box refuses them or any
-# sampled URL is not a part page. SKIP_SITEMAPS=1 to leave them alone (they then go stale: the
-# service answers 503 for sitemaps built from a different catalogue until this is run).
-if [[ -z "${SKIP_SITEMAPS:-}" ]]; then
-  "$HERE/scripts/build-sitemaps.sh" "$SRC"
-  "$HERE/scripts/ship-sitemaps.sh"
-fi
+# 6. The part index went live inside the window; prove it serves real part pages. (SKIP_SITEMAPS=1
+# leaves the part index alone: it then goes stale and the service answers 503 for part pages
+# built from a different catalogue until ship-sitemaps.sh is run.)
+if [[ -z "${SKIP_SITEMAPS:-}" ]]; then "$HERE/scripts/ship-sitemaps.sh" --verify "$SITEMAP_OUT"; fi
 # 7. The public /quality page, from the latest metrics run (refuses a stale run).
 if [[ -z "${SKIP_QUALITY:-}" ]]; then "$HERE/scripts/ship-quality.sh"; fi
-echo "Kelvin data deploy verified."
+echo "Kelvin data deploy verified. MCP downtime was ${DOWN} s."
