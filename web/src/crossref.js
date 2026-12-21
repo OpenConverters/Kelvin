@@ -150,7 +150,11 @@ export const XREF = [
       // ABT #3217: the stated dissipation factor (tan delta, a fraction) and the frequency it is
       // stated at, compared lower-is-better on the ESR's frequency basis; null when unstated.
       dissipation_factor: nz(r.dissipation_factor),
-      dissipation_factor_frequency: nz(r.dissipation_factor_frequency) }),
+      dissipation_factor_frequency: nz(r.dissipation_factor_frequency),
+      // v32 (Alf ruling 193): true when the stated tan delta is a printed maximum only, false
+      // when typical; a maximum compares with a maximum, a nominal with a nominal, mixed kinds
+      // are UNVERIFIED (the engine throws when a stated tan delta comes without this flag).
+      dissipation_factor_is_maximum: r.dissipation_factor_is_maximum }),
     params: [
       { key: 'value', label: 'C', row: 'capacitance', unit: 'F' },
       { key: 'voltage', label: 'V rated', row: 'v_rated', unit: 'V' },

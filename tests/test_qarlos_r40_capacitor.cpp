@@ -4,6 +4,8 @@
 // shard, written and read back (the shard format), browsed with curves (the row the web
 // receives), turned into the ranker spec the way web/src/crossref.js builds it, and ranked.
 #include <filesystem>
+#include <fstream>
+#include <stdexcept>
 #include <map>
 #include <string>
 
@@ -93,6 +95,7 @@ json capacitor_spec(const json& r) {
     s["endurance_h"] = num_at(r, "lifetime_endurance");
     s["dissipation_factor"] = num_at(r, "dissipation_factor");
     s["dissipation_factor_frequency"] = num_at(r, "dissipation_factor_frequency");
+    s["dissipation_factor_is_maximum"] = r.at("dissipation_factor_is_maximum");
     return s;
 }
 
@@ -228,4 +231,136 @@ TEST_CASE("ABT #3217: a higher capacitor dissipation factor warns and is named",
     CHECK(verdict_of(c2, "dissipation_factor") == "unverified");
     CHECK(has_note(c2, "the original states a dissipation factor (tan delta) of 0.1 at no "
                        "stated frequency; the substitute's record states none"));
+}
+
+// Alf ruling 193 (2026-12-21): CAS electrical.dissipationFactor is a dimensionWithTolerance; a
+// printed limit is stored as `maximum` alone (row flag dissipation_factor_is_maximum), a
+// typical value as `nominal`. A maximum is compared with a maximum and a nominal with a
+// nominal (lower is better, a higher substitute WARNs); a limit against a typical value cannot
+// be concluded: UNVERIFIED, a dissipation_factor_kind row, and a note naming both values and
+// kinds. The three ABT #3217 records, their tan delta re-stated in each shape in memory.
+namespace {
+std::map<std::string, json> df_rows(const std::map<std::string, json>& df) {
+    const std::string in = tmp_path("kelvin_test_df193.ndjson");
+    {
+        std::ifstream f(fixture_path("qarlos_r40_capacitor_temp_df.ndjson"));
+        std::ofstream o(in);
+        std::string line;
+        while (std::getline(f, line)) {
+            if (line.empty()) continue;
+            json d = json::parse(line);
+            json& e = d["capacitor"]["manufacturerInfo"]["datasheetInfo"]["electrical"];
+            const std::string mpn = d["capacitor"]["manufacturerInfo"].value("reference", "");
+            auto it = df.find(mpn);
+            if (it != df.end()) e["dissipationFactor"] = it->second.at("df");
+            if (it != df.end() && it->second.contains("f"))
+                e["dissipationFactorFrequency"] = it->second.at("f");
+            o << d.dump() << "\n";
+        }
+    }
+    const std::string out = tmp_path("kelvin_test_df193.kidx");
+    kelvin::write_shard(out, kelvin::build_capacitor_shard(in));
+    const auto sh = kelvin::read_capacitor_shard(out);
+    std::map<std::string, json> m;
+    const json b = kelvin::browse::browse_rows(sh, json{{"limit", 200}, {"curves", true}});
+    for (const auto& r : b.at("rows")) m[r.at("mpn").get<std::string>()] = r;
+    std::filesystem::remove(out);
+    std::filesystem::remove(in);
+    return m;
+}
+const char* kO = "RAVV5470M4EEH0002U";  // no stated frequency: compared as stated
+const char* kS = "EDH476M063A9MAA";     // 120 Hz
+json dfx(const char* kind, double v) { return json{{"df", json{{kind, v}}}}; }
+}  // namespace
+
+TEST_CASE("ruling 193: a dissipation factor compares maximum with maximum, nominal with nominal",
+          "[crossref][capacitor][df193]") {
+    SECTION("max vs max: a higher substitute warns") {
+        const auto rows = df_rows({{kO, dfx("maximum", 0.1)}, {kS, dfx("maximum", 0.18)}});
+        REQUIRE(row(rows, kO).at("dissipation_factor_is_maximum") == json(true));
+        REQUIRE(row(rows, kS).at("dissipation_factor_is_maximum") == json(true));
+        const json r1 = rank_pair(rows, kO, kS);
+        const json& c = only_cand(r1, kS);
+        INFO(notes_of(c));
+        CHECK(verdict_of(c, "dissipation_factor") == "warn");
+        CHECK(verdict_of(c, "dissipation_factor_kind") == "");
+        CHECK(has_note(c, "higher dissipation factor (tan delta): 0.18 at 120 Hz"));
+        CHECK_FALSE(has_note(c, "not comparable"));
+    }
+    SECTION("max vs max: a lower substitute passes") {
+        const auto rows = df_rows({{kO, dfx("maximum", 0.2)}, {kS, dfx("maximum", 0.18)}});
+        const json r2 = rank_pair(rows, kO, kS);
+        const json& c = only_cand(r2, kS);
+        INFO(notes_of(c));
+        CHECK(verdict_of(c, "dissipation_factor") == "pass");
+        CHECK(verdict_of(c, "dissipation_factor_kind") == "");
+    }
+    SECTION("nominal vs nominal: compared as before") {
+        const auto rows = df_rows({{kO, dfx("nominal", 0.1)}, {kS, dfx("nominal", 0.18)}});
+        REQUIRE(row(rows, kO).at("dissipation_factor_is_maximum") == json(false));
+        REQUIRE(row(rows, kS).at("dissipation_factor_is_maximum") == json(false));
+        const json r3 = rank_pair(rows, kO, kS);
+        const json& c = only_cand(r3, kS);
+        INFO(notes_of(c));
+        CHECK(verdict_of(c, "dissipation_factor") == "warn");
+        CHECK(verdict_of(c, "dissipation_factor_kind") == "");
+        CHECK(has_note(c, "higher dissipation factor (tan delta): 0.18 at 120 Hz"));
+        const auto rows2 = df_rows({{kO, dfx("nominal", 0.2)}, {kS, dfx("nominal", 0.18)}});
+        const json rr2 = rank_pair(rows2, kO, kS);
+        CHECK(verdict_of(only_cand(rr2, kS), "dissipation_factor") == "pass");
+    }
+    SECTION("max vs nominal: unverified, kind row, both values and kinds named") {
+        // A substitute LOWER than the original's limit: still not a pass, the kinds differ.
+        const auto rows = df_rows({{kO, dfx("maximum", 0.2)}, {kS, dfx("nominal", 0.18)}});
+        const json r4 = rank_pair(rows, kO, kS);
+        const json& c = only_cand(r4, kS);
+        INFO(notes_of(c));
+        CHECK(verdict_of(c, "dissipation_factor") == "unverified");
+        CHECK(verdict_of(c, "dissipation_factor_kind") == "unverified");
+        CHECK(has_note(c, "the original's 0.2 is a printed maximum, the substitute's 0.18 is a "
+                          "typical (nominal) value"));
+        CHECK_FALSE(has_note(c, "higher dissipation factor"));
+        CHECK_FALSE(has_note(c, "the substitute's record states none — confirm its loss"));
+    }
+    SECTION("nominal vs max: unverified, kind row, both values and kinds named") {
+        const auto rows = df_rows({{kO, dfx("nominal", 0.1)}, {kS, dfx("maximum", 0.18)}});
+        const json r5 = rank_pair(rows, kO, kS);
+        const json& c = only_cand(r5, kS);
+        INFO(notes_of(c));
+        CHECK(verdict_of(c, "dissipation_factor") == "unverified");
+        CHECK(verdict_of(c, "dissipation_factor_kind") == "unverified");
+        CHECK(has_note(c, "the original's 0.1 is a typical (nominal) value, the substitute's "
+                          "0.18 is a printed maximum"));
+        CHECK_FALSE(has_note(c, "higher dissipation factor"));
+    }
+    SECTION("one side missing: unverified as before, no kind row") {
+        const auto rows = df_rows({{kO, dfx("maximum", 0.1)}});
+        REQUIRE(row(rows, "MAL214297805E3").value("dissipation_factor", json()).is_null());
+        const json r6 = rank_pair(rows, kO, "MAL214297805E3");
+        const json& c = only_cand(r6, "MAL214297805E3");
+        INFO(notes_of(c));
+        CHECK(verdict_of(c, "dissipation_factor") == "unverified");
+        CHECK(verdict_of(c, "dissipation_factor_kind") == "");
+        CHECK(has_note(c, "the original states a dissipation factor (tan delta) of 0.1 at no "
+                          "stated frequency; the substitute's record states none"));
+    }
+    SECTION("the frequency basis rule still applies to two maxima") {
+        json o = dfx("maximum", 0.1);
+        o["f"] = 1000.0;
+        const auto rows = df_rows({{kO, o}, {kS, dfx("maximum", 0.18)}});
+        const json r7 = rank_pair(rows, kO, kS);
+        const json& c = only_cand(r7, kS);
+        INFO(notes_of(c));
+        CHECK(verdict_of(c, "dissipation_factor") == "unverified");
+        CHECK(verdict_of(c, "dissipation_factor_kind") == "");
+        CHECK(has_note(c, "dissipation factor (tan delta) quoted on different bases"));
+    }
+    SECTION("a stated dissipation factor without its kind throws") {
+        const auto rows = df_rows({{kO, dfx("maximum", 0.1)}, {kS, dfx("maximum", 0.18)}});
+        json o = capacitor_spec(row(rows, kO));
+        o.erase("dissipation_factor_is_maximum");
+        CHECK_THROWS_AS(kelvin::crossref::cross_reference(
+                            "capacitor", o, json::array({capacitor_spec(row(rows, kS))})),
+                        std::invalid_argument);
+    }
 }

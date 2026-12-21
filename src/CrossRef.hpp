@@ -310,6 +310,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "voltage_ac") return {"electrical.voltageRatedAcMax"};
         if (name == "esr") return {"electrical.esr", "electrical.esrPoints"};
         if (name == "esr_basis") return {"electrical.esr", "electrical.esrFrequency"};
+        if (name == "dissipation_factor_kind") return {"electrical.dissipationFactor"};
         if (name == "ripple_current")
             return {"electrical.rippleCurrent", "electrical.rippleCurrentFrequency",
                     "electrical.rippleCurrentTemperature"};
@@ -3519,6 +3520,43 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         notes.push_back(buf);
         return true;
     }();
+    // The KIND of each stated dissipation factor (Alf ruling 193, 2026-12-21): CAS
+    // electrical.dissipationFactor is a dimensionWithTolerance, and a record printing only a
+    // limit stores it as `maximum` alone (the row's dissipation_factor_is_maximum), a typical
+    // value as `nominal`. A maximum is compared with a maximum and a nominal with a nominal,
+    // exactly as before. When the kinds differ (one side a printed limit, the other a typical
+    // value) the comparison cannot be concluded: the dissipation_factor row is UNVERIFIED, a
+    // dissipation_factor_kind row (UNVERIFIED) says why, and a note names both values and their
+    // kinds. No demotion, no cap (a secondary axis). A side stating a dissipation factor must
+    // state its kind: a spec without the flag throws rather than being read as a nominal.
+    const bool df_kind_mismatch = [&] {
+        if (cat != "capacitor") return false;
+        const auto o_v = num(original, "dissipation_factor"),
+                   s_v = num(cand, "dissipation_factor");
+        if (!o_v || !s_v) return false;
+        auto is_max = [](const json& r, const char* side) {
+            auto it = r.find("dissipation_factor_is_maximum");
+            if (it == r.end() || !it->is_boolean())
+                throw std::invalid_argument(
+                    std::string("cross_reference: the ") + side + " capacitor " +
+                    r.value("mpn", std::string("(no mpn)")) +
+                    " states a dissipation_factor but no boolean dissipation_factor_is_maximum "
+                    "(whether it is a printed maximum or a typical value)");
+            return it->get<bool>();
+        };
+        const bool o_max = is_max(original, "original"), s_max = is_max(cand, "substitute");
+        if (o_max == s_max) return false;
+        auto kind = [](bool m) { return m ? "a printed maximum" : "a typical (nominal) value"; };
+        char buf[400];
+        std::snprintf(buf, sizeof buf,
+                      "dissipation factor (tan delta) not comparable: the original's %g is %s, "
+                      "the substitute's %g is %s — a limit and a typical value are different "
+                      "figures; confirm both of the same kind from the datasheets",
+                      *o_v, kind(o_max), *s_v, kind(s_max));
+        notes.push_back(buf);
+        params.push_back({{"name", "dissipation_factor_kind"}, {"verdict", UNVERIFIED}});
+        return true;
+    }();
 
     // ── MOSFET Qg basis (the Vgs the total gate charge is stated at) ─────────
     // Qg grows with the gate voltage the gate is charged to, so two Qg figures compare only at a
@@ -4162,7 +4200,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                 (cat == "capacitor" && spec.key == "endurance_h" &&
                                  endurance_basis_unverified) ||
                                 (cat == "capacitor" && spec.key == "dissipation_factor" &&
-                                 df_basis_unverified);
+                                 (df_basis_unverified || df_kind_mismatch));
         const bool work_v_basis = spec.key == "max_voltage_V" && work_v.applies;
         // A diode's breakdown grade is DERIVED, (Vz max - Vz min) / (Vz max + Vz min), from two
         // window figures the datasheet states to 0.1 V. Two 5 % TVS grades therefore come out
@@ -4425,7 +4463,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         // a secondary loss axis), one stated by one record only is UNVERIFIED; both say so in a
         // note naming the stated values and frequencies. A basis mismatch is noted above.
         if (cat == "capacitor" && spec.key == "dissipation_factor" &&
-            (verdict == WARN || (verdict == UNVERIFIED && !df_basis_unverified))) {
+            (verdict == WARN ||
+             (verdict == UNVERIFIED && !df_basis_unverified && !df_kind_mismatch))) {
             const auto o_d = num(original, "dissipation_factor"),
                        s_d = num(cand, "dissipation_factor");
             auto at = [&](const json& r) {

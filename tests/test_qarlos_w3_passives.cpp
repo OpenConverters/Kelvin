@@ -96,6 +96,7 @@ json capacitor_spec(const json& r) {
     s["endurance_h"] = num_at(r, "lifetime_endurance");
     s["dissipation_factor"] = num_at(r, "dissipation_factor");
     s["dissipation_factor_frequency"] = num_at(r, "dissipation_factor_frequency");
+    s["dissipation_factor_is_maximum"] = r.at("dissipation_factor_is_maximum");
     return s;
 }
 
