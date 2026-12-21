@@ -831,8 +831,8 @@ struct ResistorRow : RowBase {
     // electrical.maxOverloadVoltage (RAS), the maximum short-pulse / overload voltage, in V.
     // NaN = not stated, never derived from max_voltage or from P x R. Compared as stated, beside
     // the working-voltage rule (ABT #3737, Qarlos r48 #63: an 800 V high-voltage chip took
-    // 200 V general-purpose parts as drop-ins on min(Vmax, sqrt(P x R)) alone). Next format
-    // after v32.
+    // 200 V general-purpose parts as drop-ins on min(Vmax, sqrt(P x R)) alone). Shard format
+    // v33.
     double max_overload_voltage = kNaN();
 };
 
@@ -949,7 +949,7 @@ struct VaristorRow : RowBase {
     bool is_production = false;
 };
 
-// v32 (owner 2026-12-21, ABT #3649): MAS magneticDatasheetPart.application (schemas/magnetic.json
+// v33 (owner 2026-12-21, ABT #3649): MAS magneticDatasheetPart.application (schemas/magnetic.json
 // -> utils.json#/$defs/application, MAS 41f5ddc): the application class the maker states for the
 // part. Unstated is its own value, never read as any of the three. An application string other
 // than the schema's three is a data error (the extractor throws), never mapped to one of them.
@@ -1075,7 +1075,7 @@ struct MagneticRow : RowBase {
     // magnetic records state true and 9,185 false (TAS shards 2026-12-06). A stated-automotive
     // original against a substitute not stated automotive is never 'recommended'.
     std::string automotive;
-    // v32 (owner 2026-12-21, ABT #3649): MAS part.application as the record states it (see
+    // v33 (owner 2026-12-21, ABT #3649): MAS part.application as the record states it (see
     // MagneticApplication). 42,893 of 135,888 TAS magnetics state it (TAS 52e4834). The
     // cross-reference grades two different stated applications major_review and one stated by a
     // single record at most partial.

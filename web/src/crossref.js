@@ -83,7 +83,7 @@ export const XREF = [
       // -> null, never 'no'. A stated-automotive original is never 'recommended' against a
       // substitute not stated automotive.
       automotive: r.automotive || null,
-      // v32 (owner 2026-12-21, ABT #3649): MAS part.application ('power' / 'signalProcessing' /
+      // v33 (owner 2026-12-21, ABT #3649): MAS part.application ('power' / 'signalProcessing' /
       // 'interferenceSuppression'), null when unstated. Two different stated applications are
       // major_review; one stated by a single record caps the pair below drop_in.
       application: r.application ?? null,
@@ -903,7 +903,7 @@ const BEAD_VARIANT = {
     rated_current_points: r.rated_current_points ?? null,
     // v29 (owner 2026-12-08, ABT #3199): MAS part.automotive, as on the inductor model.
     automotive: r.automotive || null,
-    // v32 (owner 2026-12-21, ABT #3649): MAS part.application, as on the inductor model.
+    // v33 (owner 2026-12-21, ABT #3649): MAS part.application, as on the inductor model.
     application: r.application ?? null,
     ...magneticCurves(r) }),
   params: [

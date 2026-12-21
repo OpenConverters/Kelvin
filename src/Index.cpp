@@ -274,10 +274,15 @@ constexpr char kCurveMagic[8] = {'K', 'E', 'L', 'V', 'C', 'R', 'V', '\1'};
 // record states it as a printed maximum only (CapacitorRow.dissipation_factor_is_maximum; ruling
 // 189: an upper bound, not a typical value). v31 shards may be live, so every one must be rebuilt
 // and every engine redeployed together.
-// Next format (number assigned at integration; Qarlos r48, ABT #3737): a resistor's maximum
-// overload voltage (ResistorRow.max_overload_voltage; RAS electrical.maxOverloadVoltage). Not
-// bumped here: a row field was added, so the integration tree must bump kFormatVersion.
-constexpr uint32_t kFormatVersion = 32;
+// v33 (Qarlos wave 4 + ABT #3649, 2026-12-22): a magnetic's stated application
+// (MagneticRow.application, the MagneticApplication enum as u32; MAS magneticDatasheetPart
+// part.application: power / signalProcessing / interferenceSuppression; owner 2026-12-21,
+// ABT #3649), an op-amp / analog part's output current (AnalogRow.output_current; AAS
+// electrical.outputCurrent; ABT #3731) and a resistor's maximum overload voltage
+// (ResistorRow.max_overload_voltage; RAS electrical.maxOverloadVoltage; ABT #3737). v32 keeps
+// its meaning above (capacitor dissipation factor). v32 shards are live, so every one must be
+// rebuilt and every engine redeployed together.
+constexpr uint32_t kFormatVersion = 33;
 
 // Identity of the code that produces rows, so a cached shard can be recognised as
 // having been built by a DIFFERENT extractor than the one running now (ABT #426).
@@ -651,7 +656,7 @@ void row_io(Ar& ar, ResistorRow& r) {
     ar.dbl(r.max_voltage);               // v21
     ar.dbl(r.number_of_elements);        // v22 (RAS 3ba21f6)
     ar.str(r.internal_connection);       // v22 (RAS 3ba21f6)
-    ar.dbl(r.max_overload_voltage);      // ABT #3737 (next format after v32)
+    ar.dbl(r.max_overload_voltage);      // v33 (ABT #3737)
 }
 
 template <class Ar>
@@ -760,7 +765,7 @@ void row_io(Ar& ar, MagneticRow& r) {
     ar.dbl(r.impedance_spot);       // v29 (owner 2026-12-08, ABT #3077: |Z| at one frequency)
     ar.dbl(r.impedance_spot_freq);  // v29
     ar.str(r.automotive);           // v29 (owner 2026-12-08, ABT #3199: part.automotive)
-    {  // v32 (owner 2026-12-21, ABT #3649: part.application, MagneticApplication as u32)
+    {  // v33 (owner 2026-12-21, ABT #3649: part.application, MagneticApplication as u32)
         uint32_t app = static_cast<uint32_t>(r.application);
         ar.u32(app);
         if constexpr (!Ar::writing) {
@@ -820,7 +825,7 @@ void row_io(Ar& ar, AnalogRow& r) {
     ar.dbl(r.isolated_power_vout_min);  // v29 (ABT #3169)
     ar.dbl(r.isolated_power_vout_max);  // v29 (ABT #3169)
     ar.dbl(r.cmti);                  // v29 (ABT #3171: electrical.isolation.cmti)
-    ar.dbl(r.output_current);        // format bump pending (ABT #3731: electrical.outputCurrent)
+    ar.dbl(r.output_current);        // v33 (ABT #3731: electrical.outputCurrent)
     ar.boolean(r.is_production);
 }
 

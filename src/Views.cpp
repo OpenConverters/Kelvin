@@ -3288,7 +3288,7 @@ std::optional<MagneticRow> extract_magnetic(const json& env) {
     // same tri-state way. Nothing is decoded from a part number or a series.
     if (const json* au = obj_get(*part, "automotive"); au && au->is_boolean())
         r.automotive = au->get<bool>() ? "yes" : "no";
-    // Application (v32, owner 2026-12-21, ABT #3649): MAS magneticDatasheetPart.application, the
+    // Application (v33, owner 2026-12-21, ABT #3649): MAS magneticDatasheetPart.application, the
     // schema's enum (utils.json#/$defs/application). Read from part.application only (nine TAS
     // records carry an unrelated object under datasheetInfo.application, which is not this
     // field). Absent or null stays Unstated; any other value is a data error, never a guess.

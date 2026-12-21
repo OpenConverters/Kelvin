@@ -49,7 +49,7 @@
 #include "CrossRefMagneticCurves.hpp"  // magnetic curves (owner 2026-11-14)
 #include "CrossRefParams.hpp"
 #include "CrossRefScore.hpp"
-#include "Rows.hpp"  // MagneticApplication (v32, ABT #3649)
+#include "Rows.hpp"  // MagneticApplication (v33, ABT #3649)
 #include "TerminalForm.hpp"
 
 namespace kelvin::crossref {
@@ -342,7 +342,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "temp_min_C" || name == "temp_max_C") return kOpTemp;
         if (name == "shielded") return {"part.shielded"};
         if (name == "automotive_grade") return {"part.automotive"};  // v29 (ABT #3199)
-        if (name == "application") return {"part.application"};     // v32 (ABT #3649)
+        if (name == "application") return {"part.application"};     // v33 (ABT #3649)
         return {};
     }
     if (cat == "connector") {
