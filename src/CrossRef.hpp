@@ -5469,8 +5469,21 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             blind_axes.push_back(param_label(spec.key));
         }
         if (numeric && is_primary_rating(cat, spec.key) && !detail::jnum(original, spec.key) &&
-            detail::jnum(cand, spec.key))
-            orig_unstated(spec.key);
+            detail::jnum(cand, spec.key)) {
+            // Capacitor ripple current (decision 2026-12-22, ABT #3890): this cap and the
+            // both-unknown cap use ONE table (both_unknown_cap_applies), so for one original
+            // either every candidate is capped or none is. Y2 capped a film / MLCC substitute
+            // that states a ripple current while one that states none kept drop_in: the part
+            // with more data ranked lower (Qarlos r49 #68, R76PW433050H3J below R71).
+            if (cat == "capacitor" && spec.key == "ripple_current" &&
+                !both_unknown_cap_applies(cat, spec.key, str(original, "technology")))
+                notes.push_back("the original's record states no " +
+                                primary_rating_label(spec.key) +
+                                "; the substitute's does, so the two were not compared — "
+                                "confirm the original's requirement from its datasheet");
+            else
+                orig_unstated(spec.key);
+        }
     }
 
     // ── analog: no electrical verified (owner 2026-11-21, B1) ─────────────────
@@ -11375,6 +11388,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     //   a primary RATING stated by the substitute and NOT by
     //     the original (owner 2026-11-13, Y2; axes listed in
     //     is_primary_rating; orig_unstated_primary)            primary    note, cap minor_review
+    //     Capacitor ripple current: only for the technologies of
+    //     both_unknown_cap_applies; elsewhere note only (ABT #3890)
     //   a candidate stating no physical data at all (no case /
     //     package, dimension or mount) while the original states
     //     some (owner 2026-11-14; kNoPhysicalDataPenalty)    primary    note, small penalty,

@@ -102,31 +102,6 @@ json capacitor_spec(const json& r) {
     return s;
 }
 
-// web/src/crossref.js XREF resistor spec().
-json resistor_spec(const json& r) {
-    json s = base(r);
-    s["value_si"] = num_at(r, "resistance");
-    s["power_rating"] = num_at(r, "power_rating");
-    s["tolerance_pct"] = r.contains("tolerance") && r["tolerance"].is_number() &&
-                                 r["tolerance"].get<double>() > 0
-                             ? json(r["tolerance"].get<double>() * 100)
-                             : json(nullptr);
-    s["family"] = r.value("family", "");
-    s["power_rating_temperature"] = raw(r, "power_rating_temperature");
-    s["derating_temperature"] = raw(r, "derating_temperature");
-    s["derating_amplitude"] = raw(r, "derating_amplitude");
-    s["technology"] = r.value("technology", "");
-    s["tcr"] = raw(r, "tcr");
-    s["temp_min_C"] = raw(r, "temp_min_c");
-    s["temp_max_C"] = raw(r, "temp_max_c");
-    s["current_sense"] = r.value("current_sense", false) == true;
-    s["pulse_withstanding"] = r.value("pulse_withstanding", false) == true;
-    s["max_voltage_V"] = num_at(r, "max_voltage");
-    s["number_of_elements"] = num_at(r, "number_of_elements");
-    s["internal_connection"] = str_or_null(r, "internal_connection");
-    return s;
-}
-
 // mpn -> browse row (with curves), from a shard written to disk and read back.
 template <class Row, class Read>
 std::map<std::string, json> rows_of(const kelvin::Shard<Row>& built, const std::string& fixture,
@@ -143,10 +118,6 @@ std::map<std::string, json> rows_of(const kelvin::Shard<Row>& built, const std::
 std::map<std::string, json> capacitor_rows(const std::string& fixture) {
     return rows_of(kelvin::build_capacitor_shard(fixture_path(fixture)), fixture,
                    [](const std::string& p) { return kelvin::read_capacitor_shard(p); });
-}
-std::map<std::string, json> resistor_rows(const std::string& fixture) {
-    return rows_of(kelvin::build_resistor_shard(fixture_path(fixture)), fixture,
-                   [](const std::string& p) { return kelvin::read_resistor_shard(p); });
 }
 const json& row(const std::map<std::string, json>& rows, const std::string& mpn) {
     auto it = rows.find(mpn);
@@ -219,4 +190,45 @@ TEST_CASE("ABT #3760: part.qualification maps to the fixed capacitor qualificati
     CHECK(qualification(nullptr) == "");
     // Wording the mapping does not know states no grade (never read as commercial).
     CHECK(qualification("Industrial") == "");
+}
+
+// ABT #3890 (Qarlos r49 #68): the film MKP385e53363JPM4T0 states no ripple current. KEMET
+// R76PW433050H3J states 12.42 A; R71PN433050H6K states none. Y2 capped only R76PW, so the part
+// with more data ranked lower. Decision 2026-12-22: one technology table
+// (both_unknown_cap_applies) decides the cap for both kinds of candidate, all or none.
+TEST_CASE("ABT #3890: a capacitor original without ripple current caps every candidate or none",
+          "[qarlos][crossref][capacitor][w5][qarlos-3890]") {
+    const auto rows = capacitor_rows("qarlos_3890_capacitor_ripple_original_unstated.ndjson");
+    const json o = capacitor_spec(row(rows, "MKP385e53363JPM4T0"));
+    const json stating = capacitor_spec(row(rows, "R76PW433050H3J"));
+    const json silent = capacitor_spec(row(rows, "R71PN433050H6K"));
+    REQUIRE(o.at("ripple_current").is_null());
+    REQUIRE(stating.at("ripple_current").is_number());
+    REQUIRE(silent.at("ripple_current").is_null());
+    const std::string kCap = "requirement there — capped below drop_in";
+    // Film: the same substitute, with and without its ripple current, gets the same grade; the
+    // one that states it carries the note, without the cap.
+    json muted = stating;
+    muted["ripple_current"] = nullptr;
+    const json cs = rank_one("capacitor", o, stating);
+    const json cm = rank_one("capacitor", o, muted);
+    INFO(notes_of(cs) << "\n" << notes_of(cm));
+    CHECK(has_note(cs, "the original's record states no RMS ripple current"));
+    CHECK_FALSE(has_note(cs, kCap));
+    CHECK_FALSE(has_note(rank_one("capacitor", o, silent), "states no RMS ripple current"));
+    CHECK(cs.value("grade", "") == cm.value("grade", "?"));
+    CHECK(cs.value("status", "") == cm.value("status", "?"));
+    // Aluminium electrolytic (in-test variant of the same records): ripple current is a rating
+    // of the technology, so both are capped.
+    json oe = o, se = stating;
+    oe["technology"] = se["technology"] = "aluminum-electrolytic-wet";
+    json me = se;
+    me["ripple_current"] = nullptr;
+    const json ces = rank_one("capacitor", oe, se);
+    const json cem = rank_one("capacitor", oe, me);
+    INFO(notes_of(ces) << "\n" << notes_of(cem));
+    CHECK(has_note(ces, kCap));
+    CHECK(has_note(cem, "neither record states"));
+    CHECK(ces.value("grade", "") != "drop_in");
+    CHECK(cem.value("grade", "") != "drop_in");
 }
