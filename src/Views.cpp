@@ -48,13 +48,29 @@ bool get_bool(const json& o, const char* key, bool dflt) {
 }
 
 // ---- measured curves (owner rule 2026-11-14: Kelvin compares ALL existing graphs) ----------
-// SI scale of the unit a curve label states in brackets ("Gate charge [nC]" -> 1e-9). No label,
-// or no bracket, is the schema's SI. A unit not in this table is a record Kelvin cannot read
-// without guessing, so it throws with the part and the label.
-double curve_label_scale(const std::string& label, const std::string& who) {
+// The unit a curve label states: the text in its last brackets ("Gate charge [nC]" -> "nC").
+// nullopt when it has none. Every caller compares it WHOLE: a substring test reads "[kOhm]" as
+// ohm, 1000x low (ABT #3942).
+std::optional<std::string> bracket_unit(const std::string& label) {
     const auto lb = label.rfind('['), rb = label.rfind(']');
-    if (lb == std::string::npos || rb == std::string::npos || rb < lb) return 1.0;
-    const std::string u = label.substr(lb + 1, rb - lb - 1);
+    if (lb == std::string::npos || rb == std::string::npos || rb < lb) return std::nullopt;
+    return label.substr(lb + 1, rb - lb - 1);
+}
+bool states_unit(const std::string& label, std::initializer_list<const char*> units) {
+    const auto u = bracket_unit(label);
+    return u && std::any_of(units.begin(), units.end(), [&](const char* x) { return *u == x; });
+}
+
+// SI scale of the unit a curve label states in brackets ("Gate charge [nC]" -> 1e-9). No label
+// is the schema's SI. A label that names no unit in brackets ("Charge (nC)"), or a unit not in
+// this table, is a record Kelvin cannot read without guessing, so it throws with the part and
+// the label.
+double curve_label_scale(const std::string& label, const std::string& who) {
+    if (label.empty()) return 1.0;
+    const auto unit = bracket_unit(label);
+    if (!unit)
+        throw std::runtime_error(who + ": curve label '" + label + "' states no unit in brackets");
+    const std::string& u = *unit;
     static const std::unordered_map<std::string, double> k = {
         {"V", 1.0},   {"A", 1.0},     {"F", 1.0},     {"C", 1.0},    {"ohm", 1.0},
         {"degC", 1.0}, {"nC", 1e-9},  {"pF", 1e-12},  {"nF", 1e-9},  {"mA", 1e-3},
@@ -394,13 +410,11 @@ std::optional<double> rating_magnitude(std::optional<double> v, bool negative_po
 // between the two samples that bracket it. nullopt when the curve is malformed, a label
 // names a different unit than the caller expects, or x lies outside the sampled range —
 // a value outside what was measured is not on record.
-std::optional<double> curve_at(const json* c, double x, const char* x_unit, const char* y_unit) {
+std::optional<double> curve_at(const json* c, double x, std::initializer_list<const char*> x_units,
+                               std::initializer_list<const char*> y_units) {
     if (!c || !c->is_object()) return std::nullopt;
-    if (auto xl = get_str(*c, "xLabel"); xl && xl->find(x_unit) == std::string::npos)
-        return std::nullopt;
-    if (auto yl = get_str(*c, "yLabel");
-        yl && (yl->find(y_unit) == std::string::npos || yl->find(std::string("m") + y_unit) != std::string::npos))
-        return std::nullopt;
+    if (auto xl = get_str(*c, "xLabel"); xl && !states_unit(*xl, x_units)) return std::nullopt;
+    if (auto yl = get_str(*c, "yLabel"); yl && !states_unit(*yl, y_units)) return std::nullopt;
     const json* xs = obj_get(*c, "xData");
     const json* ys = obj_get(*c, "yData");
     if (!xs || !ys || !xs->is_array() || !ys->is_array() || xs->size() != ys->size())
@@ -427,7 +441,7 @@ std::optional<double> curve_at(const json* c, double x, const char* x_unit, cons
 // carries no meaning); nothing else is changed. The curve is NOT kept (empty, counted by the
 // caller's statistics as "no curve") when it is not one: fewer than two samples, x and y of
 // different lengths, a non-numeric or non-finite sample, a label naming a different unit
-// than the caller's (any of `y_units`; a milli-prefixed one is a different unit), two
+// than the caller's (any of `y_units`, matched whole: "[mOhm]" and "[kOhm]" are not ohm), two
 // samples at one x (which of the two is the curve is not on record), or — when
 // `positive_y` — a sample <= 0 on a quantity read on log axes. Every x must be > 0 (all
 // the capacitor curves are frequencies or voltages from 0: `nonneg_x` admits x = 0).
@@ -436,14 +450,8 @@ CurvePts read_curve_xy(const json* c, const char* x_unit, std::initializer_list<
                        bool positive_y, bool nonneg_x = false, bool signed_x = false) {
     CurvePts out;
     if (!c || !c->is_object()) return out;
-    if (auto xl = get_str(*c, "xLabel"); xl && xl->find(x_unit) == std::string::npos) return out;
-    if (auto yl = get_str(*c, "yLabel")) {
-        bool ok = false;
-        for (const char* u : y_units)
-            if (yl->find(u) != std::string::npos && yl->find(std::string("m") + u) == std::string::npos)
-                ok = true;
-        if (!ok) return out;
-    }
+    if (auto xl = get_str(*c, "xLabel"); xl && !states_unit(*xl, {x_unit})) return out;
+    if (auto yl = get_str(*c, "yLabel"); yl && !states_unit(*yl, y_units)) return out;
     const json* xs = obj_get(*c, "xData");
     const json* ys = obj_get(*c, "yData");
     if (!xs || !ys || !xs->is_array() || !ys->is_array() || xs->size() != ys->size() ||
@@ -556,12 +564,13 @@ CurvePts read_bias_curve(const json* b) {
 // The CAS `factors` block (rippleCurrentFrequencyFactor* / rippleCurrentTemperatureFactor*)
 // repeats the same tables on the records that carry it (Nichicon, Panasonic), so only the
 // electrical.*Points tables are read.
-CurvePts read_ripple_table(const json* c, const char* x_unit, double basis, double scalar,
+CurvePts read_ripple_table(const json* c, std::initializer_list<const char*> x_units, double basis,
+                           double scalar,
                            const char* other_key, double other_basis, bool log_x) {
     CurvePts out;
     if (!c || !c->is_object()) return out;
     if (auto xl = get_str(*c, "xLabel")) {
-        if (xl->find(x_unit) == std::string::npos) return out;
+        if (!states_unit(*xl, x_units)) return out;
         std::string l = *xl;
         for (auto& ch : l) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
         if (l.find("case") != std::string::npos) return out;
@@ -569,6 +578,8 @@ CurvePts read_ripple_table(const json* c, const char* x_unit, double basis, doub
     bool labelled = false;
     if (auto yl = get_str(*c, "yLabel")) {
         if (yl->rfind("Ripple current", 0) != 0) return out;
+        // A multiplier states no unit; a current table must be in amperes.
+        if (bracket_unit(*yl) && !states_unit(*yl, {"A"})) return out;
         labelled = true;
     }
     if (const json* cond = obj_get(*c, "conditions"); cond && cond->is_object()) {
@@ -2053,31 +2064,31 @@ std::optional<CapacitorRow> extract_capacitor(const json& env) {
     // extrapolation — and only from a curve whose labels, when present, say Hz and ohm.
     // The whole curve is kept too (v22, owner 2026-11-14): the ranker compares two ESR curves
     // on their overlap and reads one at the other side's stated ESR frequency.
-    r.curves.mut().esr_curve = read_curve_xy(obj_get(*elec, "esrPoints"), "[Hz]", {"Ohm", "\u03a9"},
+    r.curves.mut().esr_curve = read_curve_xy(obj_get(*elec, "esrPoints"), "Hz", {"Ohm", "\u03a9"},
                                 /*positive_y=*/true);
     r.curves.mut().bias_curve = read_bias_curve(obj_get(*elec, "capacitanceBiasPoints"));
-    r.curves.mut().z_curve = read_curve_xy(obj_get(*elec, "impedancePoints"), "[Hz]", {"Ohm", "\u03a9"},
+    r.curves.mut().z_curve = read_curve_xy(obj_get(*elec, "impedancePoints"), "Hz", {"Ohm", "\u03a9"},
                               /*positive_y=*/true);
     r.curves.mut().cf_curve = leading_positive(read_curve_xy(obj_get(*elec, "capacitanceFrequencyPoints"),
-                                                "[Hz]", {"[F]"}, /*positive_y=*/false));
-    r.curves.mut().esl_curve = read_curve_xy(obj_get(*elec, "inductanceFrequencyPoints"), "[Hz]", {"[H]"},
+                                                "Hz", {"F"}, /*positive_y=*/false));
+    r.curves.mut().esl_curve = read_curve_xy(obj_get(*elec, "inductanceFrequencyPoints"), "Hz", {"H"},
                                 /*positive_y=*/true);
     // The ripple rating's own frequency and temperature tables (v22, owner 2026-11-14), kept
     // only alongside a ripple rating and only when evidently that rating's (read_ripple_table).
     // Frequency: electrical.rippleCurrentFrequencyPoints (multiplier), else
     // rippleCurrentPoints (amperes vs Hz).
     if (present(r.ripple_current_rms)) {
-        r.curves.mut().ripple_f_curve = read_ripple_table(obj_get(*elec, "rippleCurrentFrequencyPoints"), "Hz",
+        r.curves.mut().ripple_f_curve = read_ripple_table(obj_get(*elec, "rippleCurrentFrequencyPoints"), {"Hz"},
                                              r.ripple_current_frequency, r.ripple_current_rms,
                                              "temperature", r.ripple_current_temperature,
                                              /*log_x=*/true);
         if (r.curves.mut().ripple_f_curve.empty())
-            r.curves.mut().ripple_f_curve = read_ripple_table(obj_get(*elec, "rippleCurrentPoints"), "Hz",
+            r.curves.mut().ripple_f_curve = read_ripple_table(obj_get(*elec, "rippleCurrentPoints"), {"Hz"},
                                                  r.ripple_current_frequency, r.ripple_current_rms,
                                                  "temperature", r.ripple_current_temperature,
                                                  /*log_x=*/true);
         r.curves.mut().ripple_t_curve = read_ripple_table(obj_get(*elec, "rippleCurrentTemperaturePoints"),
-                                             "emperature", r.ripple_current_temperature,
+                                             {"degC", "C"}, r.ripple_current_temperature,
                                              r.ripple_current_rms, "frequency",
                                              r.ripple_current_frequency, /*log_x=*/false);
     }
@@ -2086,7 +2097,7 @@ std::optional<CapacitorRow> extract_capacitor(const json& env) {
     read_distributor_prices(obj_get(*cap, "distributorsInfo"), r.mpn, r.price_quotes,
                             r.price_breaks);
     if (!present(r.esr)) {
-        if (auto v = curve_at(obj_get(*elec, "esrPoints"), 1e5, "[Hz]", "Ohm"); v) {
+        if (auto v = curve_at(obj_get(*elec, "esrPoints"), 1e5, {"Hz"}, {"Ohm", "\u03a9"}); v) {
             r.esr = *v;
             r.esr_frequency = 1e5;
             r.esr_from_curve = true;
@@ -2331,12 +2342,11 @@ std::optional<ControllerRow> extract_controller(const json& env) {
             if (t.is_string()) r.topologies.push_back(normalize_ctas_topology(t.get<std::string>()));
     }
     const json* el = obj_get(*ds, "electrical");
+    // Through the PEAS resolver, like every dimensionWithTolerance: of the 729 controllers that
+    // state it, 101 give only minimum + maximum and 8 only a maximum, and reading `nominal` alone
+    // stored them as not stated (ABT #3942).
     if (el) {
-        const json* vref_blk = obj_get(*el, "referenceVoltage");
-        if (vref_blk) {
-            auto vr = get_num(*vref_blk, "nominal");
-            if (vr && *vr > 0) r.vref = *vr;
-        }
+        if (auto vr = resolve_field(*el, "referenceVoltage"); pos(vr)) r.vref = *vr;
     }
     r.integrated_fet = get_bool(*fn, "integratedFet", false);
     r.integrated_driver = (r.category == "gateDriver") || get_bool(*fn, "integratedDriver", false);
@@ -2443,8 +2453,9 @@ std::optional<IgbtRow> extract_igbt(const json& env) {
         }
     }
     // Unstated Vce(sat) stays NaN, never 0 (owner 2026-11-15): a 0 ranked first under
-    // lowest_vce_sat and matched a browse filter starting at 0.
-    if (auto vs = get_num(*refs->elec, "collectorEmitterSaturation")) r.vce_sat = *vs;
+    // lowest_vce_sat and matched a browse filter starting at 0. A stated value <= 0 is not a
+    // saturation voltage and is not kept either, like every sibling below (ABT #3942).
+    if (auto vs = get_num(*refs->elec, "collectorEmitterSaturation"); pos(vs)) r.vce_sat = *vs;
     // The current Vce(sat) is stated at (v24). Unstated stays NaN: unknown, never 0.
     if (auto ic_sat = get_num(*refs->elec, "collectorEmitterSaturationIc"); pos(ic_sat))
         r.vce_sat_ic = *ic_sat;

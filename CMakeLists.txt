@@ -59,11 +59,44 @@ endif()
 # CMAKE_CONFIGURE_DEPENDS re-runs configure when one of these files is edited, so the
 # digest cannot go stale behind a plain `make`. Deterministic for a given tree (unlike
 # __DATE__/__TIME__), which keeps two builds of the same commit byte-identical.
-set(KELVIN_EXTRACTOR_SOURCES src/Views.cpp src/Views.hpp src/Rows.hpp
-    src/TerminalForm.hpp)
+#
+# Index.cpp is in it for parse_region (retraction stamping, line numbers), CrossRefDimensions.hpp
+# for normalize_mount / names_mount, CrossRefCurves.hpp for curve_at / kCurveLevelFraction, and
+# the PEAS headers for the resolver behind every resolve_field (ABT #3942). CrossRefParams,
+# CrossRefClasses and CrossRefScore come in through CrossRefCurves.hpp for its ranking half only;
+# no row depends on them, so a ranking change there does not force every shard to be rebuilt.
+set(KELVIN_EXTRACTOR_SOURCES
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/Views.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/Views.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/Rows.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/TerminalForm.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/Index.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/Index.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/Hash.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/CrossRefDimensions.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/CrossRefCurves.hpp"
+    "${KELVIN_PEAS_DIR}/DimensionJson.hpp"
+    "${KELVIN_PEAS_DIR}/Dimension.hpp")
+# A header newly included by the extractor must be added above, or the hash is blind to it.
+set(_kelvin_extractor_names "")
+foreach(_f IN LISTS KELVIN_EXTRACTOR_SOURCES)
+    get_filename_component(_n "${_f}" NAME)
+    list(APPEND _kelvin_extractor_names "${_n}")
+endforeach()
+foreach(_f src/Views.cpp src/Views.hpp src/Rows.hpp src/Index.cpp src/Index.hpp
+        src/CrossRefDimensions.hpp)
+    file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/${_f}" _incs REGEX "^#include \"")
+    foreach(_inc IN LISTS _incs)
+        string(REGEX REPLACE "^#include \"([^\"]+)\".*$" "\\1" _n "${_inc}")
+        if (NOT _n IN_LIST _kelvin_extractor_names)
+            message(FATAL_ERROR "${_f} includes ${_n}, which is not in KELVIN_EXTRACTOR_SOURCES: "
+                "a change to it would leave old shards marked fresh. Add it there.")
+        endif()
+    endforeach()
+endforeach()
 set(_kelvin_extractor_digest "")
 foreach(_f IN LISTS KELVIN_EXTRACTOR_SOURCES)
-    file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/${_f}" _h)
+    file(SHA256 "${_f}" _h)
     string(APPEND _kelvin_extractor_digest "${_h}")
 endforeach()
 string(SHA256 _kelvin_extractor_digest "${_kelvin_extractor_digest}")

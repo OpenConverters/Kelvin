@@ -297,8 +297,8 @@ constexpr uint32_t kFormatVersion = 33;
 // (it is recomputed), so nothing looked stale. Only deleting diode.kidx by hand revealed
 // the real result, rows=18066 unreadable=0.
 //
-// The value is a hash of the extractor SOURCES (Views.cpp/Views.hpp/Rows.hpp), computed
-// by CMake and re-computed whenever those files change. That is deliberate over the two
+// The value is a hash of the extractor SOURCES (KELVIN_EXTRACTOR_SOURCES in CMakeLists.txt, this
+// file included), computed by CMake and re-computed whenever those files change. That is deliberate over the two
 // obvious alternatives: a hand-bumped constant relies on remembering — the exact failure
 // this is meant to end — and __DATE__/__TIME__ would make two builds of the same commit
 // produce different bytes, which breaks the byte-for-byte deploy verification.
@@ -1359,10 +1359,14 @@ std::string read_file(const std::string& path) {
     if (!f) throw DataError(path, 0, "TAS catalogue file does not exist");
     f.seekg(0, std::ios::end);
     std::streamoff sz = f.tellg();
+    if (sz < 0) throw DataError(path, 0, "cannot read the size of the file");
     f.seekg(0, std::ios::beg);
     std::string buf;
     buf.resize(static_cast<size_t>(sz));
-    if (sz > 0) f.read(&buf[0], sz);
+    // A file shortened between the two reads would otherwise come back padded with NUL bytes.
+    if (sz > 0 && (!f.read(&buf[0], sz) || f.gcount() != sz))
+        throw DataError(path, 0, "short read: " + std::to_string(f.gcount()) + " of " +
+                                     std::to_string(sz) + " bytes");
     return buf;
 }
 
@@ -1461,8 +1465,11 @@ Shard<Row> build_generic(Family fam, const std::string& path, Extract&& extract,
     // Incremental tail build: new file is an append-only extension of prev's source AND
     // prev's rows were produced by the extractor running now. Without the second
     // condition the reused prefix carries the OLD extractor's output forever (ABT #426).
+    // The old source must also END a line: without its final newline the appended bytes start
+    // by ending that line (or by continuing it), so a full rebuild is the only right parse.
     if (prev != nullptr && prev->meta.extractor_hash == kExtractorHash &&
-        content.size() > prev->meta.source_size &&
+        prev->meta.source_size > 0 && content.size() > prev->meta.source_size &&
+        content[static_cast<size_t>(prev->meta.source_size) - 1] == '\n' &&
         fnv1a64(content.data(), prev->meta.source_size) == prev->meta.content_hash) {
         // The reused rows must carry their curves: a base-only prev would write a curve shard
         // missing every prefix row's curves (v23).
@@ -1473,8 +1480,10 @@ Shard<Row> build_generic(Family fam, const std::string& path, Extract&& extract,
         shard.meta.row_count = prev->meta.row_count;
         shard.meta.unreadable_row_count = prev->meta.unreadable_row_count;
         shard.meta.source_line_count = prev->meta.source_line_count;
-        // prev ended exactly at a line boundary (append-only) -> continue numbering after it.
-        uint32_t start_line = static_cast<uint32_t>(prev->meta.physical_line_count) + 1;
+        // prev ended exactly at a line boundary -> continue numbering after it. Counted from the
+        // source, not taken from prev's header, whose line count nothing else verifies.
+        const uint32_t start_line =
+            count_physical_lines(content, static_cast<size_t>(prev->meta.source_size)) + 1;
         parse_region(path, content, prev->meta.source_size, content.size(), start_line,
                      std::forward<Extract>(extract), shard);
         shard.meta.physical_line_count = count_physical_lines(content, content.size());
@@ -1564,6 +1573,7 @@ void write_bytes(const std::string& path, const std::string& bytes) {
         std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
         if (!f) throw std::runtime_error("kelvin: cannot open shard for writing: " + tmp);
         f.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        f.close();  // a full disk can fail only here, at the final flush
         if (!f) { std::remove(tmp.c_str()); throw std::runtime_error(
             "kelvin: short write building shard: " + tmp); }
     }

@@ -462,28 +462,52 @@ ShardMeta Engine::build_index(const std::string& family) {
     throw InvalidOptions("unknown family");
 }
 
+namespace {
+// v23: a family with curves has its curve shard beside the base, as one pair.
+bool family_has_curves(Family f) {
+    switch (f) {
+        case Family::Mosfet: case Family::Diode: case Family::Capacitor: case Family::Magnetic:
+        case Family::Connector: return true;
+        default: return false;
+    }
+}
+}  // namespace
+
 void Engine::publish_index(const std::string& family) {
     Family f = family_from_string(family);
     const std::string from = shard_path(f), to = published_shard_path(f);
     if (from == to) return;
-    auto copy = [](const std::string& src, const std::string& dst) {
-        std::ifstream in(src, std::ios::binary);
-        if (!in) throw DataError(src, 0, "kelvin: built shard is missing; cannot publish it");
-        std::ofstream out(dst, std::ios::binary | std::ios::trunc);
-        if (!out) throw DataError(dst, 0, "kelvin: cannot write the published shard");
-        out << in.rdbuf();
-        if (!out) throw DataError(dst, 0, "kelvin: short write publishing the shard");
-        std::remove(src.c_str());   // the cache copy is not wanted in a deploy tree
+    // Renamed, never copied into place: a reader sees the whole old file or the whole new one,
+    // and the cache copy, not wanted in a deploy tree, is gone (ABT #3942).
+    auto move = [](const std::string& src, const std::string& dst) {
+        if (!file_exists(src))
+            throw DataError(src, 0, "kelvin: built shard is missing; cannot publish it");
+        std::error_code error;
+        std::filesystem::rename(src, dst, error);
+        if (error)
+            throw DataError(dst, 0, "kelvin: cannot install the published shard: " + error.message());
     };
-    // v23: a family with curves publishes its curve shard beside the base, as one pair.
-    bool has_curves = false;
-    switch (f) {
-        case Family::Mosfet: case Family::Diode: case Family::Capacitor: case Family::Magnetic:
-        case Family::Connector: has_curves = true; break;
-        default: break;
-    }
-    if (has_curves) copy(curve_shard_path(from), curve_shard_path(to));
-    copy(from, to);
+    // Curves first, as write_shard does. The two renames are not one step: a reader between them
+    // finds the old base with the new curves and refuses the pair by its build ids.
+    if (family_has_curves(f)) move(curve_shard_path(from), curve_shard_path(to));
+    move(from, to);
+}
+
+void Engine::seed_index_from_published(const std::string& family) {
+    Family f = family_from_string(family);
+    const std::string published = published_shard_path(f), cache = shard_path(f);
+    if (published == cache || !file_exists(published)) return;
+    auto copy = [](const std::string& src, const std::string& dst) {
+        std::error_code error;
+        std::filesystem::copy_file(src, dst, std::filesystem::copy_options::overwrite_existing, error);
+        if (error) throw DataError(dst, 0, "kelvin: cannot copy " + src + ": " + error.message());
+    };
+    // Copies, not links: the published pair stays whole until publish_index replaces it. A pair
+    // that does not fit together (no curve shard, or another build's) is copied as it is: the
+    // build then says why it cannot use it and starts from scratch.
+    if (family_has_curves(f) && file_exists(curve_shard_path(published)))
+        copy(curve_shard_path(published), curve_shard_path(cache));
+    copy(published, cache);
 }
 
 json Engine::select(const std::string& category, const json& req, const json& options) {
@@ -1192,6 +1216,7 @@ json bind_part(const json& tas, const std::string& ref, const json& envelope) {
 ShardMeta build_and_write_index(const std::string& data_dir, const std::string& out_dir,
                                 const std::string& family) {
     Engine eng(data_dir, out_dir, /*quiet=*/false);
+    eng.seed_index_from_published(family);
     ShardMeta m = eng.build_index(family);
     // Publish under the name the manifest and the SPA use. build_index() went
     // through the Engine's CACHE path, which is data-dir-keyed since v12.

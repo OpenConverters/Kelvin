@@ -49,9 +49,12 @@ class Engine {
 
     // Build (or incrementally refresh) and persist the shard for one family. Returns its meta.
     ShardMeta build_index(const std::string& family);
-    // Copy the just-built shard to the name the manifest publishes
+    // Move the just-built shard to the name the manifest publishes
     // (<family>.kidx), which is not the cache name. See the .cpp.
     void publish_index(const std::string& family);
+    // Put a copy of the published shard, when there is one, where build_index looks for the
+    // previous build, so that an append is built incrementally and an unchanged source not at all.
+    void seed_index_from_published(const std::string& family);
 
     // Load a prebuilt shard from raw bytes (the browser path: no filesystem). After loading, the
     // family is queryable via select() with an empty data dir (candidates carry no envelope —
