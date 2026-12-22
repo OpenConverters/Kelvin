@@ -333,10 +333,13 @@ class StringPool {
 };
 
 std::string pool_read(const char* base, size_t size, uint32_t ref) {
-    if (ref + 4 > size) throw std::runtime_error("kelvin: corrupt shard (string ref OOB)");
+    // By subtraction: `ref + 4` in 32 bits wraps for a ref near 2^32 and passes the check.
+    if (size < 4 || ref > size - 4)
+        throw ShardError(ShardFault::StringOutOfBounds, "kelvin: corrupt shard (string ref OOB)");
     uint32_t len;
     std::memcpy(&len, base + ref, 4);
-    if (ref + 4 + len > size) throw std::runtime_error("kelvin: corrupt shard (string len OOB)");
+    if (len > size - 4 - ref)
+        throw ShardError(ShardFault::StringOutOfBounds, "kelvin: corrupt shard (string len OOB)");
     return std::string(base + ref + 4, len);
 }
 
@@ -400,8 +403,11 @@ struct ReadAr {
     const char* pool_base;
     size_t pool_size;
     static constexpr bool writing = false;
-    void need(size_t n) {
-        if (pos + n > rows_size) throw std::runtime_error("kelvin: corrupt shard (row data OOB)");
+    // pos <= rows_size always holds, so the subtraction cannot wrap. uint64_t, not size_t: the
+    // element counts multiplied by callers overflow WASM's 32-bit size_t.
+    void need(uint64_t n) {
+        if (n > rows_size - pos)
+            throw ShardError(ShardFault::RowDataOutOfBounds, "kelvin: corrupt shard (row data OOB)");
     }
     void u32(uint32_t& v) {
         need(4);
@@ -431,20 +437,21 @@ struct ReadAr {
     void strvec(std::vector<std::string>& v) {
         uint32_t n;
         u32(n);
+        need(uint64_t{n} * 4);  // one pool ref each
         v.resize(n);
         for (auto& s : v) str(s);
     }
     void dblvec(std::vector<double>& v) {  // v18
         uint32_t n;
         u32(n);
-        need(static_cast<size_t>(n) * 8);
+        need(uint64_t{n} * 8);
         v.resize(n);
         for (auto& d : v) dbl(d);
     }
     void dblvecvec(std::vector<std::vector<double>>& v) {  // v22
         uint32_t n;
         u32(n);
-        need(static_cast<size_t>(n) * 4);  // each inner array carries at least its count
+        need(uint64_t{n} * 4);  // each inner array carries at least its count
         v.resize(n);
         for (auto& x : v) dblvec(x);
     }
@@ -463,7 +470,7 @@ struct ReadAr {
         }
         const std::string blob = pool_read(pool_base, pool_size, ref);
         if (blob.size() % sizeof(float) != 0)
-            throw std::runtime_error("kelvin: corrupt shard (float vector size)");
+            throw ShardError(ShardFault::BadValue, "kelvin: corrupt shard (float vector size)");
         auto out = std::make_shared<std::vector<float>>(blob.size() / sizeof(float));
         std::memcpy(out->data(), blob.data(), blob.size());
         v = out;
@@ -491,7 +498,7 @@ void curves(Ar& ar, std::vector<CurvePts>& v) {
     uint32_t n = static_cast<uint32_t>(v.size());
     ar.u32(n);
     if constexpr (!Ar::writing) {
-        ar.need(static_cast<size_t>(n) * 4);  // each curve carries at least one pool ref
+        ar.need(uint64_t{n} * 4);  // each curve carries at least one pool ref
         v.resize(n);
     }
     for (auto& c : v) ar.curve(c);
@@ -770,7 +777,8 @@ void row_io(Ar& ar, MagneticRow& r) {
         ar.u32(app);
         if constexpr (!Ar::writing) {
             if (app > kMagneticApplicationMax)
-                throw std::runtime_error("kelvin: corrupt shard (magnetic application out of range)");
+                throw ShardError(ShardFault::BadValue,
+                                 "kelvin: corrupt shard (magnetic application out of range)");
             r.application = static_cast<MagneticApplication>(app);
         }
     }
@@ -950,7 +958,7 @@ void curves_io(Ar& ar, ConnectorCurveSet& c) {
     ar.curve(c.current_ambient_curve);  // v22 (owner curve rule 2026-11-14)
 }
 
-// ---- header (fixed 104 bytes, all little-endian) ---------------------------
+// ---- header (fixed 112 bytes, all little-endian) ---------------------------
 #pragma pack(push, 1)
 struct Header {
     char magic[8];
@@ -984,6 +992,7 @@ struct CurveHeader {
     uint64_t body_size;
 };
 #pragma pack(pop)
+static_assert(sizeof(Header) == 112 && sizeof(CurveHeader) == 64, "shard header layout changed");
 
 // ---- generic serialize -----------------------------------------------------
 template <class Row>
@@ -1078,8 +1087,45 @@ void compute_build_ids(Shard<Row>& shard) {
         base_build_id(pool_blob, rows_buf, row_has_curves<Row>, shard.meta.curves_build_id);
 }
 
+// The builder counts every non-blank line exactly once, as a row or as unreadable.
+bool line_counts_agree(uint64_t rows, uint64_t unreadable, uint64_t source_lines,
+                       uint64_t physical_lines) {
+    return rows <= source_lines && source_lines - rows == unreadable &&
+           source_lines <= physical_lines;
+}
+
+// Bytes of the smallest possible row (every string "", every list empty): a row is a fixed
+// sequence of fields, so no stored row is shorter. Bounds a row count before it is trusted.
+template <class Row>
+uint64_t min_row_bytes() {
+    std::string buf;
+    StringPool pool;
+    WriteAr war{&buf, &pool};
+    Row row{};
+    row_io(war, row);
+    return buf.size();
+}
+// The same for one curve-shard record: row index, line number, an empty curve set.
+template <class Set>
+uint64_t min_curve_record_bytes() {
+    std::string buf;
+    StringPool pool;
+    WriteAr war{&buf, &pool};
+    Set set{};
+    curves_io(war, set);
+    return 8 + buf.size();
+}
+
 template <class Row>
 std::string serialize_impl(const Shard<Row>& shard) {
+    // Never write what the reader refuses.
+    if (shard.meta.row_count != shard.rows.size() ||
+        !line_counts_agree(shard.meta.row_count, shard.meta.unreadable_row_count,
+                           shard.meta.source_line_count, shard.meta.physical_line_count))
+        throw ShardError(ShardFault::HeaderInconsistent,
+                         std::string("kelvin: cannot serialize the ") +
+                             family_name(shard.meta.family) +
+                             " shard: its row and line counts do not match its rows");
     std::string pool_blob, rows_buf;
     serialize_body(shard, pool_blob, rows_buf);
     const uint64_t curves_id = curves_build_id_of(shard);
@@ -1145,29 +1191,57 @@ std::string serialize_curve_impl(const Shard<Row>& shard) {
 }
 
 // ---- generic deserialize ---------------------------------------------------
+// The two sizes a header states must be exactly the bytes after it. Compared by subtraction in
+// 64 bits: a sum wraps for a huge pool_size, passes, and the hash loop then reads out of bounds
+// (SIGSEGV, ABT #3941).
+void check_body_size(uint64_t available, uint64_t pool_size, uint64_t body_size,
+                     const std::string& what) {
+    if (pool_size > available || body_size > available - pool_size)
+        throw ShardError(ShardFault::Truncated, what + " truncated");
+    if (body_size != available - pool_size)
+        throw ShardError(ShardFault::TrailingBytes, what + " has trailing bytes");
+}
+
 // The base shard only. A family with curves comes back with every row's curves DETACHED:
 // reading one throws CurvesNotLoaded until attach_curve_impl() pairs the curve shard.
 template <class Row>
 Shard<Row> deserialize_impl(const std::string& bytes, Family expected) {
     if (bytes.size() < sizeof(Header))
-        throw std::runtime_error("kelvin: shard too small for header");
+        throw ShardError(ShardFault::TooSmall, "kelvin: shard too small for header");
     if (std::memcmp(bytes.data(), kCurveMagic, 8) == 0)
-        throw std::runtime_error(std::string("kelvin: this is a curve shard, not the ") +
+        throw ShardError(ShardFault::WrongKind, std::string("kelvin: this is a curve shard, not the ") +
                                  family_name(expected) + " base shard");
     Header h;
     std::memcpy(&h, bytes.data(), sizeof(Header));
     if (std::memcmp(h.magic, kMagic, 8) != 0)
-        throw std::runtime_error("kelvin: bad shard magic");
+        throw ShardError(ShardFault::BadMagic, "kelvin: bad shard magic");
     if (h.format_version != kFormatVersion)
-        throw std::runtime_error("kelvin: unsupported shard format version " +
+        throw ShardError(ShardFault::UnsupportedFormat, "kelvin: unsupported shard format version " +
                                  std::to_string(h.format_version));
     if (h.family_id != static_cast<uint32_t>(expected))
-        throw std::runtime_error("kelvin: shard family mismatch");
-    if (sizeof(Header) + h.pool_size + h.rows_size > bytes.size())
-        throw std::runtime_error("kelvin: shard truncated");
+        throw ShardError(ShardFault::WrongFamily, "kelvin: shard family mismatch");
+    check_body_size(bytes.size() - sizeof(Header), h.pool_size, h.rows_size,
+                    std::string("kelvin: ") + family_name(expected) + " shard");
     if (h.has_curve_shard != (row_has_curves<Row> ? 1u : 0u))
-        throw std::runtime_error(std::string("kelvin: ") + family_name(expected) +
+        throw ShardError(ShardFault::HeaderInconsistent, std::string("kelvin: ") + family_name(expected) +
                                  " shard header disagrees on whether the family has a curve shard");
+    // build_id covers the body, not these header fields, so each is checked against what the
+    // writer always produces. (Hashing them would refuse every shard already published.)
+    if (h.reserved != 0 || (h.has_curve_shard == 0 && h.curves_build_id != 0) ||
+        !line_counts_agree(h.row_count, h.unreadable_row_count, h.source_line_count,
+                           h.physical_line_count))
+        throw ShardError(ShardFault::HeaderInconsistent,
+                         std::string("kelvin: ") + family_name(expected) +
+                             " shard header contradicts itself (rows " +
+                             std::to_string(h.row_count) + " + unreadable " +
+                             std::to_string(h.unreadable_row_count) + ", source lines " +
+                             std::to_string(h.source_line_count) + ", physical lines " +
+                             std::to_string(h.physical_line_count) + ")");
+    if (h.row_count > h.rows_size / min_row_bytes<Row>())
+        throw ShardError(ShardFault::RowCountImpossible,
+                         std::string("kelvin: ") + family_name(expected) + " shard states " +
+                             std::to_string(h.row_count) + " rows in " +
+                             std::to_string(h.rows_size) + " bytes of row data");
 
     const char* pool_base = bytes.data() + sizeof(Header);
     const char* rows_base = pool_base + h.pool_size;
@@ -1177,7 +1251,7 @@ Shard<Row> deserialize_impl(const std::string& bytes, Family expected) {
         base_build_id(pool_base, static_cast<size_t>(h.pool_size), rows_base,
                       static_cast<size_t>(h.rows_size), h.has_curve_shard != 0, h.curves_build_id);
     if (expect_build != h.build_id)
-        throw std::runtime_error("kelvin: shard build_id mismatch (corrupt or tampered)");
+        throw ShardError(ShardFault::ContentHashMismatch, "kelvin: shard build_id mismatch (corrupt or tampered)");
 
     Shard<Row> shard;
     shard.meta.family = expected;
@@ -1194,11 +1268,15 @@ Shard<Row> deserialize_impl(const std::string& bytes, Family expected) {
 
     ReadAr rar{rows_base, static_cast<size_t>(h.rows_size), 0, pool_base,
                static_cast<size_t>(h.pool_size)};
-    shard.rows.resize(h.row_count);
+    shard.rows.resize(static_cast<size_t>(h.row_count));
     for (uint64_t i = 0; i < h.row_count; ++i) {
         row_io(rar, shard.rows[i]);
         if constexpr (row_has_curves<Row>) shard.rows[i].curves.detach();
     }
+    if (rar.pos != h.rows_size)
+        throw ShardError(ShardFault::TrailingBytes,
+                         std::string("kelvin: ") + family_name(expected) + " shard states " +
+                             std::to_string(h.row_count) + " rows but holds more row data");
     return shard;
 }
 
@@ -1210,50 +1288,57 @@ void attach_curve_impl(Shard<Row>& shard, const std::string& bytes) {
     static_assert(row_has_curves<Row>, "family has no curve shard");
     const std::string fam = family_name(shard.meta.family);
     if (bytes.size() < sizeof(CurveHeader))
-        throw std::runtime_error("kelvin: " + fam + " curve shard too small for its header");
+        throw ShardError(ShardFault::TooSmall, "kelvin: " + fam + " curve shard too small for its header");
     CurveHeader h;
     std::memcpy(&h, bytes.data(), sizeof(CurveHeader));
     if (std::memcmp(h.magic, kCurveMagic, 8) != 0)
-        throw std::runtime_error("kelvin: " + fam + " curve shard has a bad magic (not a curve shard)");
+        throw ShardError(ShardFault::BadMagic, "kelvin: " + fam + " curve shard has a bad magic (not a curve shard)");
     if (h.format_version != kFormatVersion)
-        throw std::runtime_error("kelvin: " + fam + " curve shard is format " +
+        throw ShardError(ShardFault::UnsupportedFormat, "kelvin: " + fam + " curve shard is format " +
                                  std::to_string(h.format_version) + ", this engine reads " +
                                  std::to_string(kFormatVersion));
     if (h.family_id != static_cast<uint32_t>(shard.meta.family))
-        throw std::runtime_error("kelvin: curve shard is for another family, not " + fam);
+        throw ShardError(ShardFault::WrongFamily, "kelvin: curve shard is for another family, not " + fam);
     if (!shard.meta.has_curve_shard)
-        throw std::runtime_error("kelvin: the " + fam + " base shard names no curve shard");
+        throw ShardError(ShardFault::CurvePairMismatch, "kelvin: the " + fam + " base shard names no curve shard");
     if (h.base_build_id != shard.meta.build_id || h.curves_build_id != shard.meta.curves_build_id)
-        throw std::runtime_error(
+        throw ShardError(ShardFault::CurvePairMismatch, 
             "kelvin: " + fam + " curve shard does not belong to the loaded base shard (curve "
             "shard pairs with base build " + std::to_string(h.base_build_id) + ", curves " +
             std::to_string(h.curves_build_id) + "; loaded base is build " +
             std::to_string(shard.meta.build_id) + ", curves " +
             std::to_string(shard.meta.curves_build_id) + ") — deploy the two from one build");
     if (h.row_count != shard.rows.size())
-        throw std::runtime_error("kelvin: " + fam + " curve shard row count mismatch");
-    if (sizeof(CurveHeader) + h.pool_size + h.body_size > bytes.size())
-        throw std::runtime_error("kelvin: " + fam + " curve shard truncated");
+        throw ShardError(ShardFault::CurvePairMismatch, "kelvin: " + fam + " curve shard row count mismatch");
+    check_body_size(bytes.size() - sizeof(CurveHeader), h.pool_size, h.body_size,
+                    "kelvin: " + fam + " curve shard");
     const char* pool_base = bytes.data() + sizeof(CurveHeader);
     const char* body_base = pool_base + h.pool_size;
     if (fnv1a64(body_base, h.body_size, fnv1a64(pool_base, h.pool_size)) != h.curves_build_id)
-        throw std::runtime_error("kelvin: " + fam + " curve shard content does not match its "
+        throw ShardError(ShardFault::ContentHashMismatch, "kelvin: " + fam + " curve shard content does not match its "
                                  "build id (corrupt or tampered)");
 
     using Set = std::decay_t<decltype(*shard.rows[0].curves)>;
     ReadAr rar{body_base, static_cast<size_t>(h.body_size), 0, pool_base,
                static_cast<size_t>(h.pool_size)};
     std::vector<std::pair<uint32_t, std::shared_ptr<Set>>> recs;
-    recs.reserve(h.record_count);
+    if (h.record_count > shard.rows.size() ||
+        h.record_count > h.body_size / min_curve_record_bytes<Set>())
+        throw ShardError(ShardFault::RowCountImpossible,
+                         "kelvin: " + fam + " curve shard states " +
+                             std::to_string(h.record_count) + " records for " +
+                             std::to_string(shard.rows.size()) + " rows in " +
+                             std::to_string(h.body_size) + " bytes");
+    recs.reserve(static_cast<size_t>(h.record_count));
     int64_t prev = -1;
     for (uint64_t k = 0; k < h.record_count; ++k) {
         uint32_t idx = 0, lineno = 0;
         rar.u32(idx);
         rar.u32(lineno);
         if (idx >= shard.rows.size() || static_cast<int64_t>(idx) <= prev)
-            throw std::runtime_error("kelvin: " + fam + " curve shard record index out of order");
+            throw ShardError(ShardFault::BadValue, "kelvin: " + fam + " curve shard record index out of order");
         if (shard.rows[idx].lineno != lineno)
-            throw std::runtime_error("kelvin: " + fam + " curve shard record for row " +
+            throw ShardError(ShardFault::CurvePairMismatch, "kelvin: " + fam + " curve shard record for row " +
                                      std::to_string(idx) + " names line " + std::to_string(lineno) +
                                      ", the base row is line " +
                                      std::to_string(shard.rows[idx].lineno));
@@ -1263,7 +1348,7 @@ void attach_curve_impl(Shard<Row>& shard, const std::string& bytes) {
         recs.emplace_back(idx, std::move(set));
     }
     if (rar.pos != h.body_size)
-        throw std::runtime_error("kelvin: " + fam + " curve shard has trailing bytes");
+        throw ShardError(ShardFault::TrailingBytes, "kelvin: " + fam + " curve shard has trailing bytes");
     for (auto& r : shard.rows) r.curves.attach(nullptr);
     for (auto& [idx, set] : recs) shard.rows[idx].curves.attach(std::move(set));
 }

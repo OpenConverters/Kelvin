@@ -191,7 +191,8 @@ if (KELVIN_BUILD_TESTS AND NOT EMSCRIPTEN AND KELVIN_TOP)
         tests/test_qarlos_w4a.cpp
         tests/test_qarlos_3736_rated_far.cpp
         tests/test_qarlos_w5a.cpp
-        tests/test_qarlos_3761_isat_basis.cpp)
+        tests/test_qarlos_3761_isat_basis.cpp
+        tests/test_review_index.cpp)
     target_compile_definitions(test_kelvin PRIVATE
         KELVIN_TEST_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
     target_link_libraries(test_kelvin PRIVATE kelvin Catch2::Catch2WithMain)

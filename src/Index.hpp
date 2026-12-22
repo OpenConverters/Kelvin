@@ -30,6 +30,29 @@ struct DataError : std::runtime_error {
           lineno(ln) {}
 };
 
+// Why shard bytes were refused (ABT #3941). Callers and tests decide on the enum; the message is
+// for people and may change.
+enum class ShardFault {
+    TooSmall,             // fewer bytes than the header
+    WrongKind,            // a curve shard handed over as a base shard
+    BadMagic,
+    UnsupportedFormat,
+    WrongFamily,
+    Truncated,            // the header states more bytes than there are
+    TrailingBytes,        // more bytes than the header, or than its rows, account for
+    HeaderInconsistent,   // header fields contradict each other
+    ContentHashMismatch,  // the body does not hash to its build id
+    RowCountImpossible,   // the stated number of rows / records cannot fit in the body
+    RowDataOutOfBounds,   // a row reads past the body
+    StringOutOfBounds,    // a string reference or length outside the pool
+    BadValue,             // a stored value outside its domain
+    CurvePairMismatch,    // the curve shard belongs to another build of the base
+};
+struct ShardError : std::runtime_error {
+    ShardFault fault;
+    ShardError(ShardFault f, const std::string& detail) : std::runtime_error(detail), fault(f) {}
+};
+
 // The shard layout this build reads. Exposed because it is part of the CACHE
 // KEY a browser must vary on: a shard's URL is <family>.kidx?b=<buildId>, and
 // buildId hashes the serialized ROWS only — bump the format without changing a
@@ -136,6 +159,7 @@ Shard<AnalogRow> read_analog_shard(const std::string& path);
 Shard<TimingRow> read_timing_shard(const std::string& path);
 Shard<ConnectorRow> read_connector_shard(const std::string& path);
 
+// Bytes that are not one whole, self-consistent shard throw ShardError, never a partial catalogue.
 Shard<MosfetRow> deserialize_mosfet_shard(const std::string& bytes);
 Shard<DiodeRow> deserialize_diode_shard(const std::string& bytes);
 Shard<CapacitorRow> deserialize_capacitor_shard(const std::string& bytes);
@@ -160,7 +184,7 @@ std::string serialize_curve_shard(const Shard<CapacitorRow>&);
 std::string serialize_curve_shard(const Shard<MagneticRow>&);
 std::string serialize_curve_shard(const Shard<ConnectorRow>&);
 
-// Pair curve-shard bytes with a loaded base shard. Throws (and changes nothing) when the bytes
+// Pair curve-shard bytes with a loaded base shard. Throws ShardError (and changes nothing) when the bytes
 // are not a curve shard, are another format / family, or belong to another build of the base.
 void attach_curve_shard(Shard<MosfetRow>&, const std::string& bytes);
 void attach_curve_shard(Shard<DiodeRow>&, const std::string& bytes);
