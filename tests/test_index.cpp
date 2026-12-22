@@ -20,6 +20,7 @@
 #include "Index.hpp"
 #include "RecordFetcher.hpp"
 #include "Views.hpp"
+#include "TempDir.hpp"
 
 using namespace kelvin;
 namespace fs = std::filesystem;
@@ -37,9 +38,6 @@ std::string mosfet_line(const std::string& mpn, double vds, double id, double rd
            ",\"totalGateCharge\":" + std::to_string(qg) + "}}}}}}";
 }
 
-std::string tmp_path(const std::string& name) {
-    return (fs::temp_directory_path() / ("kelvin_test_" + name)).string();
-}
 
 void write_file(const std::string& path, const std::string& content) {
     std::ofstream f(path, std::ios::binary | std::ios::trunc);
@@ -48,7 +46,8 @@ void write_file(const std::string& path, const std::string& content) {
 }  // namespace
 
 TEST_CASE("index: build counts + round-trip", "[index]") {
-    std::string path = tmp_path("counts.ndjson");
+    const kelvin_test::TempDir dir;
+    std::string path = dir.file("counts.ndjson");
     std::string content = mosfet_line("A", 100, 10, 0.01, 2e-9) + "\n" +
                           "\n" +  // blank line: skipped, NOT counted
                           mosfet_line("B", 60, 5, 0.05, 1e-9) + "\n" +
@@ -86,7 +85,8 @@ TEST_CASE("index: build counts + round-trip", "[index]") {
 }
 
 TEST_CASE("index: envelope fetch by byte span round-trips the source line", "[index]") {
-    std::string path = tmp_path("fetch.ndjson");
+    const kelvin_test::TempDir dir;
+    std::string path = dir.file("fetch.ndjson");
     write_file(path, mosfet_line("A", 100, 10, 0.01, 2e-9) + "\n" +
                          mosfet_line("B", 60, 5, 0.05, 1e-9) + "\n");
     auto shard = build_mosfet_shard(path);
@@ -102,7 +102,8 @@ TEST_CASE("index: envelope fetch by byte span round-trips the source line", "[in
 }
 
 TEST_CASE("index: structurally invalid JSON throws DataError at the right line", "[index]") {
-    std::string path = tmp_path("bad.ndjson");
+    const kelvin_test::TempDir dir;
+    std::string path = dir.file("bad.ndjson");
     write_file(path, mosfet_line("A", 100, 10, 0.01, 2e-9) + "\n" + "{not json}\n");
     try {
         build_mosfet_shard(path);
@@ -114,14 +115,16 @@ TEST_CASE("index: structurally invalid JSON throws DataError at the right line",
 }
 
 TEST_CASE("index: non-object top-level line throws DataError", "[index]") {
-    std::string path = tmp_path("nonobj.ndjson");
+    const kelvin_test::TempDir dir;
+    std::string path = dir.file("nonobj.ndjson");
     write_file(path, std::string("[1,2,3]\n"));
     REQUIRE_THROWS_AS(build_mosfet_shard(path), DataError);
     fs::remove(path);
 }
 
 TEST_CASE("index: incremental tail build == full rebuild (byte-identical)", "[index][incremental]") {
-    std::string path = tmp_path("incr.ndjson");
+    const kelvin_test::TempDir dir;
+    std::string path = dir.file("incr.ndjson");
     std::string base = mosfet_line("A", 100, 10, 0.01, 2e-9) + "\n" +
                        mosfet_line("B", 60, 5, 0.05, 1e-9) + "\n";
     write_file(path, base);
@@ -148,7 +151,8 @@ TEST_CASE("index: incremental tail build == full rebuild (byte-identical)", "[in
 }
 
 TEST_CASE("index: staleness detects append", "[index]") {
-    std::string path = tmp_path("stale.ndjson");
+    const kelvin_test::TempDir dir;
+    std::string path = dir.file("stale.ndjson");
     write_file(path, mosfet_line("A", 100, 10, 0.01, 2e-9) + "\n");
     auto shard = build_mosfet_shard(path);
     REQUIRE_FALSE(shard_is_stale(shard.meta, path));
@@ -163,7 +167,8 @@ TEST_CASE("index: staleness detects append", "[index]") {
 // the shard stores, across chunk boundaries, and still catch a same-size edit in the last
 // chunk. 20 MiB spans three 8 MiB chunks, the last one partial.
 TEST_CASE("index: staleness hash is streamed and equals the one-shot hash", "[index][stale]") {
-    std::string path = tmp_path("stale_streamed.ndjson");
+    const kelvin_test::TempDir dir;
+    std::string path = dir.file("stale_streamed.ndjson");
     std::string body(20u << 20, 'x');
     for (size_t i = 0; i < body.size(); i += 97) body[i] = static_cast<char>('a' + i % 26);
     write_file(path, body);
@@ -193,7 +198,8 @@ TEST_CASE("index: staleness hash is streamed and equals the one-shot hash", "[in
 // written (and hashed by the test) 1 MiB at a time, so the only thing that can lift the peak
 // RSS by ~192 MiB is the staleness check reading the file into one buffer.
 TEST_CASE("index: staleness check does not buffer the whole source", "[index][stale]") {
-    std::string path = tmp_path("stale_rss.ndjson");
+    const kelvin_test::TempDir dir;
+    std::string path = dir.file("stale_rss.ndjson");
     const size_t kMiB = size_t{1} << 20, kCount = 192;
     std::string block(kMiB, 'q');
     uint64_t h = kFnvOffset;
@@ -228,7 +234,8 @@ TEST_CASE("index: staleness check does not buffer the whole source", "[index][st
 // every pre-existing row. The symptom was a real extractor fix landing as a no-op with
 // an unchanged row count and a freshly recomputed buildId, hiding the staleness.
 TEST_CASE("index: a shard from different extractor code is stale", "[index][abt426]") {
-    std::string path = tmp_path("extractor_stale.ndjson");
+    const kelvin_test::TempDir dir;
+    std::string path = dir.file("extractor_stale.ndjson");
     write_file(path, mosfet_line("A", 100, 10, 0.01, 2e-9) + "\n");
     auto shard = build_mosfet_shard(path);
 
@@ -244,7 +251,8 @@ TEST_CASE("index: a shard from different extractor code is stale", "[index][abt4
 
 TEST_CASE("index: incremental build refuses to reuse foreign extractor rows",
           "[index][abt426][incremental]") {
-    std::string path = tmp_path("extractor_incr.ndjson");
+    const kelvin_test::TempDir dir;
+    std::string path = dir.file("extractor_incr.ndjson");
     std::string base = mosfet_line("A", 100, 10, 0.01, 2e-9) + "\n" +
                        mosfet_line("B", 60, 5, 0.05, 1e-9) + "\n";
     write_file(path, base);
@@ -287,7 +295,8 @@ TEST_CASE("index: the capacitor series/family string reaches the shard row and r
                (series.empty() ? "" : ",\"series\":\"" + series + "\"") +
                "},\"electrical\":{\"capacitance\":{\"nominal\":3.3e-07},\"ratedVoltage\":440}}}}}";
     };
-    std::string path = tmp_path("capacitor_family.ndjson");
+    const kelvin_test::TempDir dir;
+    std::string path = dir.file("capacitor_family.ndjson");
     write_file(path, cap_line("KEMETX1", "R47 X1 440 VAC", "") + "\n" +   // family only
                          cap_line("WIMAX1", "", "MKP-X1 R") + "\n" +      // series fallback
                          cap_line("NOSERIES", "", "") + "\n");            // states neither
@@ -319,7 +328,8 @@ TEST_CASE("index: connector pitch reaches the shard row and survives a round-tri
                std::to_string(positions) + (pitch.empty() ? "" : ",\"pitch\":" + pitch) +
                "},\"familyDetails\":{\"family\":\"boardToBoard\"}}}}}";
     };
-    std::string path = tmp_path("connector_pitch.ndjson");
+    const kelvin_test::TempDir dir;
+    std::string path = dir.file("connector_pitch.ndjson");
     write_file(path, connector_line("P200", 13, "0.002") + "\n" +
                          connector_line("P254", 13, "0.00254") + "\n" +
                          connector_line("NOPITCH", 13, "") + "\n");
@@ -355,7 +365,8 @@ TEST_CASE("index: connector operating temperature reaches the shard row and roun
                (temps.empty() ? "" : "\"environmental\":{\"operatingTemperature\":" + temps + "},") +
                "\"familyDetails\":{\"family\":\"dataInterface\"}}}}}";
     };
-    std::string path = tmp_path("connector_temp.ndjson");
+    const kelvin_test::TempDir dir;
+    std::string path = dir.file("connector_temp.ndjson");
     write_file(path, connector_line("HOT", "{\"minimum\":-55,\"maximum\":125}") + "\n" +
                          connector_line("COLD_ZERO", "{\"minimum\":0,\"maximum\":105}") + "\n" +
                          connector_line("NOTEMP", "") + "\n");
@@ -402,7 +413,8 @@ TEST_CASE("index: connector mating fields reach the shard row and round-trip",
                "\"familyDetails\":{\"family\":\"boardToBoard\"" +
                (termination.empty() ? "" : ",\"termination\":\"" + termination + "\"") + "}}}}}";
     };
-    std::string path = tmp_path("connector_mating.ndjson");
+    const kelvin_test::TempDir dir;
+    std::string path = dir.file("connector_mating.ndjson");
     write_file(path, connector_line("GOLD", "au-gold", "crimp", "500") + "\n" +
                          connector_line("TIN", "sn-tin", "idc", "30") + "\n" +
                          connector_line("BARE", "", "", "") + "\n");
@@ -453,7 +465,8 @@ TEST_CASE("index: connector familyDetails variants spell one axis two ways",
                "\"},\"mechanical\":{\"positions\":9,\"pitch\":0.0075},\"familyDetails\":{\"family\":\"" +
                family + "\"" + detail + "}}}}}";
     };
-    std::string path = tmp_path("connector_clamp.ndjson");
+    const kelvin_test::TempDir dir;
+    std::string path = dir.file("connector_clamp.ndjson");
     write_file(path, block_line("CAGE", "terminalBlock", ",\"clampType\":\"springCage\"") + "\n" +
                          block_line("SCREW", "terminalBlock", ",\"clampType\":\"screw\"") + "\n" +
                          block_line("CRIMP", "wireToBoard", ",\"termination\":\"crimp\"") + "\n" +
@@ -497,7 +510,8 @@ TEST_CASE("index: diode breakdown-voltage band reaches the shard row and round-t
                mpn + "\",\"subType\":\"zener\",\"case\":\"SOT23\"},\"electrical\":{" +
                "\"breakdownVoltage\":" + breakdown + "}}}}}}";
     };
-    std::string path = tmp_path("diode_vz.ndjson");
+    const kelvin_test::TempDir dir;
+    std::string path = dir.file("diode_vz.ndjson");
     write_file(path, zener_line("A_GRADE", "{\"nominal\":3.6,\"minimum\":3.56,\"maximum\":3.64}") +
                          "\n" +
                          zener_line("B_GRADE", "{\"nominal\":3.6,\"minimum\":3.42,\"maximum\":3.78}") +
@@ -548,8 +562,9 @@ TEST_CASE("index: a shard is installed atomically, never truncated in place", "[
     // Truncating the real file left a window in which any reader — another test run,
     // another session on the same box — saw a partial shard whose byte offsets then
     // addressed the NDJSON at nonsense positions.
-    const std::string path = tmp_path("atomic.ndjson");
-    const std::string shard = tmp_path("atomic.kidx");
+    const kelvin_test::TempDir dir;
+    const std::string path = dir.file("atomic.ndjson");
+    const std::string shard = dir.file("atomic.kidx");
     fs::remove(shard);
     write_file(path, mosfet_line("M1", 100, 10, 0.01, 20e-9) + "\n" +
                      mosfet_line("M2", 200, 20, 0.02, 40e-9) + "\n");
@@ -579,7 +594,8 @@ TEST_CASE("index: a record span that is not a record boundary says so", "[index]
     // throw "parse error at line 1, column 1 ... last read: 'c'", which names nothing.
     // Worse, bytes that happened to parse would have returned the WRONG part as the
     // right one.
-    const std::string path = tmp_path("boundary.ndjson");
+    const kelvin_test::TempDir dir;
+    const std::string path = dir.file("boundary.ndjson");
     const std::string a = mosfet_line("M1", 100, 10, 0.01, 20e-9);
     write_file(path, a + "\n" + mosfet_line("M2", 200, 20, 0.02, 40e-9) + "\n");
 
@@ -598,7 +614,8 @@ TEST_CASE("index: a source that changed size since the shard was built is refuse
     // The shard records how big its source was. A different size is proof — not suspicion —
     // that the offsets cannot address this file, and it is far better caught once at open
     // than as a mangled record later (ABT #1108).
-    const std::string path = tmp_path("moved.ndjson");
+    const kelvin_test::TempDir dir;
+    const std::string path = dir.file("moved.ndjson");
     write_file(path, mosfet_line("M1", 100, 10, 0.01, 20e-9) + "\n");
     Shard<MosfetRow> s = build_mosfet_shard(path);
     const uint64_t built_against = s.meta.source_size;
@@ -616,7 +633,8 @@ TEST_CASE("index: a source rewritten IN PLACE mid-read is refused", "[index]") {
     // The dangerous case: not a parse error but a SILENT one. A span whose bytes happen to
     // parse returns a different part as the right one. Seen for real — another session
     // rewrote a 632 MB catalogue while a 36-minute suite was reading it (ABT #1108).
-    const std::string path = tmp_path("inplace.ndjson");
+    const kelvin_test::TempDir dir;
+    const std::string path = dir.file("inplace.ndjson");
     const std::string a = mosfet_line("M1", 100, 10, 0.01, 20e-9);
     write_file(path, a + "\n" + mosfet_line("M2", 200, 20, 0.02, 40e-9) + "\n");
 
@@ -637,7 +655,8 @@ TEST_CASE("index: a capacitor's ESL survives the shard round trip (ABT #1122)",
     // for: inside a single 0402 the real spread is 120 to 1392 pH, against
     // Faraday's flat 0.4 nH for every one of them. It lives in the equivalent
     // circuit (CAS modelParams.ls), not the electrical block.
-    const std::string path = tmp_path("esl.ndjson");
+    const kelvin_test::TempDir dir;
+    const std::string path = dir.file("esl.ndjson");
     const std::string with_ls =
         R"({"capacitor":{"manufacturerInfo":{"name":"Wurth Elektronik","reference":"885012206077",)"
         R"("status":"production","datasheetUrl":"https://we-online.com/x.pdf","datasheetInfo":{)"
@@ -667,7 +686,7 @@ TEST_CASE("index: a capacitor's ESL survives the shard round trip (ABT #1122)",
     CHECK_FALSE(std::isfinite(plain->esl));
 
     // …and it survives serialisation, which is what the format bump is for
-    const std::string shard = tmp_path("esl.kidx");
+    const std::string shard = dir.file("esl.kidx");
     write_shard(shard, s);
     Shard<CapacitorRow> back = read_capacitor_shard(shard);
     REQUIRE(back.rows.size() == 2);

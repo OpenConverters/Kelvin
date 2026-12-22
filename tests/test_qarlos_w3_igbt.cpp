@@ -15,6 +15,7 @@
 #include "Browse.hpp"
 #include "CrossRef.hpp"
 #include "Index.hpp"
+#include "TempDir.hpp"
 
 using nlohmann::json;
 
@@ -75,9 +76,8 @@ json igbt_spec(const json& r) {
 // object leaves every record verbatim.
 json rows(const char* file, size_t n, const json& patch = json::object()) {
     std::ifstream in(fixture(file));
-    const std::string tmp = (std::filesystem::temp_directory_path() /
-                             ("kelvin_qarlos_w3_igbt_" + std::string(file)))
-                                .string();
+    const kelvin_test::TempDir dir;
+    const std::string tmp = dir.file(file);
     std::ofstream out(tmp);
     std::string line;
     while (std::getline(in, line)) {

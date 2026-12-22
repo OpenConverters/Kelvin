@@ -28,6 +28,7 @@
 #include "Index.hpp"
 #include "KelvinApi.hpp"
 #include "Select.hpp"
+#include "TempDir.hpp"
 
 using namespace kelvin;
 using nlohmann::json;
@@ -251,8 +252,8 @@ TEST_CASE("diode board area and price: resolved land, stated unit cost, no inven
 
 TEST_CASE("diode loss: the API reads lossOperatingPoint strictly", "[diode_loss]") {
     namespace fs = std::filesystem;
-    const fs::path dir = fs::path(KELVIN_TEST_DIR) / "_diode_loss_api";
-    fs::create_directories(dir);
+    const kelvin_test::TempDir tmp;
+    const fs::path& dir = tmp.path();
     fs::copy_file(kFixture, dir / "diodes.ndjson", fs::copy_options::overwrite_existing);
     api::Engine eng(dir.string(), "", /*quiet=*/true);
     const json req = {{"ratedReverseVoltage", 43.2}, {"ratedForwardCurrent", 1.25 * 4.0 / 3}};

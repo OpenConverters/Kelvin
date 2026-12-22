@@ -9,7 +9,6 @@
 #include <map>
 #include <string>
 
-#include <unistd.h>
 
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
@@ -18,16 +17,12 @@
 #include "CrossRef.hpp"
 #include "CrossRefClasses.hpp"
 #include "Index.hpp"
+#include "TempDir.hpp"
 
 using nlohmann::json;
 
 namespace {
 std::string fixture_path(const char* f) { return std::string(KELVIN_TEST_DIR) + "/fixtures/" + f; }
-std::string tmp_path(const char* f) {
-    return (std::filesystem::temp_directory_path() /
-            (std::to_string(static_cast<long>(::getpid())) + "_" + f))
-        .string();
-}
 
 json nz(const json& v) {
     return v.is_number() && v.get<double>() > 0 ? v : json(nullptr);
@@ -134,7 +129,8 @@ json capacitor_spec(const json& r) {
 // mpn -> browse row, from a shard written to disk and read back.
 const std::map<std::string, json>& diode_rows() {
     static const std::map<std::string, json> rows = [] {
-        const std::string out = tmp_path("kelvin_test_2609_diode.kidx");
+        const kelvin_test::TempDir out_dir;
+        const std::string out = out_dir.file("kelvin_test_2609_diode.kidx");
         kelvin::write_shard(out, kelvin::build_diode_shard(
                                      fixture_path("qarlos_2609_diode_surge.ndjson")));
         const auto sh = kelvin::read_diode_shard(out);
@@ -147,7 +143,8 @@ const std::map<std::string, json>& diode_rows() {
 }
 const std::map<std::string, json>& capacitor_rows() {
     static const std::map<std::string, json> rows = [] {
-        const std::string out = tmp_path("kelvin_test_2606_capacitor.kidx");
+        const kelvin_test::TempDir out_dir;
+        const std::string out = out_dir.file("kelvin_test_2606_capacitor.kidx");
         kelvin::write_shard(out, kelvin::build_capacitor_shard(
                                      fixture_path("qarlos_2606_capacitor_bx.ndjson")));
         const auto sh = kelvin::read_capacitor_shard(out);

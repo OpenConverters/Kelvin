@@ -25,6 +25,7 @@
 #include "CrossRef.hpp"
 #include "Index.hpp"
 #include "KelvinApi.hpp"
+#include "TempDir.hpp"
 
 using nlohmann::json;
 using namespace kelvin;
@@ -42,15 +43,10 @@ std::string slurp(const std::string& p) {
 
 // A data dir holding one family's fixture under the name the engine reads.
 struct DataDir {
-    fs::path dir;
-    DataDir(const std::string& tag, const std::string& fixture_name, const std::string& as) {
-        dir = fs::path(KELVIN_TEST_DIR) / ("_curve_shards_" + tag);
-        fs::create_directories(dir);
+    const kelvin_test::TempDir tmp;
+    const fs::path dir = tmp.path();
+    DataDir(const std::string& fixture_name, const std::string& as) {
         fs::copy_file(fixture(fixture_name), dir / as, fs::copy_options::overwrite_existing);
-    }
-    ~DataDir() {
-        std::error_code ec;
-        fs::remove_all(dir, ec);
     }
 };
 
@@ -170,7 +166,7 @@ TEST_CASE("curve shards b: base + curve shard browse exactly as the in-memory bu
           "[curve_shards]") {
     for (const std::string f : {"capacitors_op_loss.ndjson", "curves_capacitors.ndjson"}) {
         INFO(f);
-        DataDir dd("b", f, "capacitors.ndjson");
+        DataDir dd(f, "capacitors.ndjson");
         api::Engine inline_eng(dd.dir.string(), "", /*quiet=*/true);
         const auto built = build_capacitor_shard((dd.dir / "capacitors.ndjson").string());
 
@@ -208,7 +204,8 @@ TEST_CASE("curve shards c: a curve shard that is not this base's pair is refused
     // Another build: the same fixture with one whitespace byte added inside its first record
     // (that row's byte span and every later row's offset change, in the base shard only; every
     // curve and line number is the same, so only the base-build pairing tells the two apart).
-    const fs::path tmp = fs::path(KELVIN_TEST_DIR) / "_curve_shards_c.ndjson";
+    const kelvin_test::TempDir tmp_dir;
+    const fs::path tmp = tmp_dir.path() / "curve_shards_c.ndjson";
     const auto other = build_capacitor_shard(
         modified_copy("capacitors_op_loss.ndjson", "\"partNumber\"", "\"partNumber\" ", tmp));
     fs::remove(tmp);
@@ -257,7 +254,7 @@ TEST_CASE("curve shards d: operating-point selects and a cross-reference are ide
           "and split", "[curve_shards]") {
     // Capacitor operating-point loss.
     {
-        DataDir dd("d_cap", "capacitors_op_loss.ndjson", "capacitors.ndjson");
+        DataDir dd("capacitors_op_loss.ndjson", "capacitors.ndjson");
         api::Engine inline_eng(dd.dir.string(), "", /*quiet=*/true);
         const auto built = build_capacitor_shard((dd.dir / "capacitors.ndjson").string());
         api::Engine split("", "", /*quiet=*/true);
@@ -271,7 +268,7 @@ TEST_CASE("curve shards d: operating-point selects and a cross-reference are ide
     }
     // MOSFET operating-point loss.
     {
-        DataDir dd("d_mos", "mosfets_op_loss_ranking.ndjson", "mosfets.ndjson");
+        DataDir dd("mosfets_op_loss_ranking.ndjson", "mosfets.ndjson");
         api::Engine inline_eng(dd.dir.string(), "", /*quiet=*/true);
         const auto built = build_mosfet_shard((dd.dir / "mosfets.ndjson").string());
         api::Engine split("", "", /*quiet=*/true);

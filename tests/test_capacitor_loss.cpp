@@ -21,6 +21,7 @@
 #include "CapacitorLoss.hpp"
 #include "KelvinApi.hpp"
 #include "Views.hpp"
+#include "TempDir.hpp"
 
 using namespace kelvin;
 using nlohmann::json;
@@ -379,8 +380,8 @@ const json& cand_of(const json& r, const std::string& mpn) {
 TEST_CASE("capacitor over-rating: a tier under the operating-point loss and under lowest_esr",
           "[capacitor_overrating]") {
     namespace fs = std::filesystem;
-    const fs::path dir = fs::path(KELVIN_TEST_DIR) / "_capacitor_op_loss_out";
-    fs::create_directories(dir);
+    const kelvin_test::TempDir tmp;
+    const fs::path& dir = tmp.path();
     fs::copy_file(fs::path(KELVIN_TEST_DIR) / "fixtures" / "capacitors_op_loss.ndjson",
                   dir / "capacitors.ndjson", fs::copy_options::overwrite_existing);
     api::Engine eng(dir.string(), "", /*quiet=*/true);
@@ -449,8 +450,8 @@ TEST_CASE("capacitor over-rating: a tier under the operating-point loss and unde
 TEST_CASE("capacitor op loss: ripple-voltage limit and ripple-current shortfall rank after",
           "[capacitor_overrating]") {
     namespace fs = std::filesystem;
-    const fs::path dir = fs::path(KELVIN_TEST_DIR) / "_capacitor_op_loss_in";
-    fs::create_directories(dir);
+    const kelvin_test::TempDir tmp;
+    const fs::path& dir = tmp.path();
     fs::copy_file(fs::path(KELVIN_TEST_DIR) / "fixtures" / "capacitors_op_loss.ndjson",
                   dir / "capacitors.ndjson", fs::copy_options::overwrite_existing);
     api::Engine eng(dir.string(), "", /*quiet=*/true);
@@ -490,8 +491,8 @@ TEST_CASE("capacitor op loss: ripple-voltage limit and ripple-current shortfall 
 TEST_CASE("capacitor op loss: a rated voltage over 3x the need ranks after, before the loss",
           "[capacitor_overrating][cap_voltage_tier]") {
     namespace fs = std::filesystem;
-    const fs::path dir = fs::path(KELVIN_TEST_DIR) / "_capacitor_voltage_tier";
-    fs::create_directories(dir);
+    const kelvin_test::TempDir tmp;
+    const fs::path& dir = tmp.path();
     fs::copy_file(fs::path(KELVIN_TEST_DIR) / "fixtures" / "capacitors_op_loss.ndjson",
                   dir / "capacitors.ndjson", fs::copy_options::overwrite_existing);
     api::Engine eng(dir.string(), "", /*quiet=*/true);

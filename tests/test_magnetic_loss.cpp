@@ -21,6 +21,7 @@
 #include "KelvinApi.hpp"
 #include "MagneticLoss.hpp"
 #include "Select.hpp"
+#include "TempDir.hpp"
 
 using namespace kelvin;
 using nlohmann::json;
@@ -479,8 +480,8 @@ TEST_CASE("magnetic modes: volume beside board area", "[magnetic_loss]") {
 TEST_CASE("magnetic modes: the API requires conductionMode and its own inputs",
           "[magnetic_loss]") {
     namespace fs = std::filesystem;
-    const fs::path dir = fs::path(KELVIN_TEST_DIR) / "_magnetic_modes_api";
-    fs::create_directories(dir);
+    const kelvin_test::TempDir tmp;
+    const fs::path& dir = tmp.path();
     fs::copy_file(fs::path(KELVIN_TEST_DIR) / "fixtures/magnetics_op_modes.ndjson",
                   dir / "magnetics.ndjson", fs::copy_options::overwrite_existing);
     api::Engine eng(dir.string(), "", /*quiet=*/true);

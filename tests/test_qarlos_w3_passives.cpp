@@ -7,7 +7,6 @@
 #include <map>
 #include <string>
 
-#include <unistd.h>
 
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
@@ -16,17 +15,13 @@
 #include "CrossRef.hpp"
 #include "Index.hpp"
 #include "Views.hpp"
+#include "TempDir.hpp"
 
 using nlohmann::json;
 
 namespace {
 std::string fixture_path(const std::string& f) {
     return std::string(KELVIN_TEST_DIR) + "/fixtures/" + f;
-}
-std::string tmp_path(const std::string& f) {
-    return (std::filesystem::temp_directory_path() /
-            (std::to_string(static_cast<long>(::getpid())) + "_" + f))
-        .string();
 }
 
 json nz(const json& v) { return v.is_number() && v.get<double>() > 0 ? v : json(nullptr); }
@@ -102,7 +97,8 @@ json capacitor_spec(const json& r) {
 
 // mpn -> browse row (with curves), from a capacitor shard written to disk and read back.
 std::map<std::string, json> capacitor_rows(const std::string& fixture) {
-    const std::string out = tmp_path("kelvin_test_w3_" + fixture + ".kidx");
+    const kelvin_test::TempDir out_dir;
+    const std::string out = out_dir.file("kelvin_test_w3_" + fixture + ".kidx");
     kelvin::write_shard(out, kelvin::build_capacitor_shard(fixture_path(fixture)));
     const auto sh = kelvin::read_capacitor_shard(out);
     std::map<std::string, json> m;

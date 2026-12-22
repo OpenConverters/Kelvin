@@ -11,6 +11,7 @@
 #include "Index.hpp"
 #include "Requirements.hpp"
 #include "Select.hpp"
+#include "TempDir.hpp"
 
 using namespace kelvin;
 
@@ -31,7 +32,8 @@ std::string igbt(const std::string& mpn, double vces, double ic, double vsat) {
 }
 template <class BuildFn>
 auto shard_from(const std::vector<std::string>& lines, BuildFn build) {
-    std::string path = std::string(KELVIN_TEST_DIR) + "/_p5_tmp.ndjson";
+    const kelvin_test::TempDir tmp;
+    const std::string path = tmp.file("p5_tmp.ndjson");
     {
         std::ofstream f(path, std::ios::binary | std::ios::trunc);
         for (auto& l : lines) f << l << "\n";

@@ -15,6 +15,7 @@
 #include "Browse.hpp"
 #include "Index.hpp"
 #include "Views.hpp"
+#include "TempDir.hpp"
 
 using namespace kelvin;
 using nlohmann::json;
@@ -132,7 +133,8 @@ TEST_CASE("orderable codes: a v28 shard round-trips them for every row", "[order
         break;
     }
     REQUIRE(!target_mpn.empty());
-    const std::string ndjson = (std::filesystem::temp_directory_path() / "kelvin_test_orderable_codes_roundtrip.ndjson").string();
+    const kelvin_test::TempDir dir;
+    const std::string ndjson = dir.file("orderable_codes_roundtrip.ndjson");
     {
         std::ofstream out(ndjson);
         for (const json& env : lines) out << env.dump() << "\n";
@@ -164,7 +166,8 @@ TEST_CASE("orderable codes: the browse mpn filter finds a part by a code and nam
         target_mpn = extract_mosfet(env)->mpn;
         break;
     }
-    const std::string ndjson = (std::filesystem::temp_directory_path() / "kelvin_test_orderable_codes_browse.ndjson").string();
+    const kelvin_test::TempDir dir;
+    const std::string ndjson = dir.file("orderable_codes_browse.ndjson");
     {
         std::ofstream out(ndjson);
         for (const json& env : lines) out << env.dump() << "\n";

@@ -12,6 +12,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "KelvinApi.hpp"
+#include "TempDir.hpp"
 
 namespace fs = std::filesystem;
 using kelvin::api::Engine;
@@ -19,19 +20,15 @@ using kelvin::api::Engine;
 namespace {
 
 struct Scratch {
+    const kelvin_test::TempDir tmp;
     fs::path root, data, cache;
-    explicit Scratch(const std::string& tag) {
-        root = fs::path(KELVIN_TEST_DIR) / ("_verify_receipt_" + tag);
-        fs::remove_all(root);
+    Scratch() {
+        root = tmp.path();
         data = root / "data";
         cache = root / "cache";
         fs::create_directories(data);
         fs::create_directories(cache);
         fs::copy_file(fs::path(KELVIN_TEST_DIR) / "fixtures" / "bjts.ndjson", source());
-    }
-    ~Scratch() {
-        std::error_code ec;
-        fs::remove_all(root, ec);
     }
     fs::path source() const { return data / "bjts.ndjson"; }
     fs::path shard() const {
@@ -69,7 +66,7 @@ void edit_in_place(const fs::path& p) {
 
 TEST_CASE("a verified shard leaves a receipt and the next load reads neither file again",
           "[index][receipt]") {
-    Scratch s("a");
+    Scratch s;
     s.load();
     REQUIRE(fs::exists(s.shard()));
     REQUIRE(fs::exists(s.receipt()));
@@ -88,7 +85,7 @@ TEST_CASE("a verified shard leaves a receipt and the next load reads neither fil
 
 TEST_CASE("the receipt is trusted only for the exact files: a touched source is re-verified",
           "[index][receipt]") {
-    Scratch s("b");
+    Scratch s;
     s.load();
     const auto shard_t = mtime(s.shard());
     const auto receipt_t = mtime(s.receipt());
@@ -100,7 +97,7 @@ TEST_CASE("the receipt is trusted only for the exact files: a touched source is 
 }
 
 TEST_CASE("a replaced source file (a deploy's move) is re-verified", "[index][receipt]") {
-    Scratch s("c");
+    Scratch s;
     s.load();
     const auto receipt_t = mtime(s.receipt());
     tick();
@@ -112,7 +109,7 @@ TEST_CASE("a replaced source file (a deploy's move) is re-verified", "[index][re
 }
 
 TEST_CASE("an edited source is still caught and the shard rebuilt", "[index][receipt]") {
-    Scratch s("d");
+    Scratch s;
     s.load();
     const auto shard_t = mtime(s.shard());
     tick();
@@ -123,7 +120,7 @@ TEST_CASE("an edited source is still caught and the shard rebuilt", "[index][rec
 
 TEST_CASE("without a receipt the full check runs: a same-size edit with its mtime restored is "
           "caught only by the full check", "[index][receipt]") {
-    Scratch s("e");
+    Scratch s;
     s.load();
     const auto shard_t = mtime(s.shard());
     const auto src_t = mtime(s.source());

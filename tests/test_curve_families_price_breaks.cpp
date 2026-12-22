@@ -39,6 +39,7 @@
 #include "Index.hpp"
 #include "MosfetLoss.hpp"
 #include "PriceBreaks.hpp"
+#include "TempDir.hpp"
 
 using namespace kelvin;
 using nlohmann::json;
@@ -78,12 +79,11 @@ DiodeCurves curves_of(const DiodeRow& d) {
 
 bool has(const std::string& s, const std::string& sub) { return s.find(sub) != std::string::npos; }
 
-std::string write_tmp(const std::string& name, const std::string& line) {
-    const fs::path dir = fs::path(KELVIN_TEST_DIR) / "_curve_family_tmp";
-    fs::create_directories(dir);
-    const fs::path p = dir / name;
+std::string write_tmp(const kelvin_test::TempDir& dir, const std::string& name,
+                      const std::string& line) {
+    const std::string p = dir.file(name);
     std::ofstream(p) << line << "\n";
-    return p.string();
+    return p;
 }
 
 // A synthetic test curve (not catalogue data): two points, the conditions given.
@@ -122,9 +122,8 @@ TEST_CASE("curve family: a Vf(If) family is read member by member, not refused",
 
 TEST_CASE("curve family: the shard carries the family through the curve shard",
           "[curve_family]") {
-    const fs::path dir = fs::path(KELVIN_TEST_DIR) / "_curve_family_shard";
-    fs::create_directories(dir);
-    const std::string out = (dir / "diode.kidx").string();
+    const kelvin_test::TempDir dir;
+    const std::string out = dir.file("diode.kidx");
     write_shard(out, build_diode_shard(fixture("curve_family_diodes.ndjson")));
     const Shard<DiodeRow> back = read_diode_shard(out);
     REQUIRE(back.rows.size() == 1);
@@ -132,8 +131,6 @@ TEST_CASE("curve family: the shard carries the family through the curve shard",
     REQUIRE(f.size() == 5);
     CHECK(f[2].temperature == 125);
     CHECK(*f[4].y == *family_diode().curves->vf_family[4].y);
-    std::error_code ec;
-    fs::remove_all(dir, ec);
 }
 
 TEST_CASE("curve family: a list that is not a family is a record defect and throws",
@@ -148,13 +145,12 @@ TEST_CASE("curve family: a list that is not a family is a record defect and thro
     auto& s1 = one["semiconductor"]["diode"]["manufacturerInfo"]["datasheetInfo"]["curves"]
                   ["forwardVoltageVsCurrent"];
     s1 = json::array({slot[1]});  // a list of one curve: stated as an object, never a list
-    CHECK_THROWS_AS(build_diode_shard(write_tmp("one.ndjson", one.dump())), std::runtime_error);
+    const kelvin_test::TempDir dir;
+    CHECK_THROWS_AS(build_diode_shard(write_tmp(dir, "one.ndjson", one.dump())), std::runtime_error);
     json nocond = rec;
     nocond["semiconductor"]["diode"]["manufacturerInfo"]["datasheetInfo"]["curves"]
           ["forwardVoltageVsCurrent"][3].erase("conditions");
-    CHECK_THROWS_AS(build_diode_shard(write_tmp("nocond.ndjson", nocond.dump())), std::runtime_error);
-    std::error_code ec;
-    fs::remove_all(fs::path(KELVIN_TEST_DIR) / "_curve_family_tmp", ec);
+    CHECK_THROWS_AS(build_diode_shard(write_tmp(dir, "nocond.ndjson", nocond.dump())), std::runtime_error);
 }
 
 TEST_CASE("curve family: select_curve picks the member at the operating Tj, or says why not",
@@ -390,10 +386,9 @@ TEST_CASE("price breaks: a tier the schema does not admit is a record defect and
     json rec = json::parse(line);
     json bad = rec;
     bad["semiconductor"]["mosfet"]["distributorsInfo"][0]["priceBreaks"][0]["quantity"] = 0;
-    CHECK_THROWS_AS(build_mosfet_shard(write_tmp("q0.ndjson", bad.dump())), std::runtime_error);
+    const kelvin_test::TempDir dir;
+    CHECK_THROWS_AS(build_mosfet_shard(write_tmp(dir, "q0.ndjson", bad.dump())), std::runtime_error);
     bad = rec;
     bad["semiconductor"]["mosfet"]["distributorsInfo"][0]["priceBreaks"][0]["currency"] = "usd";
-    CHECK_THROWS_AS(build_mosfet_shard(write_tmp("cur.ndjson", bad.dump())), std::runtime_error);
-    std::error_code ec;
-    fs::remove_all(fs::path(KELVIN_TEST_DIR) / "_curve_family_tmp", ec);
+    CHECK_THROWS_AS(build_mosfet_shard(write_tmp(dir, "cur.ndjson", bad.dump())), std::runtime_error);
 }

@@ -16,6 +16,7 @@
 #include "Browse.hpp"
 #include "CrossRef.hpp"
 #include "Index.hpp"
+#include "TempDir.hpp"
 
 using nlohmann::json;
 
@@ -71,8 +72,8 @@ json igbt_spec(const json& r) {
 // builder and browse_rows.
 json rows(const json& points_by_mpn) {
     std::ifstream in(fixture("qarlos_3183_igbt_ic_case_temperature.ndjson"));
-    const std::string tmp =
-        (std::filesystem::temp_directory_path() / "kelvin_qarlos_3183_probe.ndjson").string();
+    const kelvin_test::TempDir dir;
+    const std::string tmp = dir.file("qarlos_3183_probe.ndjson");
     std::ofstream out(tmp);
     std::string line;
     while (std::getline(in, line)) {

@@ -17,6 +17,7 @@
 #include "Browse.hpp"
 #include "CrossRef.hpp"
 #include "Index.hpp"
+#include "TempDir.hpp"
 
 using nlohmann::json;
 
@@ -98,8 +99,8 @@ json magnetic_spec(const json& r) {
 // object leaves every record verbatim.
 json rows(const json& patch = json::object()) {
     std::ifstream in(fixture(kFixture));
-    const std::string tmp =
-        (std::filesystem::temp_directory_path() / "kelvin_qarlos_3649_magnetic.ndjson").string();
+    const kelvin_test::TempDir dir;
+    const std::string tmp = dir.file("qarlos_3649_magnetic.ndjson");
     std::ofstream out(tmp);
     std::string line;
     while (std::getline(in, line)) {

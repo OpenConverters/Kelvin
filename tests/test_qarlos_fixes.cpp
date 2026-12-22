@@ -17,6 +17,7 @@
 #include "CrossRef.hpp"
 #include "Select.hpp"
 #include "Views.hpp"
+#include "TempDir.hpp"
 
 using nlohmann::json;
 using Catch::Approx;
@@ -8101,7 +8102,8 @@ TEST_CASE("owner 2026-11-13 Z1: a retracted-only Vr leaves the candidate out of 
           "[qarlos][index][browse][dec-z1]") {
     using namespace dec_1113_s;
     namespace fs = std::filesystem;
-    const std::string path = (fs::temp_directory_path() / "kelvin_dec_z1_diodes.ndjson").string();
+    const kelvin_test::TempDir dir;
+    const std::string path = dir.file("dec_z1_diodes.ndjson");
     {
         std::ofstream o(path);
         o << kPU1DFSH << "\n" << kVS_6CWH02FN_M3 << "\n";
@@ -8382,7 +8384,8 @@ const json& rows() {
         json tpd = json::parse(kTPD4E02B04);
         dinfo(tpd)["part"]["dieConfiguration"] = "array";   // added: a 4-channel ESD array
         dinfo(tpd)["electrical"]["numberOfElements"] = 4;   // added: TPD4E = 4 channels
-        const std::string path = (fs::temp_directory_path() / "kelvin_aa1_diodes.ndjson").string();
+        const kelvin_test::TempDir dir;
+        const std::string path = dir.file("aa1_diodes.ndjson");
         {
             std::ofstream o(path);
             o << stps.dump() << "\n"
@@ -8520,7 +8523,8 @@ json exb_counted() {
 const json& rows() {
     static const json r = [] {
         namespace fs = std::filesystem;
-        const std::string path = (fs::temp_directory_path() / "kelvin_aa2_resistors.ndjson").string();
+        const kelvin_test::TempDir dir;
+        const std::string path = dir.file("aa2_resistors.ndjson");
         {
             std::ofstream o(path);
             o << exb_counted().dump() << "\n"
@@ -8674,7 +8678,8 @@ TEST_CASE("owner 2026-11-13 C: a retracted-only capacitance is not stated: no or
           "[qarlos][index][browse][dec-c]") {
     using namespace dec_1113_c;
     namespace fs = std::filesystem;
-    const std::string path = (fs::temp_directory_path() / "kelvin_dec_c_caps.ndjson").string();
+    const kelvin_test::TempDir dir;
+    const std::string path = dir.file("dec_c_caps.ndjson");
     {
         std::ofstream o(path);
         o << kCL10C1R5CB8NNNC << "\n" << kCL10C020BB8NNNC << "\n";

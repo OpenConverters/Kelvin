@@ -9,7 +9,6 @@
 #include <map>
 #include <string>
 
-#include <unistd.h>
 
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
@@ -17,17 +16,13 @@
 #include "Browse.hpp"
 #include "CrossRef.hpp"
 #include "Index.hpp"
+#include "TempDir.hpp"
 
 using nlohmann::json;
 
 namespace {
 std::string fixture_path(const std::string& f) {
     return std::string(KELVIN_TEST_DIR) + "/fixtures/" + f;
-}
-std::string tmp_path(const std::string& f) {
-    return (std::filesystem::temp_directory_path() /
-            (std::to_string(static_cast<long>(::getpid())) + "_" + f))
-        .string();
 }
 
 json nz(const json& v) { return v.is_number() && v.get<double>() > 0 ? v : json(nullptr); }
@@ -101,7 +96,8 @@ json capacitor_spec(const json& r) {
 
 // mpn -> browse row (with curves), from a shard written to disk and read back.
 std::map<std::string, json> capacitor_rows(const std::string& fixture) {
-    const std::string out = tmp_path("kelvin_test_r40_" + fixture + ".kidx");
+    const kelvin_test::TempDir out_dir;
+    const std::string out = out_dir.file("kelvin_test_r40_" + fixture + ".kidx");
     kelvin::write_shard(out, kelvin::build_capacitor_shard(fixture_path(fixture)));
     const auto sh = kelvin::read_capacitor_shard(out);
     std::map<std::string, json> m;
@@ -241,7 +237,8 @@ TEST_CASE("ABT #3217: a higher capacitor dissipation factor warns and is named",
 // kinds. The three ABT #3217 records, their tan delta re-stated in each shape in memory.
 namespace {
 std::map<std::string, json> df_rows(const std::map<std::string, json>& df) {
-    const std::string in = tmp_path("kelvin_test_df193.ndjson");
+    const kelvin_test::TempDir in_dir;
+    const std::string in = in_dir.file("kelvin_test_df193.ndjson");
     {
         std::ifstream f(fixture_path("qarlos_r40_capacitor_temp_df.ndjson"));
         std::ofstream o(in);
@@ -258,7 +255,8 @@ std::map<std::string, json> df_rows(const std::map<std::string, json>& df) {
             o << d.dump() << "\n";
         }
     }
-    const std::string out = tmp_path("kelvin_test_df193.kidx");
+    const kelvin_test::TempDir out_dir;
+    const std::string out = out_dir.file("kelvin_test_df193.kidx");
     kelvin::write_shard(out, kelvin::build_capacitor_shard(in));
     const auto sh = kelvin::read_capacitor_shard(out);
     std::map<std::string, json> m;

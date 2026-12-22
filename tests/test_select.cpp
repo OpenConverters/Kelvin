@@ -11,6 +11,7 @@
 
 #include "Index.hpp"
 #include "Select.hpp"
+#include "TempDir.hpp"
 
 using namespace kelvin;
 
@@ -37,7 +38,8 @@ std::string mosfet(const std::string& mpn, double vds, double id, double rds, do
 
 Shard<MosfetRow> shard_from(const std::vector<std::string>& lines) {
     // Build a shard from in-memory lines by writing a temp file (reuses the real parser).
-    std::string path = std::string(KELVIN_TEST_DIR) + "/_select_tmp.ndjson";
+    const kelvin_test::TempDir tmp;
+    const std::string path = tmp.file("select_tmp.ndjson");
     {
         std::ofstream f(path, std::ios::binary | std::ios::trunc);
         for (auto& l : lines) f << l << "\n";
@@ -136,7 +138,8 @@ std::string controller(const std::string& mpn, const std::string& category,
 }
 
 Shard<ControllerRow> ctrl_shard_from(const std::vector<std::string>& lines) {
-    std::string path = std::string(KELVIN_TEST_DIR) + "/_select_ctrl_tmp.ndjson";
+    const kelvin_test::TempDir tmp;
+    const std::string path = tmp.file("select_ctrl_tmp.ndjson");
     {
         std::ofstream f(path, std::ios::binary | std::ios::trunc);
         for (auto& l : lines) f << l << "\n";
@@ -236,7 +239,8 @@ TEST_CASE("select: naming the category explicitly overrides the inference", "[se
 // ---- magnetic winding structure -------------------------------------------------------------------
 namespace {
 Shard<MagneticRow> magnetic_shard_from(const std::vector<std::string>& lines) {
-    std::string path = std::string(KELVIN_TEST_DIR) + "/_select_mag_tmp.ndjson";
+    const kelvin_test::TempDir tmp;
+    const std::string path = tmp.file("select_mag_tmp.ndjson");
     {
         std::ofstream f(path, std::ios::binary | std::ios::trunc);
         for (auto& l : lines) f << l << "\n";
@@ -354,7 +358,8 @@ TEST_CASE("select: a MOSFET requirement's channel refuses the other channel", "[
 // An AC-only capacitor has no DC rating; NaN compares false, so without its own gate it
 // would pass every DC voltage requirement.
 TEST_CASE("select: an AC-only capacitor never meets a DC voltage requirement", "[select][capacitor]") {
-    std::string path = std::string(KELVIN_TEST_DIR) + "/_select_cap_tmp.ndjson";
+    const kelvin_test::TempDir tmp;
+    const std::string path = tmp.file("select_cap_tmp.ndjson");
     {
         std::ofstream f(path, std::ios::binary | std::ios::trunc);
         f << "{\"capacitor\":{\"manufacturerInfo\":{\"name\":\"ACME\",\"reference\":\"ACONLY\",\"status\":"

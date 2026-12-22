@@ -16,6 +16,7 @@
 #include "KelvinApi.hpp"
 #include "MosfetLoss.hpp"
 #include "Select.hpp"
+#include "TempDir.hpp"
 
 using namespace kelvin;
 using nlohmann::json;
@@ -71,7 +72,8 @@ std::string full_part(const std::string& mpn = "FULL") {
 }
 
 Shard<MosfetRow> shard_of(const std::vector<std::string>& lines) {
-    std::string path = std::string(KELVIN_TEST_DIR) + "/_mosfet_loss_tmp.ndjson";
+    const kelvin_test::TempDir tmp;
+    const std::string path = tmp.file("mosfet_loss_tmp.ndjson");
     {
         std::ofstream f(path, std::ios::binary | std::ios::trunc);
         for (auto& l : lines) f << l << "\n";
@@ -212,8 +214,8 @@ TEST_CASE("mosfet loss: a candidate with an UNVERIFIED term ranks after every co
 
 TEST_CASE("mosfet loss: the API reads lossOperatingPoint strictly", "[mosfet_loss]") {
     namespace fs = std::filesystem;
-    const fs::path dir = fs::path(KELVIN_TEST_DIR) / "_mosfet_loss_api";
-    fs::create_directories(dir);
+    const kelvin_test::TempDir tmp;
+    const fs::path& dir = tmp.path();
     {
         std::ofstream f(dir / "mosfets.ndjson", std::ios::binary | std::ios::trunc);
         f << full_part() << "\n";
@@ -278,8 +280,8 @@ TEST_CASE("mosfet over-rating: Vds or Id > 3x the requirement sinks, noted, neve
 
 TEST_CASE("mosfet over-rating: on for every Engine recommendation", "[mosfet_overrating]") {
     namespace fs = std::filesystem;
-    const fs::path dir = fs::path(KELVIN_TEST_DIR) / "_mosfet_overrating_api";
-    fs::create_directories(dir);
+    const kelvin_test::TempDir tmp;
+    const fs::path& dir = tmp.path();
     {
         std::ofstream f(dir / "mosfets.ndjson", std::ios::binary | std::ios::trunc);
         f << record("HV", 600, 77.5, 0.005, {{"totalGateCharge", 20e-9}}) << "\n"
@@ -305,8 +307,8 @@ TEST_CASE("mosfet board area and price: resolved land, stated unit cost, no inve
         {{{"name", "Digi-Key"}, {"cost", {{"value", 0.0}, {"currency", "USD"}}}},  // not a price
          {{"name", "Infineon"}, {"moq", 1}, {"cost", {{"value", 2.45}, {"currency", "USD"}}}}});
     const std::string bare = record("NO_CASE", 60, 5, 0.020, {{"totalGateCharge", 20e-9}});
-    const fs::path dir = fs::path(KELVIN_TEST_DIR) / "_mosfet_area_price";
-    fs::create_directories(dir);
+    const kelvin_test::TempDir tmp;
+    const fs::path& dir = tmp.path();
     {
         std::ofstream f(dir / "mosfets.ndjson", std::ios::binary | std::ios::trunc);
         f << a.dump() << "\n" << bare << "\n";
@@ -347,8 +349,8 @@ TEST_CASE("mosfet board area and price: resolved land, stated unit cost, no inve
 TEST_CASE("mosfet over-rating: a flag under the loss and margin rankings, a tier elsewhere",
           "[mosfet_overrating]") {
     namespace fs = std::filesystem;
-    const fs::path dir = fs::path(KELVIN_TEST_DIR) / "_mosfet_op_loss_ranking";
-    fs::create_directories(dir);
+    const kelvin_test::TempDir tmp;
+    const fs::path& dir = tmp.path();
     fs::copy_file(fs::path(KELVIN_TEST_DIR) / "fixtures" / "mosfets_op_loss_ranking.ndjson",
                   dir / "mosfets.ndjson", fs::copy_options::overwrite_existing);
     api::Engine eng(dir.string(), "", /*quiet=*/true);
@@ -430,8 +432,8 @@ TEST_CASE("mosfet over-rating: a flag under the loss and margin rankings, a tier
 TEST_CASE("mosfet op loss: a board area that cannot be determined is one more UNVERIFIED item",
           "[mosfet_loss][op_size]") {
     namespace fs = std::filesystem;
-    const fs::path dir = fs::path(KELVIN_TEST_DIR) / "_mosfet_op_size";
-    fs::create_directories(dir);
+    const kelvin_test::TempDir tmp;
+    const fs::path& dir = tmp.path();
     fs::copy_file(fs::path(KELVIN_TEST_DIR) / "fixtures" / "mosfets_op_size.ndjson",
                   dir / "mosfets.ndjson", fs::copy_options::overwrite_existing);
     api::Engine eng(dir.string(), "", /*quiet=*/true);
