@@ -38,6 +38,7 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 import uuid
 from pathlib import Path
 
@@ -2018,6 +2019,49 @@ def _exact_hits(rows: list[dict], wanted: str) -> list[dict]:
     return hits
 
 
+def _fold_maker(name: str | None) -> str:
+    """A maker name for comparing: case and accents ignored ("wurth" is "Würth"), everything else
+    kept, so a name in another script never folds to nothing. foldMaker in xref.mjs is the same."""
+    text = unicodedata.normalize("NFKD", name or "")
+    return "".join(c for c in text if not unicodedata.combining(c)).lower().strip()
+
+
+_EXACT_LIMIT = 1000        # the engine's page cap; no part number is shared by that many rows
+_ALL_FACETS = 1_000_000    # every distinct maker: a facet cut short would hide one
+
+
+def _exact_rows(key: str, mpn: str) -> list[dict]:
+    """Every row `mpn` names exactly, asked of the engine (`mpnExact`: MPN or orderable code) and
+    not picked out of a page of substring hits: BC847 has a hundred longer part numbers before
+    it (ABT #3927)."""
+    page = _browse(key, {"filters": {"mpnExact": mpn}, "limit": _EXACT_LIMIT,
+                         "sort": {"field": "lineno", "dir": "asc"}})
+    hits = _exact_hits(page["rows"], mpn)
+    if len(hits) != page["total"]:
+        raise KelvinRuntimeError(
+            Reason.DATA_ERROR, f"the engine counts {page['total']} {key} row(s) numbered exactly "
+                               f"{mpn!r} and {len(hits)} could be read")
+    return hits
+
+
+def _partial_rows(key: str, mpn: str, manufacturer: str | None) -> tuple[list[dict], int, int]:
+    """(first rows, total, total before the maker filter) of the parts whose MPN contains `mpn`.
+    The maker is filtered by the engine, over every hit and not over the first page."""
+    query = {"filters": {"mpn": mpn}, "limit": 50, "sort": {"field": "lineno", "dir": "asc"}}
+    if not manufacturer:
+        page = _browse(key, query)
+        return page["rows"], page["total"], page["total"]
+    page = _browse(key, {"filters": {"mpn": mpn}, "limit": 0, "withFacets": True,
+                         "facetTop": _ALL_FACETS})
+    want = _fold_maker(manufacturer)
+    names = [n for n, _ in page["facets"]["manufacturer"]["values"] if want in _fold_maker(n)]
+    if not names:
+        return [], 0, page["total"]
+    query["filters"]["manufacturer"] = names
+    named = _browse(key, query)
+    return named["rows"], named["total"], page["total"]
+
+
 @_sync_tool(
     annotations=_READ_NOTES,
     title="Look up one part",
@@ -2049,36 +2093,50 @@ def part_details(family: str | None = None, mpn: str = "", manufacturer: str | N
         raise KelvinError(Reason.MISSING_ARGUMENT,
                           f"part_details needs `mpn`, e.g. part_details(family={key!r}, "
                           f"mpn=\"IRF540N\")")
-    page = _browse(key, {"filters": {"mpn": mpn}, "limit": 50})
-    rows = page.get("rows") or []
-    if manufacturer:
-        want = manufacturer.strip().lower()
-        rows = [r for r in rows if want in (r.get("manufacturer") or "").lower()]
-    exact = _exact_hits(rows, mpn)
-    rows = exact or rows
-    if not rows:
-        raise KelvinError(
-            Reason.NOT_FOUND,
-            f"no {key} whose MPN contains {mpn!r}"
-            + (f" from a manufacturer matching {manufacturer!r}" if manufacturer else "")
-            + f" ({page['total']} row(s) matched the MPN before any manufacturer filter)."
-            + (_elsewhere_hint(key, mpn) if not page["total"] else "")
-            + (" A packaging or reel suffix the catalogue does not list stops a match: try the "
-               "part number's stem." if not page["total"] else ""))
-    if len(rows) > 1:
+    mpn = mpn.strip()
+    exact = _exact_rows(key, mpn)
+    if exact:
+        rows = exact
+        if manufacturer:
+            want = _fold_maker(manufacturer)
+            rows = [r for r in exact if want in _fold_maker(r.get("manufacturer"))]
+            if not rows:
+                # Never a longer MPN of the named maker instead: the number exists, elsewhere.
+                makers = sorted({r.get("manufacturer") or "(maker not stated)" for r in exact})
+                raise KelvinError(
+                    Reason.NOT_FOUND,
+                    f"no {key} numbered exactly {mpn!r} from a manufacturer matching "
+                    f"{manufacturer!r}: that part number is in the catalogue from "
+                    f"{', '.join(makers)}")
+        total = len(rows)
+    else:
+        rows, total, before = _partial_rows(key, mpn, manufacturer)
+        if not rows:
+            raise KelvinError(
+                Reason.NOT_FOUND,
+                f"no {key} whose MPN contains {mpn!r}"
+                + (f" from a manufacturer matching {manufacturer!r}" if manufacturer else "")
+                + f" ({before} row(s) matched the MPN before any manufacturer filter)."
+                + (_elsewhere_hint(key, mpn) if not before else "")
+                + (" A packaging or reel suffix the catalogue does not list stops a match: try "
+                   "the part number's stem." if not before else ""))
+    if total > 1:
         # An ambiguous MPN is a short search, not a broken lookup — so it comes back as one,
         # with the same candidate type, instead of a bespoke {ambiguous: true} shape the
-        # caller would have to learn.
+        # caller would have to learn. Every exact hit is listed: a maker left out would read as
+        # one that does not ship the part.
+        listed = rows if exact else rows[:15]
         listing = "\n".join(f"  {r['mpn']} — {r['manufacturer']}"
                             + (f" (orderable code {r['matchedOrderCode']})"
                                if r.get("matchedOrderCode") else "")
-                            for r in rows[:15])
+                            for r in listed)
         return _with_notes(_result(
-            f"{len(rows)} {key}s match {mpn!r} — name the exact MPN (or the manufacturer):\n"
+            (f"{total} {key}s are numbered exactly {mpn!r} — name the manufacturer:\n" if exact
+             else f"{total} {key}s match {mpn!r} — name the exact MPN (or the manufacturer):\n")
             + listing,
             {"mode": "search", "family": key,
-             "candidates": [_row_candidate(r) for r in rows[:15]],
-             "total": page["total"], "shown": min(len(rows), 15)}), notes)
+             "candidates": [_row_candidate(r) for r in listed],
+             "total": total, "shown": len(listed)}), notes)
 
     row = rows[0]
     numeric = kelvin.family_fields(key)["numeric"]

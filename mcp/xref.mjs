@@ -145,26 +145,72 @@ function families() {
 // Resolve "this MPN" to exactly one catalogue row. An MPN substring can hit many parts and two
 // vendors can ship the same MPN string, so an ambiguous request comes back as the candidate
 // list to disambiguate with — never as a silently chosen first row.
-async function findOriginal(family, mpn, manufacturer) {
-  const page = await engine.browse(family, { filters: { mpn }, limit: 50,
-                                             sort: { field: 'lineno', dir: 'asc' } })
-  let rows = page.rows
-  if (manufacturer) {
-    const want = manufacturer.toLowerCase()
-    rows = rows.filter((r) => (r.manufacturer ?? '').toLowerCase().includes(want))
+//
+// The exact number is asked of the engine (`mpnExact`: MPN or orderable code), not picked out of
+// a page of substring hits, where a hundred longer numbers can come first (ABT #3927). Here a
+// part's own MPN wins over another part's orderable code: the ranker needs one original, and a
+// maker that lists one part's number as a code of another leaves the caller nothing to add.
+const EXACT_LIMIT = 1000      // the engine's page cap; no part number is shared by that many rows
+const ALL_FACETS = 1000000    // every distinct maker: a facet cut short would hide one
+const BY_LINE = { field: 'lineno', dir: 'asc' }
+
+// A maker name for comparing: case and accents ignored, everything else kept, so a name in
+// another script never folds to nothing. _fold_maker in server.py is the same.
+const foldMaker = (s) => String(s ?? '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().trim()
+
+function makerNames(page, what) {
+  const facet = page.facets?.manufacturer
+  if (!facet || facet.omitted !== 0) {
+    throw fail('DATA_ERROR', `the engine did not list every maker of ${what}`)
   }
-  if (!rows.length) {
-    throw fail('NOT_FOUND', `no ${family} in the catalogue whose MPN contains '${mpn}'` +
-      (manufacturer ? ` from a manufacturer matching '${manufacturer}'` : '') +
-      ` (${page.total} row(s) matched the MPN filter before the manufacturer filter)`)
+  return facet.values.map(([name]) => name).filter(Boolean)
+}
+
+async function findOriginal(family, mpnAsked, manufacturer) {
+  const mpn = mpnAsked.trim()
+  const want = foldMaker(manufacturer)
+  const page = await engine.browse(family, { filters: { mpnExact: mpn }, limit: EXACT_LIMIT, sort: BY_LINE })
+  if (page.rows.length !== page.total) {
+    throw fail('DATA_ERROR', `${page.total} ${family} rows are numbered exactly '${mpn}' and only ` +
+      `${page.rows.length} could be read`)
   }
-  const exact = rows.filter((r) => r.mpn.toLowerCase() === mpn.toLowerCase())
-  const pool = exact.length ? exact : rows
-  if (pool.length > 1) {
+  const own = page.rows.filter((r) => r.mpn.toLowerCase() === mpn.toLowerCase())
+  const exact = own.length ? own : page.rows
+  let pool, total
+  if (exact.length) {
+    pool = want ? exact.filter((r) => foldMaker(r.manufacturer).includes(want)) : exact
+    total = pool.length
+    if (!total) {
+      // Never a longer MPN of the named maker instead: the number exists, elsewhere.
+      const makers = [...new Set(exact.map((r) => r.manufacturer || '(maker not stated)'))].sort()
+      throw fail('NOT_FOUND', `no ${family} numbered exactly '${mpn}' from a manufacturer matching ` +
+        `'${manufacturer}': that part number is in the catalogue from ${makers.join(', ')}`)
+    }
+  } else {
+    const filters = { mpn }
+    let before = null
+    if (want) {
+      const all = await engine.browse(family, { filters: { mpn }, withFacets: true, facetTop: ALL_FACETS, limit: 0 })
+      before = all.total
+      filters.manufacturer = makerNames(all, `the ${family} parts containing '${mpn}'`)
+        .filter((n) => foldMaker(n).includes(want))
+    }
+    const hits = want && !filters.manufacturer.length ? { rows: [], total: 0 }
+      : await engine.browse(family, { filters, limit: 10, sort: BY_LINE })
+    pool = hits.rows
+    total = hits.total
+    if (!total) {
+      throw fail('NOT_FOUND', `no ${family} in the catalogue whose MPN contains '${mpn}'` +
+        (want ? ` from a manufacturer matching '${manufacturer}'` : '') +
+        ` (${before ?? total} row(s) matched the MPN filter before the manufacturer filter)`)
+    }
+  }
+  if (total > 1) {
     const err = fail('AMBIGUOUS',
-      `'${mpn}' matches ${pool.length} ${family} rows — name the manufacturer, or use the exact ` +
-      `MPN: ${pool.slice(0, 10).map((r) => `${r.mpn} (${r.manufacturer})`).join(', ')}`)
-    err.choices = pool.slice(0, 10).map((r) => ({ mpn: r.mpn, manufacturer: r.manufacturer }))
+      `'${mpn}' matches ${total} ${family} rows — name the manufacturer, or use the exact ` +
+      `MPN: ${pool.map((r) => `${r.mpn} (${r.manufacturer})`).join(', ')}` +
+      (total > pool.length ? `, and ${total - pool.length} more` : ''))
+    err.choices = pool.map((r) => ({ mpn: r.mpn, manufacturer: r.manufacturer }))
     throw err
   }
   return pool[0]
