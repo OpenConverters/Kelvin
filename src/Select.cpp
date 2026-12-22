@@ -45,6 +45,21 @@ json emit_rejections(const std::map<std::string, uint64_t>& rej) {
     return out;
 }
 
+// The rows to emit: the ranked rows that passed, under the caller's manufacturer policy. When none
+// of them is from an allowlisted manufacturer there is no candidate, and that is said as such, with
+// the rows the allowlist dropped, instead of returning an empty success (ABT #3938).
+template <class Row>
+std::vector<const Row*> choose(const std::vector<const Row*>& passing, size_t max_candidates,
+                               const MfrPolicy& mfr, const char* constraints,
+                               std::map<std::string, uint64_t> rej, uint64_t total_rows) {
+    if (std::none_of(passing.begin(), passing.end(),
+                     [&](const Row* r) { return mfr_allowed(r->manufacturer, mfr); })) {
+        rej["manufacturer_not_allowed"] = passing.size();
+        throw NoCandidates(constraints, emit_rejections(rej), total_rows);
+    }
+    return apply_mfr_policy(passing, max_candidates, mfr);
+}
+
 // ---- Lifecycle: ONE rule for every family (owner 2026-11-15) ---------------------------------
 // Under excludeDiscontinued a STATED non-production status (nrnd, obsolete, preview, ...) drops
 // the part (rejections "discontinued"); a record that states no status is KEPT and counts one
@@ -223,6 +238,7 @@ json select_mosfet(const Shard<MosfetRow>& shard, const MosfetConstraints& c, Mo
         auto ok = [](const std::optional<double>& x) { return x.has_value() && *x > 0; };
         if (!ok(c.op_i_rms) || !ok(c.op_vds) || !ok(c.op_duty) || !ok(c.op_fsw))
             throw InvalidOptions(
+                InvalidReason::MissingRequirement,
                 "LOWEST_TOTAL_LOSS requires op_i_rms/op_vds/op_duty/op_fsw on MosfetConstraints");
         op_i = *c.op_i_rms; op_v = *c.op_vds; op_d = *c.op_duty; op_f = *c.op_fsw;
     }
@@ -231,7 +247,8 @@ json select_mosfet(const Shard<MosfetRow>& shard, const MosfetConstraints& c, Mo
     std::map<const MosfetRow*, LossBreakdown> op_loss;
     if (op_loss_mode) {
         if (!c.loss_op)
-            throw InvalidOptions("lowest_operating_point_loss requires a lossOperatingPoint "
+            throw InvalidOptions(InvalidReason::MissingRequirement,
+                                 "lowest_operating_point_loss requires a lossOperatingPoint "
                                  "(position, inputVoltage, outputCurrent, switchingFrequency, "
                                  "dutyCycle or outputVoltage)");
         c.loss_op->validate();
@@ -324,7 +341,8 @@ json select_mosfet(const Shard<MosfetRow>& shard, const MosfetConstraints& c, Mo
     result["rejections"] = emit_rejections(rej);
     json cands = json::array();
     result["manufacturers"] = manufacturer_facet(passing);
-    const auto chosen = apply_mfr_policy(passing, max_candidates, mfr);
+    const auto chosen = choose(passing, max_candidates, mfr, "MosfetConstraints", rej,
+                               shard.meta.source_line_count);
     for (size_t i = 0; i < chosen.size(); ++i) {
         const MosfetRow* m = chosen[i];
         json cd = base_candidate(m, fetcher);
@@ -480,6 +498,8 @@ json select_diode(const Shard<DiodeRow>& shard, const DiodeConstraints& c, Diode
         // requirement they say nothing about. Absent must fail the bound, not skip it.
         if (!(d.vrrm_rated >= c.vrrm_min)) { rej["vrrm_low"]++; continue; }
         if (!(d.if_avg_rated >= c.if_avg_min)) { rej["if_avg_low"]++; continue; }
+        // A ceiling is not met by a record that does not state the figure (ABT #3938).
+        if (c.qrr_max.has_value() && !present(d.qrr)) { rej["qrr_unstated"]++; continue; }
         if (c.qrr_max.has_value() && d.qrr > *c.qrr_max) { rej["qrr_high"]++; continue; }
         // Vf at the required current (ABT #3693; the rule is on DiodeConstraints::vf_max).
         if (c.vf_max) {
@@ -506,7 +526,8 @@ json select_diode(const Shard<DiodeRow>& shard, const DiodeConstraints& c, Diode
     std::map<const DiodeRow*, DiodeLossBreakdown> op_loss;
     if (op_loss_mode) {
         if (!c.loss_op)
-            throw InvalidOptions("lowest_operating_point_loss requires a lossOperatingPoint "
+            throw InvalidOptions(InvalidReason::MissingRequirement,
+                                 "lowest_operating_point_loss requires a lossOperatingPoint "
                                  "(position, inputVoltage, outputCurrent, switchingFrequency, "
                                  "dutyCycle or outputVoltage)");
         c.loss_op->validate();
@@ -584,7 +605,8 @@ json select_diode(const Shard<DiodeRow>& shard, const DiodeConstraints& c, Diode
     result["rejections"] = emit_rejections(rej);
     json cands = json::array();
     result["manufacturers"] = manufacturer_facet(passing);
-    const auto chosen = apply_mfr_policy(passing, max_candidates, mfr);
+    const auto chosen = choose(passing, max_candidates, mfr, "DiodeConstraints", rej,
+                               shard.meta.source_line_count);
     bool qrr_active = c.qrr_max.has_value() && *c.qrr_max != 0.0;
     for (size_t i = 0; i < chosen.size(); ++i) {
         const DiodeRow* d = chosen[i];
@@ -785,7 +807,8 @@ json select_capacitor(const Shard<CapacitorRow>& shard, const CapacitorConstrain
     std::map<const CapacitorRow*, CapacitorLossBreakdown> op_loss;
     if (op_loss_mode) {
         if (!c.loss_op)
-            throw InvalidOptions("lowest_operating_point_loss requires a lossOperatingPoint "
+            throw InvalidOptions(InvalidReason::MissingRequirement,
+                                 "lowest_operating_point_loss requires a lossOperatingPoint "
                                  "(position, inputVoltage, outputVoltage, outputCurrent, "
                                  "switchingFrequency; inductorRippleCurrent for buckOutput)");
         c.loss_op->validate();
@@ -878,7 +901,8 @@ json select_capacitor(const Shard<CapacitorRow>& shard, const CapacitorConstrain
     result["rejections"] = emit_rejections(rej);
     json cands = json::array();
     result["manufacturers"] = manufacturer_facet(passing);
-    const auto chosen = apply_mfr_policy(passing, max_candidates, mfr);
+    const auto chosen = choose(passing, max_candidates, mfr, "CapacitorConstraints", rej,
+                               shard.meta.source_line_count);
     bool ripple_active = c.ripple_current_min.has_value() && *c.ripple_current_min > 0;
     for (size_t i = 0; i < chosen.size(); ++i) {
         const CapacitorRow* x = chosen[i];
@@ -1056,7 +1080,8 @@ json select_controller(const Shard<ControllerRow>& shard, const ControllerConstr
     result["rejections"] = emit_rejections(rej);
     json cands = json::array();
     result["manufacturers"] = manufacturer_facet(passing);
-    const auto chosen = apply_mfr_policy(passing, max_candidates, mfr);
+    const auto chosen = choose(passing, max_candidates, mfr, "ControllerConstraints", rej,
+                               shard.meta.source_line_count);
     for (size_t i = 0; i < chosen.size(); ++i) {
         const ControllerRow* x = chosen[i];
         json cd = base_candidate(x, fetcher);
@@ -1131,7 +1156,8 @@ json select_resistor(const Shard<ResistorRow>& shard, const ResistorConstraints&
     result["rejections"] = emit_rejections(rej);
     json cands = json::array();
     result["manufacturers"] = manufacturer_facet(passing);
-    const auto chosen = apply_mfr_policy(passing, max_candidates, mfr);
+    const auto chosen = choose(passing, max_candidates, mfr, "ResistorConstraints", rej,
+                               shard.meta.source_line_count);
     for (size_t i = 0; i < chosen.size(); ++i) {
         const ResistorRow* r = chosen[i];
         json cd = base_candidate(r, fetcher);
@@ -1160,9 +1186,9 @@ json select_igbt(const Shard<IgbtRow>& shard, const IgbtConstraints& c, IgbtTieb
         if (!present(g.vces_rated)) { rej["vces_unstated"]++; continue; }
         if (g.ic_continuous < c.ic_min) { rej["ic_low"]++; continue; }
         if (!present(g.ic_continuous)) { rej["ic_unstated"]++; continue; }
-        // A Vce(sat) ceiling is vacuous for an unstated value (NaN), as it was for the 0 the
-        // row used to hold — the BJT / varistor ceilings' rule (6857e89).
-        if (c.vce_sat_max.has_value() && present(g.vce_sat) && g.vce_sat > *c.vce_sat_max) {
+        // An unstated Vce(sat) (NaN) does not meet a stated ceiling (ABT #3938).
+        if (c.vce_sat_max.has_value() && !present(g.vce_sat)) { rej["vce_sat_unstated"]++; continue; }
+        if (c.vce_sat_max.has_value() && g.vce_sat > *c.vce_sat_max) {
             rej["vce_sat_high"]++; continue;
         }
         passing.push_back(&g);
@@ -1195,7 +1221,8 @@ json select_igbt(const Shard<IgbtRow>& shard, const IgbtConstraints& c, IgbtTieb
     result["rejections"] = emit_rejections(rej);
     json cands = json::array();
     result["manufacturers"] = manufacturer_facet(passing);
-    const auto chosen = apply_mfr_policy(passing, max_candidates, mfr);
+    const auto chosen = choose(passing, max_candidates, mfr, "IgbtConstraints", rej,
+                               shard.meta.source_line_count);
     for (size_t i = 0; i < chosen.size(); ++i) {
         const IgbtRow* g = chosen[i];
         json cd = base_candidate(g, fetcher);
@@ -1269,7 +1296,8 @@ json select_bjt(const Shard<BjtRow>& shard, const BjtConstraints& c, BjtTiebreak
     result["rejections"] = emit_rejections(rej);
     json cands = json::array();
     result["manufacturers"] = manufacturer_facet(passing);
-    const auto chosen = apply_mfr_policy(passing, max_candidates, mfr);
+    const auto chosen = choose(passing, max_candidates, mfr, "BjtConstraints", rej,
+                               shard.meta.source_line_count);
     for (size_t i = 0; i < chosen.size(); ++i) {
         const BjtRow* b = chosen[i];
         json cd = base_candidate(b, fetcher);
@@ -1292,12 +1320,13 @@ json select_varistor(const Shard<VaristorRow>& shard, const VaristorConstraints&
     std::vector<const VaristorRow*> passing;
     for (const auto& v : shard.rows) {
         if (!status_gate(v, c.exclude_discontinued, rej)) continue;
-        // An unstated value (NaN) never meets a gated limit (NaN compares false both ways):
-        // Vdc and the surge floor get their own *_unstated buckets, as the 0 they used to hold
-        // was rejected. A clamping / capacitance ceiling stays vacuous for an unstated value,
-        // as it was for the 0.
+        // An unstated value (NaN) never meets a gated limit, floor or ceiling, and is counted in
+        // its own *_unstated bucket (the ceilings since ABT #3938).
         if (!present(v.max_continuous_dc_voltage)) { rej["vc_unstated"]++; continue; }
         if (v.max_continuous_dc_voltage < c.rated_continuous_voltage) { rej["vc_low"]++; continue; }
+        if (c.max_clamping_voltage.has_value() && !present(v.clamping_voltage)) {
+            rej["clamping_unstated"]++; continue;
+        }
         if (c.max_clamping_voltage.has_value() && v.clamping_voltage > *c.max_clamping_voltage) {
             rej["clamping_high"]++; continue;
         }
@@ -1306,6 +1335,9 @@ json select_varistor(const Shard<VaristorRow>& shard, const VaristorConstraints&
         }
         if (c.min_peak_surge_current.has_value() && v.peak_surge_current < *c.min_peak_surge_current) {
             rej["surge_low"]++; continue;
+        }
+        if (c.max_capacitance.has_value() && !present(v.capacitance)) {
+            rej["capacitance_unstated"]++; continue;
         }
         if (c.max_capacitance.has_value() && v.capacitance > *c.max_capacitance) {
             rej["capacitance_high"]++; continue;
@@ -1348,7 +1380,8 @@ json select_varistor(const Shard<VaristorRow>& shard, const VaristorConstraints&
     result["rejections"] = emit_rejections(rej);
     json cands = json::array();
     result["manufacturers"] = manufacturer_facet(passing);
-    const auto chosen = apply_mfr_policy(passing, max_candidates, mfr);
+    const auto chosen = choose(passing, max_candidates, mfr, "VaristorConstraints", rej,
+                               shard.meta.source_line_count);
     for (size_t i = 0; i < chosen.size(); ++i) {
         const VaristorRow* v = chosen[i];
         json cd = base_candidate(v, fetcher);
@@ -1479,7 +1512,8 @@ json select_connector(const Shard<ConnectorRow>& shard, const ConnectorConstrain
     result["rejections"] = emit_rejections(rej);
     result["manufacturers"] = manufacturer_facet(passing);
     json cands = json::array();
-    const auto chosen = apply_mfr_policy(passing, max_candidates, mfr);
+    const auto chosen = choose(passing, max_candidates, mfr, "ConnectorConstraints", rej,
+                               shard.meta.source_line_count);
     for (const ConnectorRow* v : chosen) {
         json cd = base_candidate(v, fetcher);
         cd["margins"] = {
@@ -1597,7 +1631,8 @@ json select_magnetic(const Shard<MagneticRow>& shard, const MagneticConstraints&
 
     json cands = json::array();
     result["manufacturers"] = manufacturer_facet(all);
-    const auto chosen = apply_mfr_policy(all, max_candidates, mfr);
+    const auto chosen = choose(all, max_candidates, mfr, "MagneticConstraints", rej,
+                               shard.meta.source_line_count);
     for (const MagneticRow* m : chosen) {
         json cd = base_candidate(m, fetcher);
         int is = inductance_status(have_L, m->inductance, have_L ? *c.target_inductance : 1.0);
@@ -1758,7 +1793,8 @@ json mag_price_json(const MagneticRow& m, std::optional<double> quantity) {
 json select_magnetic_op_loss(const Shard<MagneticRow>& shard, const MagneticConstraints& c,
                              size_t max_candidates, RecordFetcher* fetcher, const MfrPolicy& mfr) {
     if (!c.loss_op)
-        throw InvalidOptions("lowest_operating_point_loss requires a lossOperatingPoint "
+        throw InvalidOptions(InvalidReason::MissingRequirement,
+                             "lowest_operating_point_loss requires a lossOperatingPoint "
                              "(position, inputVoltage, outputVoltage, outputCurrent, "
                              "switchingFrequency)");
     c.loss_op->validate();
@@ -1768,7 +1804,8 @@ json select_magnetic_op_loss(const Shard<MagneticRow>& shard, const MagneticCons
     std::optional<double> L_req;
     if (op.mode == ConductionMode::Ccm) {
         if (!c.target_inductance || !(*c.target_inductance > 0))
-            throw InvalidOptions("lowest_operating_point_loss in conductionMode ccm requires the "
+            throw InvalidOptions(InvalidReason::MissingRequirement,
+                                 "lowest_operating_point_loss in conductionMode ccm requires the "
                                  "required inductance (designRequirements.magnetizingInductance)");
         L_req = c.target_inductance;
     }
@@ -1840,7 +1877,8 @@ json select_magnetic_op_loss(const Shard<MagneticRow>& shard, const MagneticCons
     result["rejections"] = emit_rejections(rej);
     result["manufacturers"] = manufacturer_facet(passing);
     json cands = json::array();
-    const auto chosen = apply_mfr_policy(passing, max_candidates, mfr);
+    const auto chosen = choose(passing, max_candidates, mfr, "MagneticConstraints", rej,
+                               shard.meta.source_line_count);
     for (const MagneticRow* m : chosen) {
         const MagneticLossBreakdown& lb = loss.at(m);
         json cd = base_candidate(m, fetcher);
@@ -2295,7 +2333,8 @@ json select_timing(const Shard<TimingRow>& shard, const TimingConstraints& c,
     result["rejections"] = emit_rejections(rej);
     result["manufacturers"] = manufacturer_facet(rows);
     json cands = json::array();
-    for (const TimingRow* t : apply_mfr_policy(rows, max_candidates, mfr)) {
+    for (const TimingRow* t : choose(rows, max_candidates, mfr, "TimingConstraints", rej,
+                                     shard.meta.source_line_count)) {
         const SpecSurvivor<TimingRow>& s = *by_row.at(t);
         json cd = spec_candidate(s, fetcher);
         // signed fraction; 0 for a programmable blank (it is ordered at the target)
@@ -2454,7 +2493,8 @@ json select_analog(const Shard<AnalogRow>& shard, const AnalogConstraints& c,
     result["rejections"] = emit_rejections(rej);
     result["manufacturers"] = manufacturer_facet(rows);
     json cands = json::array();
-    for (const AnalogRow* a : apply_mfr_policy(rows, max_candidates, mfr)) {
+    for (const AnalogRow* a : choose(rows, max_candidates, mfr, "AnalogConstraints", rej,
+                                     shard.meta.source_line_count)) {
         const SpecSurvivor<AnalogRow>& s = *by_row.at(a);
         json cd = spec_candidate(s, fetcher);
         cd["margins"] = spec_margins(s.checks);
