@@ -165,6 +165,9 @@ PYBIND11_MODULE(PyKelvin, m) {
         "cross_reference",
         [](const std::string& category, const json& original, const json& candidates,
            const json& options) {
+            // Pure function of its arguments (no engine state), so no engine lock: only the GIL
+            // is dropped, and it is back before the result is converted (ABT #3938).
+            py::gil_scoped_release no_gil;
             return kelvin::crossref::cross_reference_json(category, original, candidates, options);
         },
         py::arg("category"), py::arg("original"), py::arg("candidates"),
@@ -232,7 +235,10 @@ PYBIND11_MODULE(PyKelvin, m) {
     m.def(
         "build_and_write_index",
         [](const std::string& data_dir, const std::string& out_dir, const std::string& family) {
-            kelvin::ShardMeta meta = kelvin::api::build_and_write_index(data_dir, out_dir, family);
+            kelvin::ShardMeta meta = [&] {
+                EngineCall call;  // minutes on a multi-GB source: never under the GIL (ABT #3938)
+                return kelvin::api::build_and_write_index(data_dir, out_dir, family);
+            }();
             return json{{"family", kelvin::family_name(meta.family)},
                         {"rowCount", meta.row_count},
                         {"unreadableRowCount", meta.unreadable_row_count},
