@@ -111,13 +111,14 @@ function callJson(fn, ...args) {
 function rawRecord(family, row) {
   if (typeof row?.srcOffset !== 'number' || typeof row?.srcLength !== 'number') return null
   const p = join(SHARDS, `${family}.ndjson`)
-  if (!existsSync(p)) return null
+  // No raw record means the judge cannot tell a bad extraction from a bad catalogue: stop.
+  if (!existsSync(p)) throw new Error(`${p} is missing: the audit needs the source records beside the shards`)
   const fd = openSync(p, 'r')
   try {
     const buf = Buffer.alloc(row.srcLength)
     readSync(fd, buf, 0, row.srcLength, row.srcOffset)
     return JSON.parse(buf.toString('utf8'))
-  } catch { return null } finally { closeSync(fd) }
+  } finally { closeSync(fd) }
 }
 
 const engine = {

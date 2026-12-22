@@ -153,7 +153,7 @@ def main():
 
     planted = planted_fault(case)
     if planted is None:
-        sys.exit("the original's raw record does not state its maker, so the true claim could "
+        sys.exit("the original's raw record is missing or does not state its maker, so the true claim could "
                  "not be tested: pick another seed")
     v = verify(*planted, a.model, a.timeout)
     if v["verdict"] == "error":
