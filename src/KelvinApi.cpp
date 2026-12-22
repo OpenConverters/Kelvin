@@ -1063,6 +1063,17 @@ json select_components(Engine& engine, const json& tas, const json& options) {
     std::optional<std::string> topology;
     if (options.is_object() && options.contains("topology") && options.at("topology").is_string())
         topology = options.at("topology").get<std::string>();
+    // Forwarded to every select (ABT #3939). Checked here, before the walk: an error in the
+    // call's own options is the caller's, so it throws instead of becoming a component's record.
+    std::optional<size_t> max_candidates;
+    if (options.is_object() && options.contains("maxCandidates")) {
+        const json& m = options.at("maxCandidates");
+        if (!m.is_number_integer() || m.get<int64_t>() < 1)
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "select_components: options.maxCandidates must be a positive "
+                                 "integer, got " + m.dump());
+        max_candidates = m.get<size_t>();
+    }
 
     if (!tas.contains("topology") || !tas.at("topology").contains("stages"))
         throw InvalidOptions("select_components: TAS has no topology.stages[]");
@@ -1113,6 +1124,7 @@ json select_components(Engine& engine, const json& tas, const json& options) {
 
             std::string category;
             json sel_options = json::object();
+            if (max_candidates) sel_options["maxCandidates"] = *max_candidates;
             if (family == "magnetic") {
                 // Rank-not-gate: the magnetic selector returns the closest catalogue matches even
                 // when none fully meet the spec, so we no longer defer to MKF — we select here.
@@ -1186,6 +1198,15 @@ json select_components(Engine& engine, const json& tas, const json& options) {
                 rec["error"] = "NoCandidates";
                 rec["rejections"] = e.rejections;
                 rec["totalRowsConsidered"] = e.total_rows_considered;
+                out["components"].push_back(rec);
+            } catch (const InvalidOptions& e) {
+                // This seed's requirement cannot be read (ABT #3939): its record says why, and
+                // the other components are still selected.
+                rec["filled"] = false;
+                rec["category"] = category;
+                rec["error"] = "InvalidOptions";
+                rec["reason"] = to_string(e.reason);
+                rec["message"] = e.what();
                 out["components"].push_back(rec);
             }
         }

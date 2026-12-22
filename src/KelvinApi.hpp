@@ -115,6 +115,9 @@ std::string select_string(const std::string& data_dir, const std::string& cache_
 // to. Skips body diodes, numerical-convergence aids, magnetics (MKF), and already-bound parts.
 // A per-component NoCandidates is captured as {ref,error,rejections} rather than thrown, so one
 // unsatisfiable part does not sink the whole BOM result (the caller decides fail-loud vs defer).
+// So is a seed the selector refuses: {ref,category,error:"InvalidOptions",reason,message}, reason
+// being the InvalidReason name (ABT #3939). An error in `options` itself throws for the call.
+// `options.maxCandidates` (a positive integer) caps every component's candidate list.
 // `options.topology` (+ tas.inputs.designRequirements.inputVoltage/switchingFrequency) drive the
 // controller and HV-mosfet paths. Returns {components:[...]}.
 json select_components(Engine& engine, const json& tas, const json& options);

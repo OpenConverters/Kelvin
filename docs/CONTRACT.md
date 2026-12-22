@@ -73,13 +73,18 @@ skipped (the one sanctioned "skip", accounted not silent).
 
 ```
 select_components(engine, tas, options) -> { "components": [ {ref, family, kind?, filled,
-                                              mpn?|deferred?|error?, selection?, rejections?} ] }
+                                              mpn?|deferred?|error?, selection?, rejections?,
+                                              reason?, message?} ] }
 bind_part(tas, ref, envelope) -> tas'      # stamps envelope into the component's data slot
 ```
 
 Skips body diodes, numerical-convergence aids (`Csn*/Rsn*/Csw*` or `__kh_numerical_aid__`),
 magnetics (→ MKF), and already-bound parts. A per-component `NoCandidates` is captured in the
-record (not thrown) so one unsatisfiable part doesn't sink the whole BOM result.
+record (not thrown) so one unsatisfiable part doesn't sink the whole BOM result. So is a
+per-component `InvalidOptions` (a requirement the selector cannot read): `error: "InvalidOptions"`
+with `reason` (`UNKNOWN_REQUIREMENT`, `MISSING_REQUIREMENT`, `INVALID_VALUE`, `UNCLASSIFIED`) and
+`message`. An error in `options` itself throws for the whole call. `options.maxCandidates` (a
+positive integer) caps each component's candidate list.
 
 ## Determinism guarantees
 

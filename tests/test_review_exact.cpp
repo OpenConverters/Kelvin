@@ -1,4 +1,5 @@
-// Kelvin code review 2026-12-22, ABT #3927 (exact part-number filter).
+// Kelvin code review 2026-12-22: ABT #3927 (exact part-number filter) and ABT #3939 (a seed the
+// selector refuses does not lose the rest of the BOM).
 #include <set>
 #include <string>
 
@@ -8,6 +9,7 @@
 #include "Browse.hpp"
 #include "Constraints.hpp"
 #include "Index.hpp"
+#include "KelvinApi.hpp"
 
 using namespace kelvin;
 using nlohmann::json;
@@ -39,6 +41,30 @@ void check_wrong_type(const char* family) {
         }
     }
     CHECK_NOTHROW(browse::detail::parse_query<Row>(json{{"filters", {{"mpnExact", "BC847"}}}}));
+}
+
+// A MOSFET between a transformer whose seed carries leakageInductance (as Kirchhoff's LLC, SRC,
+// DAB, Weinberg and Zeta seeds do) and a resistor.
+json bom_tas() {
+    return json::parse(R"({
+      "topology": {"stages": [{"name": "power", "circuit": {"components": [
+        {"name": "T1", "data": {"magnetic": {}, "inputs": {"designRequirements": {
+          "magnetizingInductance": {"nominal": 1e-4}, "turnsRatios": [{"nominal": 4.0}],
+          "leakageInductance": [{"nominal": 1e-6}]}}}},
+        {"name": "Q1", "data": {"semiconductor": {"mosfet": {}},
+          "inputs": {"designRequirements": {"ratedDrainSourceVoltage": 60.0,
+            "ratedContinuousDrainCurrent": 5.0, "maximumOnResistance": 0.1}}}},
+        {"name": "Rb", "data": {"resistor": {},
+          "inputs": {"designRequirements": {"resistance": {"nominal": 10000.0}}}}}
+      ]}}]}
+    })");
+}
+
+json component(const json& result, const std::string& ref) {
+    for (const auto& c : result.at("components"))
+        if (c.at("ref") == ref) return c;
+    FAIL("no component " << ref);
+    return {};
 }
 }  // namespace
 
@@ -107,4 +133,42 @@ TEST_CASE("mpnExact is read by every family and refuses a value that is not a st
     check_wrong_type<AnalogRow>("analog");
     check_wrong_type<TimingRow>("timing");
     check_wrong_type<ConnectorRow>("connector");
+}
+
+TEST_CASE("select_components records a refused seed and still fills the rest", "[review-exact]") {
+    api::Engine eng(fixtures_dir(), "", /*quiet=*/true);
+    const json res = api::select_components(eng, bom_tas(), json::object());
+    REQUIRE(res.at("components").size() == 3);
+
+    const json t1 = component(res, "T1");
+    CHECK(t1.at("filled") == false);
+    CHECK(t1.at("category") == "magnetic");
+    CHECK(t1.at("error") == "InvalidOptions");
+    CHECK(t1.at("reason") == to_string(InvalidReason::UnknownRequirement));
+    CHECK(!t1.at("message").get<std::string>().empty());
+    CHECK(!t1.contains("selection"));
+
+    CHECK(component(res, "Q1").at("filled") == true);
+    CHECK(component(res, "Q1").contains("mpn"));
+    CHECK(component(res, "Rb").at("filled") == true);
+}
+
+TEST_CASE("select_components forwards maxCandidates and throws on a bad one", "[review-exact]") {
+    api::Engine eng(fixtures_dir(), "", /*quiet=*/true);
+    const json all = component(api::select_components(eng, bom_tas(), json::object()), "Q1");
+    REQUIRE(all.at("selection").at("candidates").size() > 2);
+    const json two =
+        component(api::select_components(eng, bom_tas(), json{{"maxCandidates", 2}}), "Q1");
+    CHECK(two.at("selection").at("candidates").size() == 2);
+    CHECK(two.at("mpn") == all.at("mpn"));
+
+    for (const json& bad : {json(0), json(-1), json(2.5), json("2"), json(nullptr)}) {
+        INFO(bad.dump());
+        try {
+            api::select_components(eng, bom_tas(), json{{"maxCandidates", bad}});
+            FAIL("a bad maxCandidates was accepted");
+        } catch (const InvalidOptions& e) {
+            CHECK(e.reason == InvalidReason::InvalidValue);
+        }
+    }
 }
