@@ -5313,6 +5313,38 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         }
         const bool hard_gate =
             is_hard_param(cat, spec.key) && (o || detail::present(original, spec.key));
+        // Isat on a like-for-like basis (ABT #3761, Alf 2026-12-22): the two L(I) curves, one
+        // record's curve read at the other's stated criterion, or the drop criterion both
+        // records state. Read once here: the over-rating tie-breakers below (penalty and the Y4
+        // note) and the direction further down use the same pair the verdict was decided on.
+        // CSBA1050-100M (4.2 A at 10 %, 8.4 A at 30 %) against SPM10065VC-100M-D (23.5 A at
+        // 30 %) was graded at 30 % (2.8x) but told "5.6x the original's 4.2 A" and penalised
+        // for it (Qarlos r49, seed 44034592). With no common basis the raw figures are used as
+        // before (unchanged).
+        const auto isat_curves = spec.key == "saturation_current" && numeric
+                                     ? isat::compare_curves(original, cand, spec.tol_factor)
+                                     : isat::CurveCompare{};
+        const auto isat_one = spec.key == "saturation_current" && numeric && !isat_curves.applies
+                                  ? isat::compare_one_curve(original, cand, spec.tol_factor)
+                                  : isat::OneCurveCompare{};
+        std::optional<std::pair<std::optional<double>, std::optional<double>>> isat_common;
+        if (spec.key == "saturation_current" && numeric) {
+            if (isat_curves.applies) {
+                if (isat_curves.decisive)
+                    isat_common.emplace(isat_curves.rows[*isat_curves.decisive].orig_at,
+                                        isat_curves.rows[*isat_curves.decisive].sub_at);
+            } else if (isat_one.applies) {
+                if (isat_one.decisive)
+                    isat_common.emplace(isat_one.rows[*isat_one.decisive].orig_at,
+                                        isat_one.rows[*isat_one.decisive].sub_at);
+            } else {
+                const auto op = isat::resolve_points(original), sp = isat::resolve_points(cand);
+                if (!op.empty() && !sp.empty() && (isat::has_basis(op) || isat::has_basis(sp)))
+                    if (auto t = isat::common_percent_drop(op, sp))
+                        isat_common.emplace(isat::isat_at_percent_drop(op, *t),
+                                            isat::isat_at_percent_drop(sp, *t));
+            }
+        }
 
         if (outcome.missing_required_sub) {
             // The substitute's record carries no value for this parameter at all,
@@ -5406,15 +5438,19 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             penalty += opt.gate_weight *
                        warn_penalty(verdict == outcome.verdict ? outcome.warn_depth : std::nullopt);
         } else if (verdict == PASS && numeric && o && s) {
+            // Isat: the like-for-like pair (isat_common above), else the raw figures.
+            const auto ro = isat_common ? isat_common->first : o;
+            const auto rs = isat_common ? isat_common->second : s;
             // Right-sizing tie-breaker: a rating that vastly exceeds the
             // original's costs a little, with diminishing returns.
-            penalty += opt.overdim_weight * (spec.dir == Dir::Higher
-                                                 ? over_dimensioning_penalty(o, s, 1.0)
-                                                 : over_dimensioning_penalty(s, o, 1.0));
+            if (ro && rs)
+                penalty += opt.overdim_weight * (spec.dir == Dir::Higher
+                                                     ? over_dimensioning_penalty(ro, rs, 1.0)
+                                                     : over_dimensioning_penalty(rs, ro, 1.0));
             if (spec.dir == Dir::Higher &&
                 (spec.key == "saturation_current" || spec.key == "rated_current" ||
                  spec.key == "rated_current_A" || spec.key == "rated_voltage_V"))
-                gross_over_rating(spec.key, o, s);
+                gross_over_rating(spec.key, ro, rs);
             // Resistor power (owner 2026-11-14): the NOMINAL ratings, whatever basis (rating
             // temperature, derating curve) the PASS was decided on.
             if (cat == "resistor" && spec.key == "power_rating")
@@ -5428,15 +5464,11 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             // and the note names both bases (ABT #2042).
             std::optional<double> od = o, sd = s;
             bool basis_mismatch = false;
-            const auto curves = spec.key == "saturation_current"
-                                    ? isat::compare_curves(original, cand, spec.tol_factor)
-                                    : isat::CurveCompare{};
+            const auto& curves = isat_curves;
             if (!curves.not_applied_note.empty()) notes.push_back(curves.not_applied_note);
             // One record's L(I) curve read at the other's stated criterion; when the curve's
             // record states its own Isat there, the curve is a reference note (ABT #3127).
-            const auto one = spec.key == "saturation_current" && !curves.applies
-                                 ? isat::compare_one_curve(original, cand, spec.tol_factor)
-                                 : isat::OneCurveCompare{};
+            const auto& one = isat_one;
             if (!one.not_applied_note.empty()) notes.push_back(one.not_applied_note);
             if (curves.applies) {
                 // Owner 2026-11-13, Z5: the two L(I) curves decided (compare_saturation_current).
