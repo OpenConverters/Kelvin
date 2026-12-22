@@ -515,14 +515,17 @@ inline Verdict compare(const std::vector<Point>& op, const std::vector<Point>& s
 // ── The temperature Isat is stated at (Alf 2026-12-22, ABT #3937) ────────────────────────
 // Isat falls with temperature (6.7 A at 20 degC, 4.2 A at 105 degC, both at 35 % drop, on one
 // record), so two stated figures are compared at a temperature BOTH records state, the one
-// nearest room temperature (25 degC) first, and there at the drop criterion the records share.
+// nearest room temperature (25 degC) first, and there at the drop criterion the records share. When
+// they share no criterion there but do at a hotter shared temperature, that one is read instead.
 // Records that state temperatures but share none are not compared (UNVERIFIED, never a pass or a
 // fail). A point that states no temperature is never given one: two records stating none compare
-// as they always did, and a stated against an unstated record keeps that verdict with a note.
+// as they always did. When only one record states temperatures it is read at the one nearest
+// 25 degC, with a note: its hot figure never decides against a figure of unknown temperature.
 enum class TemperatureBasis {
     BothUnstated,  // neither record states a temperature (or one states no Isat at all)
-    OneStated,     // only one record does: compared as stated, with a note
-    Shared,        // read at one temperature both state
+    OneStated,     // only one record does: read at its temperature nearest 25 degC, with a note
+    Shared,        // read at the temperature nearest 25 degC both state
+    SharedForCriterion,  // no common drop criterion there: read at the next one that has one
     NoneShared,    // both state temperatures, none in common: not comparable
 };
 // Two stated temperatures this close are one measurement condition (20 against 25 degC, the two
@@ -540,10 +543,12 @@ struct StatedPair {
     TemperatureBasis basis = TemperatureBasis::BothUnstated;
     std::vector<Point> orig, sub;               // the points that take part
     std::vector<double> orig_temps, sub_temps;  // every temperature stated, nearest 25 degC first
-    std::optional<double> orig_at, sub_at;      // Shared: the temperature read on each record
+    std::optional<double> orig_at, sub_at;      // the temperature read on each record, if stated
+    std::optional<double> drop_pct;             // the common drop criterion `like` is read at
     // The like-for-like currents (original, substitute): at the common drop criterion, or, when
-    // neither states a criterion at the shared temperature, the figures stated there. nullopt when
-    // there is no such pair.
+    // neither states a criterion at the temperature read, the figures stated there. nullopt when
+    // there is no such pair, or when no record states a temperature nor a criterion (the raw
+    // figures are compared, as before ABT #3937).
     std::optional<std::pair<double, double>> like;
 };
 
@@ -559,22 +564,12 @@ inline std::vector<double> stated_temperatures(const std::vector<Point>& pts) {
     return out;
 }
 
-// Points of one drop criterion, the one stated nearest room temperature first, so a table that
-// lists its hot point first reads the same as one that lists it last. No point is dropped: against
-// a record that states no temperature the verdict stays what it was before ABT #3937, including the
-// bounds isat::compare draws from a hot point.
-inline void order_nearest_room_first(std::vector<Point>& pts) {
-    auto distance = [](const Point& p) {
-        return p.temperature ? std::abs(*p.temperature - kRoomTemperatureC)
-                             : std::numeric_limits<double>::max();
-    };
-    std::stable_sort(pts.begin(), pts.end(), [&](const Point& a, const Point& b) {
-        if (a.percent_drop.has_value() != b.percent_drop.has_value())
-            return a.percent_drop.has_value();
-        if (a.percent_drop && *a.percent_drop != *b.percent_drop)
-            return *a.percent_drop < *b.percent_drop;
-        return distance(a) < distance(b);
-    });
+// The points stated at one temperature. A point that states none is not taken to be at it.
+inline std::vector<Point> points_at(const std::vector<Point>& pts, double t) {
+    std::vector<Point> out;
+    for (const auto& p : pts)
+        if (p.temperature && *p.temperature == t) out.push_back(p);
+    return out;
 }
 
 inline double largest_current(const std::vector<Point>& pts) {
@@ -592,42 +587,64 @@ inline StatedPair stated_pair(const nlohmann::json& orig, const nlohmann::json& 
     out.orig_temps = stated_temperatures(out.orig);
     out.sub_temps = stated_temperatures(out.sub);
     if (!out.orig_temps.empty() && !out.sub_temps.empty()) {
-        out.basis = TemperatureBasis::NoneShared;
-        double best = std::numeric_limits<double>::max();
-        for (double o : out.orig_temps)
-            for (double s : out.sub_temps) {
-                if (!same_temperature(o, s)) continue;
-                // Nearest room as a pair; an exact match wins over a merely close one.
-                const double far = std::max(std::abs(o - kRoomTemperatureC),
-                                            std::abs(s - kRoomTemperatureC)) +
-                                   1e-3 * std::abs(o - s);
-                if (far < best) {
-                    best = far;
-                    out.basis = TemperatureBasis::Shared;
-                    out.orig_at = o;
-                    out.sub_at = s;
-                }
-            }
-        if (out.basis == TemperatureBasis::NoneShared) return out;
-        auto keep_at = [](std::vector<Point>& pts, double t) {
-            pts.erase(std::remove_if(pts.begin(), pts.end(),
-                                     [t](const Point& p) {
-                                         return !p.temperature || *p.temperature != t;
-                                     }),
-                      pts.end());
+        // Every shared temperature, nearest room as a pair; an exact match before a close one.
+        struct SharedAt {
+            double orig, sub, far;
         };
-        keep_at(out.orig, *out.orig_at);
-        keep_at(out.sub, *out.sub_at);
-    } else if (!out.orig_temps.empty() || !out.sub_temps.empty()) {
+        std::vector<SharedAt> shared;
+        for (double o : out.orig_temps)
+            for (double s : out.sub_temps)
+                if (same_temperature(o, s))
+                    shared.push_back({o, s,
+                                      std::max(std::abs(o - kRoomTemperatureC),
+                                               std::abs(s - kRoomTemperatureC)) +
+                                          1e-3 * std::abs(o - s)});
+        if (shared.empty()) {
+            out.basis = TemperatureBasis::NoneShared;
+            return out;
+        }
+        std::stable_sort(shared.begin(), shared.end(),
+                         [](const SharedAt& a, const SharedAt& b) { return a.far < b.far; });
+        // The nearest one, unless the records share no drop criterion there and do at a hotter one
+        // (Alf 2026-12-22): then the nearest of those. A colder one is never taken instead.
+        const SharedAt nearest = shared.front();
+        SharedAt at = nearest;
+        out.basis = TemperatureBasis::Shared;
+        for (const SharedAt& c : shared) {
+            const bool colder = (c.orig < nearest.orig && !same_temperature(c.orig, nearest.orig)) ||
+                                (c.sub < nearest.sub && !same_temperature(c.sub, nearest.sub));
+            if (colder || !common_percent_drop(points_at(out.orig, c.orig),
+                                               points_at(out.sub, c.sub)))
+                continue;
+            at = c;
+            if (c.orig != nearest.orig || c.sub != nearest.sub)
+                out.basis = TemperatureBasis::SharedForCriterion;
+            break;
+        }
+        out.orig_at = at.orig;
+        out.sub_at = at.sub;
+    } else if (!out.orig_temps.empty()) {
         out.basis = TemperatureBasis::OneStated;
-        order_nearest_room_first(out.orig_temps.empty() ? out.sub : out.orig);
+        out.orig_at = out.orig_temps.front();
+    } else if (!out.sub_temps.empty()) {
+        out.basis = TemperatureBasis::OneStated;
+        out.sub_at = out.sub_temps.front();
     }
+    if (out.orig_at) out.orig = points_at(out.orig, *out.orig_at);
+    if (out.sub_at) out.sub = points_at(out.sub, *out.sub_at);
     if (has_basis(out.orig) || has_basis(out.sub)) {
-        if (const auto t = common_percent_drop(out.orig, out.sub))
-            out.like.emplace(*isat_at_percent_drop(out.orig, *t),
-                             *isat_at_percent_drop(out.sub, *t));
-    } else if (out.basis == TemperatureBasis::Shared) {
-        out.like.emplace(largest_current(out.orig), largest_current(out.sub));
+        out.drop_pct = common_percent_drop(out.orig, out.sub);
+        if (out.drop_pct)
+            out.like.emplace(*isat_at_percent_drop(out.orig, *out.drop_pct),
+                             *isat_at_percent_drop(out.sub, *out.drop_pct));
+    } else if (out.basis != TemperatureBasis::BothUnstated) {
+        // The record that states no temperature is read at its headline figure, as before.
+        auto figure = [](const nlohmann::json& rec, const std::vector<Point>& pts, bool stated) {
+            const auto raw = detail::jnum(rec, "saturation_current");
+            return !stated && raw ? *raw : largest_current(pts);
+        };
+        out.like.emplace(figure(orig, out.orig, out.orig_at.has_value()),
+                         figure(sub, out.sub, out.sub_at.has_value()));
     }
     return out;
 }
@@ -653,8 +670,10 @@ inline std::string temperature_note(const StatedPair& p) {
                    list(on_orig ? p.orig_temps : p.sub_temps) + " on the " +
                    (on_orig ? "original" : "substitute") + " and at no temperature on the " +
                    (on_orig ? "substitute" : "original") +
-                   " — compared as stated; Isat falls with temperature, so confirm the "
-                   "temperature of the unqualified figure";
+                   " — the " + (on_orig ? "original" : "substitute") + " is read at " +
+                   list({on_orig ? *p.orig_at : *p.sub_at}) +
+                   "; Isat falls with temperature, so confirm the temperature of the "
+                   "unqualified figure";
         }
         case TemperatureBasis::NoneShared:
             return "saturation current stated at " + list(p.orig_temps) +
@@ -670,6 +689,14 @@ inline std::string temperature_note(const StatedPair& p) {
                    list({*p.sub_at}) +
                    " on the substitute, the temperature nearest room temperature that both "
                    "records state";
+        case TemperatureBasis::SharedForCriterion: {
+            char drop[32];
+            std::snprintf(drop, sizeof drop, "%g %%", *p.drop_pct);
+            return "saturation current compared at " + list({*p.orig_at}) + " on the original and " +
+                   list({*p.sub_at}) + " on the substitute, at " + drop +
+                   " inductance drop — nearer room temperature the two records state no common "
+                   "drop criterion";
+        }
     }
     throw std::logic_error("isat::temperature_note: unknown temperature basis");
 }
