@@ -10,7 +10,8 @@
 // Query (all keys optional):
 //   { "filters": { "<numField>": {"min":x,"max":y}, "<strField>": ["v1","v2"],
 //                  "<boolField>": true, "mpn": "substr" },
-//     ("mpn" matches the MPN or any of the row's orderable codes, v28)
+//     ("mpn" matches the MPN or any of the row's orderable codes, v28; "mpnExact": "part" keeps
+//      the rows whose MPN or one of whose orderable codes EQUALS it, ignoring case, ABT #3927)
 //     "sort": {"field": "<numField>|mpn|manufacturer|lineno", "dir": "asc"|"desc"}
 //          or {"field": "random", "seed": <integer>}
 //          or {"field": "<numField>", "near": <positive number>},
@@ -49,6 +50,7 @@
 #include <cstdlib>
 #include <limits>
 #include <map>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -467,10 +469,10 @@ inline const FieldTable<ConnectorRow>& fields<ConnectorRow>() {
 // learn them except by guessing and reading the InvalidOptions message. Emit the table itself:
 //   { "numeric": [...], "string": [...], "boolean": [...], "list": [...] }
 // numeric fields take {min,max} filters, sort and histogram; string/list fields take an array of
-// values and are facetable; boolean fields take true/false. `mpn` (substring) and `manufacturer`
-// (value array) are implicit on every family and are NOT repeated here — they come from the row
-// header, not the per-family table. Generated FROM fields<Row>(), so it cannot drift from what
-// parse_query actually accepts.
+// values and are facetable; boolean fields take true/false. `mpn` (substring),
+// `mpnExact` (the whole part number) and `manufacturer` (value array) are implicit on every
+// family and are NOT repeated here — they come from the row header, not the per-family table.
+// Generated FROM fields<Row>(), so it cannot drift from what parse_query actually accepts.
 template <class Row>
 json field_names() {
     const FieldTable<Row>& t = fields<Row>();
@@ -708,6 +710,7 @@ struct Query {
     std::map<size_t, std::vector<std::string>> list_filters;   // index into table.lists
     std::vector<std::string> manufacturers;                    // exact values, empty = all
     std::string mpn_substr;                                    // lowercased, empty = none
+    std::optional<std::string> mpn_exact;                      // lowercased, nullopt = none
     int sort_num = -1;                                         // index into table.nums, or:
     enum class SortKey { Lineno, Mpn, Manufacturer, Num, Random, Near } sort_key = SortKey::Lineno;
     bool sort_desc = false;
@@ -771,6 +774,11 @@ Query<Row> parse_query(const json& q) {
             if (key == "mpn") {
                 if (!v.is_string()) throw InvalidOptions("browse: filter 'mpn' must be a string");
                 out.mpn_substr = lower(v.get<std::string>());
+            } else if (key == "mpnExact") {
+                if (!v.is_string())
+                    throw InvalidOptions(InvalidReason::InvalidValue,
+                                         "browse: filter 'mpnExact' must be a string");
+                out.mpn_exact = lower(v.get<std::string>());
             } else if (key == "manufacturer") {
                 out.manufacturers = str_values(v, key);
             } else if (int i = num_index(key); i >= 0) {
@@ -909,6 +917,15 @@ inline std::vector<std::string> order_codes_containing(const std::vector<std::st
     return hit;
 }
 
+// The row's orderable codes equal to the lowercased `code`, ignoring case (ABT #3927).
+inline std::vector<std::string> order_codes_equal(const std::vector<std::string>& codes,
+                                                  const std::string& code) {
+    std::vector<std::string> hit;
+    for (const auto& c : codes)
+        if (lower(c) == code) hit.push_back(c);
+    return hit;
+}
+
 template <class Row>
 bool matches(const Row& row, const FieldTable<Row>& t, const Query<Row>& q, const Skip& skip) {
     // The mpn filter finds a part by its MPN or by one of the orderable codes its maker lists
@@ -921,6 +938,9 @@ bool matches(const Row& row, const FieldTable<Row>& t, const Query<Row>& q, cons
             if (!code_hit) return false;
         }
     }
+    if (q.mpn_exact && lower(row.mpn) != *q.mpn_exact &&
+        order_codes_equal(row.order_codes, *q.mpn_exact).empty())
+        return false;
     if (!(skip.kind == 3) && !q.manufacturers.empty()) {
         bool any = false;
         for (const auto& m : q.manufacturers)
@@ -1084,8 +1104,10 @@ json browse_rows(const Shard<Row>& shard, const json& query) {
         // contain it (absent when none does): the row is the base part either way.
         if (!r.order_codes.empty()) {
             o["orderCodes"] = r.order_codes;
-            if (!q.mpn_substr.empty()) {
-                auto hit = detail::order_codes_containing(r.order_codes, q.mpn_substr);
+            if (q.mpn_exact || !q.mpn_substr.empty()) {
+                // Under mpnExact only the code equal to it is named (ABT #3927).
+                auto hit = q.mpn_exact ? detail::order_codes_equal(r.order_codes, *q.mpn_exact)
+                                       : detail::order_codes_containing(r.order_codes, q.mpn_substr);
                 if (!hit.empty()) o["matchedOrderCodes"] = std::move(hit);
             }
         }
