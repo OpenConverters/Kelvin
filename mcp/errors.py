@@ -35,11 +35,14 @@ class Reason(str, enum.Enum):
     PUBLIC_LIMIT = "PUBLIC_LIMIT"            # beyond what the public server returns
     NOT_READY = "NOT_READY"                  # a job asked for before it finished
     BOM_UNREADABLE = "BOM_UNREADABLE"        # the BOM file could not be read as a BOM
+    BOM_TOO_LARGE = "BOM_TOO_LARGE"          # the BOM file is over a size limit (bomfile.LIMITS)
+    JOB_FAILED = "JOB_FAILED"                # the result of a job that failed was asked for
     # Below the tool.
     ENGINE_REJECTED = "ENGINE_REJECTED"      # the native engine refused, reason not classified
     DATA_ERROR = "DATA_ERROR"                # the engine could not read the catalogue (DataError)
     INDEX_UNAVAILABLE = "INDEX_UNAVAILABLE"  # the exact-MPN part index is missing or stale
     WORKER_ERROR = "WORKER_ERROR"            # the cross-reference worker died or failed unclassified
+    STORAGE_ERROR = "STORAGE_ERROR"          # a result could not be written to or read from disk
     CONFIGURATION = "CONFIGURATION"          # the server is set up wrong (no catalogue dir, ...)
     UNCLASSIFIED = "UNCLASSIFIED"            # a raise site with no code yet
 

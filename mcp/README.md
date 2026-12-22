@@ -37,7 +37,7 @@ rather than advertising a UI the host cannot fetch (see *Widgets*).
 | `KELVIN_SHARD_DIR` | prebuilt `<family>.kidx` + `<family>.ndjson` the cross-reference worker reads | `web/public/kelvin` |
 | `KELVIN_SITEMAP_DIR` | the sitemaps and the `parts-<family>.idx` exact-MPN index the part pages read (`sitemaps.py` writes both) | `~/.kelvin/sitemaps` |
 | `KELVIN_XREF_IDLE_SECONDS` | a cross-reference worker that has served nothing this long is stopped (its WASM memory never shrinks); the next request starts a new one | `600` |
-| `KELVIN_WORK_DIR` | where `crossref_bom` stores each run in full, for `crossref_bom_line` | `~/.kelvin/work` |
+| `KELVIN_WORK_DIR` | where `crossref_bom` stores each run in full, for `crossref_bom_line`. A result is deleted 48 h after it was last written or read | `~/.kelvin/work` |
 | `KELVIN_ARTIFACT_BASE` / `KELVIN_ARTIFACT_TOKEN` | resolve an `artifact://<id>` BOM against the orchestrator's artifact endpoint (`artifacts.py`, the same convention as Faraday / Hertz / Kirchhoff) | — |
 | `KELVIN_PUBLIC_HOST` / `KELVIN_ALLOW_ANY_HOST` / `KELVIN_ALLOWED_ORIGINS` | tunnel allowlisting | — |
 

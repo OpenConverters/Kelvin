@@ -34,11 +34,13 @@ import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import threading
 import time
 import unicodedata
+import urllib.parse
 import uuid
 from pathlib import Path
 
@@ -2880,25 +2882,240 @@ def _crossref_dir(crossref: str) -> Path:
     return _work_dir() / f"bom-{crossref}"
 
 
+# --- what a BOM run leaves on disk ----------------------------------------------
+# bom-<handle>/crossref.json is a finished cross-reference, jobs/<job>.json a job's state and
+# result. Both are kept WORK_RETENTION_SECONDS after they were last USED (written or read back),
+# then deleted: nothing did, and 380 MB a day filled the production disk (ABT #2463, #3930).
+#
+# Deleting is by exact name, never by pattern over a tree: only the files listed here, only
+# regular files, only directly inside this server's own work directory. A bom- directory holding
+# anything else is left alone, and a link is never followed.
+
+WORK_RETENTION_SECONDS = 48 * 3600
+WORK_SWEEP_SECONDS = 3600
+_BOM_DIR_NAME = re.compile(r"bom-([0-9a-f]{12})")
+_JOB_FILE_NAME = re.compile(r"([0-9a-f]{12})\.(?:json|tmp)")
+_BOM_FILES = frozenset({"crossref.json", "crossref.tmp"})
+
+
+class _WorkFiles:
+    """Which stored results are in use in this process, and the removal of the expired rest."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._used: dict[tuple[str, str], int] = {}      # (kind, id) -> users right now
+        self._sweeper: threading.Thread | None = None
+
+    @contextlib.contextmanager
+    def using(self, *keys: tuple[str, str]):
+        """Hold ("bom", handle) / ("job", id) entries: a sweep does not touch them meanwhile."""
+        with self._lock:
+            for key in keys:
+                self._used[key] = self._used.get(key, 0) + 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                for key in keys:
+                    self._used[key] -= 1
+                    if not self._used[key]:
+                        del self._used[key]
+
+    @staticmethod
+    def touch(path: Path) -> None:
+        """Restart a stored file's retention. Its bom- directory's time goes with it, because
+        production's own cleanup looks at that one."""
+        try:
+            os.utime(path)
+            if _BOM_DIR_NAME.fullmatch(path.parent.name):
+                os.utime(path.parent)
+        except FileNotFoundError:
+            pass                                    # the caller's read says it is gone
+        except OSError as error:
+            print(f"kelvin: could not mark {path.name} as used: {type(error).__name__}: {error}",
+                  file=sys.stderr)
+
+    def sweep(self, now: float | None = None) -> list[str]:
+        """Remove what expired; the names removed, relative to the work directory."""
+        root = _work_dir()
+        oldest = (time.time() if now is None else now) - WORK_RETENTION_SECONDS
+        removed: list[str] = []
+        for entry in self._entries(root):
+            if m := _BOM_DIR_NAME.fullmatch(entry.name):
+                self._expire(("bom", m.group(1)), entry, self._remove_bom, oldest, removed)
+        for entry in self._entries(root / "jobs"):
+            if m := _JOB_FILE_NAME.fullmatch(entry.name):
+                self._expire(("job", m.group(1)), entry, self._remove_job, oldest, removed)
+        return removed
+
+    @staticmethod
+    def _entries(folder: Path) -> list[Path]:
+        try:
+            # The work directory itself may be a link (a deployment's choice); jobs may not.
+            if folder.name == "jobs" and folder.is_symlink():
+                return []
+            return list(folder.iterdir())
+        except (FileNotFoundError, NotADirectoryError):
+            return []
+        except OSError as error:
+            print(f"kelvin: could not list the stored BOM results: {type(error).__name__}: "
+                  f"{error}", file=sys.stderr)
+            return []
+
+    def _expire(self, key, path: Path, remove, oldest: float, removed: list[str]) -> None:
+        # Under the lock that using() takes: a reader or writer is either seen here, or starts
+        # after the removal and finds the entry gone.
+        with self._lock:
+            if key in self._used:
+                return
+            try:
+                if remove(path, oldest):
+                    removed.append(path.name if key[0] == "bom" else f"jobs/{path.name}")
+            except OSError as error:
+                print(f"kelvin: could not remove the expired {path.name}: "
+                      f"{type(error).__name__}: {error}", file=sys.stderr)
+
+    @staticmethod
+    def _remove_job(path: Path, oldest: float) -> bool:
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_mtime >= oldest:
+            return False
+        path.unlink()
+        return True
+
+    @staticmethod
+    def _remove_bom(folder: Path, oldest: float) -> bool:
+        info = folder.lstat()
+        if not stat.S_ISDIR(info.st_mode):
+            return False
+        files = list(folder.iterdir())
+        if any(f.name not in _BOM_FILES or not stat.S_ISREG(f.lstat().st_mode) for f in files):
+            return False
+        if max([info.st_mtime, *(f.lstat().st_mtime for f in files)]) >= oldest:
+            return False
+        for f in files:
+            f.unlink()
+        folder.rmdir()
+        return True
+
+    def start_sweeper(self) -> None:
+        """Sweep every hour from now on, so results expire on a server nobody sends BOMs to."""
+        def run() -> None:
+            while True:
+                time.sleep(WORK_SWEEP_SECONDS)
+                try:
+                    self.sweep()
+                except Exception as error:              # noqa: BLE001 — try again next hour
+                    print(f"kelvin: the sweep of stored BOM results failed: "
+                          f"{type(error).__name__}: {error}", file=sys.stderr)
+
+        with self._lock:
+            if self._sweeper is None:
+                self._sweeper = threading.Thread(target=run, name="kelvin-work-sweeper",
+                                                 daemon=True)
+                self._sweeper.start()
+
+
+WORK = _WorkFiles()
+
+
+def _store_json(path: Path, doc: dict) -> None:
+    """Write a result whole or not at all, so a reader never sees half a file."""
+    tmp = path.with_suffix(".tmp")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_text(json.dumps(doc), encoding="utf-8")
+        tmp.replace(path)
+    except OSError as error:
+        with contextlib.suppress(OSError):          # the failure to report is the one above
+            tmp.unlink(missing_ok=True)
+        raise KelvinRuntimeError(Reason.STORAGE_ERROR,
+                                 f"Kelvin could not store {path.name} on its disk "
+                                 f"({type(error).__name__}, errno {error.errno})") from error
+
+
+def _load_json(path: Path) -> dict:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise
+    except (OSError, ValueError) as error:
+        raise KelvinRuntimeError(Reason.STORAGE_ERROR,
+                                 f"the stored {path.name} is not readable "
+                                 f"({type(error).__name__})") from error
+
+
+def _line_delta(line: dict, first: dict, index: int) -> dict:
+    """What `line` says beyond `first`, the stored line (number `index`) with the same answer.
+    Two thousand designators on one BOM row share one candidate list, about 30 kB of it."""
+    return {"_storedAs": index, "_absent": [k for k in first if k not in line],
+            **{k: v for k, v in line.items()
+               if k not in first or (first[k] is not v and first[k] != v)}}
+
+
+def _full_line(lines: list[dict], line: dict) -> dict:
+    """A stored line as it was computed: _line_delta undone. (A line stored before results
+    were shared carries everything itself.)"""
+    if "_storedAs" not in line:
+        return line
+    whole = {k: v for k, v in lines[line["_storedAs"]].items() if k not in line["_absent"]}
+    whole.update((k, v) for k, v in line.items() if k not in ("_storedAs", "_absent"))
+    return whole
+
+
+def _stored_crossref(crossref: str) -> dict:
+    """A finished BOM cross-reference, read back. Reading it, or a page of it, keeps it and the
+    job that made it for another WORK_RETENTION_SECONDS."""
+    path = _crossref_dir(crossref) / "crossref.json"
+    with WORK.using(("bom", crossref)):
+        WORK.touch(path)
+        try:
+            stored = _load_json(path)
+        except FileNotFoundError:
+            raise KelvinError(Reason.NOT_FOUND,
+                              f"no BOM cross-reference {crossref!r} — it was never run here, or "
+                              f"it expired ({WORK_RETENTION_SECONDS // 3600} h after its last "
+                              f"use). Run crossref_bom again.") from None
+    if stored.get("job"):
+        WORK.touch(_Jobs._path(stored["job"]))
+    return stored
+
+
+def _is_local_reference(bom: str) -> bool:
+    return urllib.parse.urlparse(str(bom).strip()).scheme in ("", "file")
+
+
 def _read_bom(bom: str) -> tuple[dict, str]:
     """The BOM file, parsed, and the name to call it by in an answer."""
-    from artifacts import display_name, resolved
-    from bomfile import read_bom_file
+    from artifacts import ArtifactTooLarge, display_name, resolved
+    from bomfile import LIMITS, BomLimit, BomTooLarge, read_bom_file
 
     name = display_name(bom)
     if PUBLIC_MODE and not str(bom).strip().startswith("artifact://"):
         raise KelvinError(Reason.NOT_SUPPORTED,
                           "this public server reads a BOM only as artifact://<id>; a path on the "
                          "server or an arbitrary URL is not accepted")
-    with resolved(bom, "KELVIN", "BOM") as path:
-        if path.is_dir():
-            raise KelvinError(Reason.BOM_UNREADABLE,
-                              f"{bom} is a directory; crossref_bom reads one BOM file "
-                             f"({', '.join(BOM_SUFFIXES)})")
-        try:
-            return read_bom_file(path, name), name
-        except ValueError as error:          # bomfile's refusals: the file is not a readable BOM
-            raise KelvinError(Reason.BOM_UNREADABLE, str(error)) from error
+    try:
+        with resolved(bom, "KELVIN", "BOM", max_bytes=LIMITS[BomLimit.FILE_BYTES]) as path:
+            if path.is_dir():
+                raise KelvinError(Reason.BOM_UNREADABLE,
+                                  f"{bom} is a directory; crossref_bom reads one BOM file "
+                                  f"({', '.join(BOM_SUFFIXES)})")
+            # A refusal quotes the file's first rows, so a local file that is not a BOM by its
+            # name (a .env, a key) is refused before it is opened.
+            if _is_local_reference(bom) and (path.suffix.lower() not in BOM_SUFFIXES
+                                             or not path.is_file()):
+                raise KelvinError(Reason.BOM_UNREADABLE,
+                                  f"{name} is not a BOM file: crossref_bom reads "
+                                  f"{', '.join(BOM_SUFFIXES)}")
+            try:
+                return read_bom_file(path, name), name
+            except BomTooLarge:
+                raise
+            except ValueError as error:      # bomfile's refusals: the file is not a readable BOM
+                raise KelvinError(Reason.BOM_UNREADABLE, str(error)) from error
+    except (BomTooLarge, ArtifactTooLarge) as error:
+        raise KelvinError(Reason.BOM_TOO_LARGE, str(error)) from error
 
 
 def _ranked_inline(c: dict, best: bool) -> dict:
@@ -2967,7 +3184,8 @@ def _unranked(row: dict, match: str, family: str) -> dict:
 
 
 def _bom_line(src: dict, g: dict) -> tuple[dict, list[str]]:
-    """One designator's line, in full (as stored), from its BOM row and its group's answer."""
+    """One designator's line, in full (as stored), from its BOM row and its group's answer. The
+    lines of a group share one candidate list, kept on the group: it is most of a line's size."""
     match = g["match"]
     line: dict = {"ref": src["ref"], "status": "unsourced", "mpn": None}
     if src.get("value"):
@@ -3036,7 +3254,9 @@ def _bom_line(src: dict, g: dict) -> tuple[dict, list[str]]:
                 c.setdefault("manufacturer", (c.get("row") or {}).get("manufacturer"))
                 if isinstance(c.get("specs"), dict):
                     c["specs"] = _no_nulls(c["specs"])
-            line["candidates"] = [_candidate(c) for c in ranked]
+            if "_candidates" not in g:
+                g["_candidates"] = [_candidate(c) for c in ranked]
+            line["candidates"] = g["_candidates"]
             line["_crossref"] = {"poolTotal": x.get("poolTotal"),
                                  "poolScored": x.get("poolScored"),
                                  "targets": len(x.get("targets") or []),
@@ -3074,7 +3294,7 @@ def _bom_line(src: dict, g: dict) -> tuple[dict, list[str]]:
         for row in by_value.get("rows") or []:
             cands.append(_unranked(row, "value-package", by_value["family"]))
         if cands:
-            line["candidates"] = cands
+            line["candidates"] = g.setdefault("_candidates", cands)
         if by_value:
             ident["byValue"] = {k: by_value[k] for k in
                                 ("family", "field", "tol", "total", "scanned", "truncated",
@@ -3181,6 +3401,8 @@ class _Job:
         self.error = extra.get("error")
         self.digest = extra.get("digest")
         self.result = extra.get("result")
+        self.crossref = extra.get("crossref")      # the handle its result is stored under
+        self.reason = extra.get("reason")          # a failed job's Reason value
 
     def envelope(self, *, with_result: bool = False) -> dict:
         out = {"mode": "job", "job": self.id, "state": self.state,
@@ -3199,7 +3421,12 @@ def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
+JOB_QUEUE_MAX = 10      # jobs waiting or running; each holds its parsed BOM in memory
+
+
 class _Jobs:
+    """The unfinished jobs, in memory; a finished one is on disk only."""
+
     def __init__(self):
         from concurrent.futures import ThreadPoolExecutor
         self._jobs: dict[str, _Job] = {}
@@ -3214,60 +3441,103 @@ class _Jobs:
         return _work_dir() / "jobs" / f"{job_id}.json"
 
     def _save(self, job: _Job) -> None:
-        path = self._path(job.id)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({**job.envelope(with_result=True), "digest": job.digest}),
-                       encoding="utf-8")
-        tmp.replace(path)
+        _store_json(self._path(job.id), {**job.envelope(with_result=True), "digest": job.digest,
+                                         "crossref": job.crossref, "reason": job.reason})
 
-    def submit(self, label: str, work) -> _Job:
-        """Queue `work(progress) -> (digest, payload)`; return the job at once."""
-        job = _Job(uuid.uuid4().hex[:12], label)
+    def submit(self, label: str, crossref: str, work) -> _Job:
+        """Queue `work(job, progress) -> (digest, payload)`, which stores its result under the
+        handle `crossref`; return the job at once."""
+        job = _Job(uuid.uuid4().hex[:12], label, crossref=crossref)
         with self._lock:
+            waiting = sum(j.state in ("queued", "running") for j in self._jobs.values())
+            if waiting >= JOB_QUEUE_MAX:
+                raise KelvinError(Reason.NOT_READY,
+                                  f"{waiting} BOM jobs are already waiting or running; send this "
+                                  f"BOM again when one of them has finished")
             self._jobs[job.id] = job
-        self._save(job)
+        # Held until the job ends, so neither its state file nor its result expires under it.
+        held = WORK.using(("job", job.id), ("bom", crossref))
+        held.__enter__()
+        try:
+            WORK.sweep()
+            self._save(job)
+            self._pool.submit(self._run, job, work, held)
+        except BaseException:
+            with self._lock:
+                del self._jobs[job.id]
+            held.__exit__(None, None, None)
+            raise
+        return job
 
+    def _run(self, job: _Job, work, held) -> None:
         def progress(phase: str) -> None:
             job.phase = phase
             self._save(job)
 
-        def run() -> None:
+        try:
             job.state = "running"
             progress("starting the batch cross-reference worker")
-            try:
-                job.digest, job.result = work(progress)
-                job.state, job.phase = "done", ""
-            except Exception as error:     # the job's outcome, said on the job — not swallowed
-                job.state, job.error = "failed", f"{type(error).__name__}: {error}"
+            job.digest, job.result = work(job, progress)
             job.finished_at = _now()
+            job.state, job.phase = "done", ""
+        except Exception as error:         # the job's outcome, said on the job — not swallowed
+            self._failed(job, error)
+        try:
             self._save(job)
+        except Exception as error:         # noqa: BLE001
+            # The state on disk is behind, so this job stays in memory, where job_status finds
+            # it. A result that could not be stored is not "done": it would vanish on restart.
+            if job.state == "done":
+                self._failed(job, error)
+            print(f"kelvin: the state of BOM job {job.id} could not be stored: {error}",
+                  file=sys.stderr)
+        else:
+            with self._lock:
+                del self._jobs[job.id]
+        finally:
+            held.__exit__(None, None, None)
 
-        self._pool.submit(run)
-        return job
+    @staticmethod
+    def _failed(job: _Job, error: Exception) -> None:
+        job.digest = job.result = None
+        job.error = f"{type(error).__name__}: {error}"
+        job.reason = reason_of(error, kelvin).value
+        job.finished_at = _now()
+        job.state = "failed"
 
     def get(self, job_id: str) -> _Job:
+        """A job, from memory or disk. Reading a stored one keeps it, and the cross-reference it
+        names, for another WORK_RETENTION_SECONDS."""
         path = self._path(job_id)
         with self._lock:
             job = self._jobs.get(job_id)
         if job is not None:
             return job
-        if not path.exists():
-            raise KelvinError(Reason.NOT_FOUND,
-                              f"no Kelvin job {job_id!r} — it was never submitted here, or "
-                              f"{path} was removed")
-        stored = json.loads(path.read_text(encoding="utf-8"))
-        job = _Job(job_id, stored.get("label", ""), stored["state"],
-                   **{k: stored.get(k) for k in ("phase", "submittedAt", "finishedAt", "error",
-                                                 "digest", "result")})
-        if job.state in ("queued", "running"):
-            # On disk as unfinished but not in this process: the server restarted under it.
-            job.state, job.phase = "failed", ""
-            job.error = ("Kelvin restarted while this job was " + stored["state"] + ", and a "
-                         "job's queue lives in the server process, so the work was lost. "
-                         "Nothing is wrong with the BOM; submitting it again starts over.")
-            job.finished_at = job.finished_at or _now()
-            self._save(job)
+        with WORK.using(("job", job_id)):
+            WORK.touch(path)
+            try:
+                stored = _load_json(path)
+            except FileNotFoundError:
+                raise KelvinError(Reason.NOT_FOUND,
+                                  f"no Kelvin job {job_id!r} — it was never submitted here, or "
+                                  f"it expired ({WORK_RETENTION_SECONDS // 3600} h after its "
+                                  f"last use)") from None
+            job = _Job(job_id, stored.get("label", ""), stored["state"],
+                       **{k: stored.get(k) for k in ("phase", "submittedAt", "finishedAt", "error",
+                                                     "digest", "result", "crossref", "reason")})
+            if job.crossref:
+                WORK.touch(_crossref_dir(job.crossref) / "crossref.json")
+            if job.state in ("queued", "running"):
+                # On disk as unfinished but not in this process: the server restarted under it.
+                job.state, job.phase = "failed", ""
+                job.error = ("Kelvin restarted while this job was " + stored["state"] + ", and a "
+                             "job's queue lives in the server process, so the work was lost. "
+                             "Nothing is wrong with the BOM; submitting it again starts over.")
+                job.finished_at = job.finished_at or _now()
+                try:
+                    self._save(job)
+                except KelvinRuntimeError as error:      # the answer stands; said again next time
+                    print(f"kelvin: {error}", file=sys.stderr)
         return job
 
 
@@ -3318,11 +3588,13 @@ def job_result(job: str) -> CallToolResult:
         job: the id crossref_bom returned.
     """
     handle = JOBS.get(job)
+    if handle.state == "failed":
+        raise KelvinError(Reason.JOB_FAILED,
+                          f"job {job} failed and has no result — {handle.error}")
     if handle.state != "done":
         raise KelvinError(Reason.NOT_READY,
                           f"job {job} is {handle.state}, not done"
-                          + (f" — {handle.error}" if handle.error else "")
-                          + ". Poll job_status until it reports 'done'.")
+                          ". Poll job_status until it reports 'done'.")
     return _result(handle.digest or "", handle.envelope(with_result=True))
 
 
@@ -3382,15 +3654,17 @@ def _crossref_bom_call(bom, target_manufacturers, same_type, max_results, top) -
     max_results = max(1, min(int(max_results), 12))
     targets = [t.strip() for t in (target_manufacturers or []) if t and t.strip()]
     distinct = len({_group_key(row) for row in doc["rows"]})
+    # Chosen before the work: a job names the handle it will store its result under.
+    crossref = uuid.uuid4().hex[:12]
     if distinct <= BOM_SYNC_MAX_LINES:
         digest, payload = _crossref_bom_compute(bom, doc, name, targets, bool(same_type),
-                                                max_results, top, urgent=True)
+                                                max_results, top, crossref=crossref, urgent=True)
         return _result(digest, payload)
     label = (f"{name}: {distinct:,} BOM lines into "
              + (", ".join(targets) if targets else "every vendor but the original's own"))
-    job = JOBS.submit(label, lambda progress: _crossref_bom_compute(
-        bom, doc, name, targets, bool(same_type), max_results, top, urgent=False,
-        progress=progress))
+    job = JOBS.submit(label, crossref, lambda running, progress: _crossref_bom_compute(
+        bom, doc, name, targets, bool(same_type), max_results, top, crossref=crossref,
+        urgent=False, progress=progress, job_id=running.id))
     return _result(
         f"{name} has {distinct:,} distinct BOM lines ({len(doc['rows']):,} designator rows) — "
         f"too many to answer inside one call, so it was submitted as job {job.id} "
@@ -3403,8 +3677,10 @@ def _crossref_bom_call(bom, target_manufacturers, same_type, max_results, top) -
 
 
 def _crossref_bom_compute(bom, doc, name, targets, same_type, max_results, top, *,
-                          urgent: bool, progress=None) -> tuple[str, dict]:
-    """The cross-reference of a parsed BOM, on the batch worker: (digest, `bom` payload)."""
+                          crossref: str, urgent: bool, progress=None,
+                          job_id: str | None = None) -> tuple[str, dict]:
+    """The cross-reference of a parsed BOM, on the batch worker: (digest, `bom` payload). The
+    full lines are stored under the handle `crossref`."""
     groups: dict[str, dict] = {}
     for row in doc["rows"]:
         groups.setdefault(_group_key(row), row)
@@ -3431,7 +3707,8 @@ def _crossref_bom_compute(bom, doc, name, targets, same_type, max_results, top, 
     if progress:
         progress(f"writing the cross-reference of {len(keyed):,} BOM lines")
 
-    lines, diagnostics, first_of = [], [], {}
+    lines, stored_lines, diagnostics, first_of = [], [], [], {}
+    index_of: dict[str, int] = {}          # group -> the number of its first line
     inline = []
     for row in doc["rows"]:
         key = _group_key(row)
@@ -3439,6 +3716,11 @@ def _crossref_bom_compute(bom, doc, name, targets, same_type, max_results, top, 
         line, diags = _bom_line(row, g)
         if g.get("xref"):
             g["xref"].pop("originalRaw", None)
+        if key in index_of:
+            stored_lines.append(_line_delta(line, lines[index_of[key]], index_of[key]))
+        else:
+            index_of[key] = len(lines)
+            stored_lines.append(line)
         lines.append(line)
         diagnostics += diags
         inline.append(_inline_line(line, first_of.get(key)))
@@ -3477,7 +3759,6 @@ def _crossref_bom_compute(bom, doc, name, targets, same_type, max_results, top, 
     diagnostics = list(doc["notes"]) + [f"{name}: {n}" for n in file_notes[len(doc["notes"]):]] \
         + diagnostics
 
-    crossref = uuid.uuid4().hex[:12]
     caveat = (
         (" ".join(f"{name}: {n}." for n in doc["notes"]) + " " if doc["notes"] else "")
         + "Deterministic catalogue cross-reference (Kelvin's ranker, run as the Kelvin web app "
@@ -3504,17 +3785,18 @@ def _crossref_bom_compute(bom, doc, name, targets, same_type, max_results, top, 
     if diagnostics:
         payload["diagnostics"] = diagnostics
 
-    out_dir = _crossref_dir(crossref)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "crossref.json").write_text(json.dumps({
-        "crossref": crossref, "bom": str(bom), "name": name, "targets": targets,
+    stored = {
+        "crossref": crossref, "job": job_id, "bom": str(bom), "name": name, "targets": targets,
         "sameType": same_type, "maxResults": max_results,
         "file": {k: doc[k] for k in ("format", "columns", "unreadColumns", "ignoredColumns",
                                      "skipped", "notes", "headerRow")},
-        "full": {**payload, "lines": lines,
+        "full": {**payload, "lines": stored_lines,
                  "caveat": caveat.split(" COMPACT:")[0].strip()},
         "inline": inline,
-    }), encoding="utf-8")
+    }
+    with WORK.using(("bom", crossref)):
+        WORK.sweep()
+        _store_json(_crossref_dir(crossref) / "crossref.json", stored)
 
     # A BOM of thousands of lines does not fit inline even compacted (2,101 quote lines are
     # ~1 MB), and Claude Code saves a result above ~50k characters to a file the model then
@@ -3596,14 +3878,9 @@ def crossref_bom_line(crossref: str, ref: str) -> CallToolResult:
         crossref: the id crossref_bom returned.
         ref: the reference designator, e.g. 'C12'.
     """
-    path = _crossref_dir(crossref) / "crossref.json"
-    if not path.exists():
-        raise KelvinError(Reason.NOT_FOUND,
-                          f"no BOM cross-reference {crossref!r} — it was never run here, or "
-                          f"{path.parent} was removed. Run crossref_bom again.")
-    stored = json.loads(path.read_text(encoding="utf-8"))
+    stored = _stored_crossref(crossref)
     full = stored["full"]
-    found = [line for line in full["lines"]
+    found = [_full_line(full["lines"], line) for line in full["lines"]
              if line["ref"] == ref or ref in (line.get("_refs") or ())]
     if not found:
         refs = [line["ref"] for line in full["lines"]]
@@ -3659,12 +3936,7 @@ def crossref_bom_lines(crossref: str, status: str | None = None, offset: int = 0
         offset: the first line to return (0-based, after the status filter).
         limit: how many lines to return (1..1000).
     """
-    path = _crossref_dir(crossref) / "crossref.json"
-    if not path.exists():
-        raise KelvinError(Reason.NOT_FOUND,
-                          f"no BOM cross-reference {crossref!r} — it was never run here, or "
-                          f"{path.parent} was removed. Run crossref_bom again.")
-    stored = json.loads(path.read_text(encoding="utf-8"))
+    stored = _stored_crossref(crossref)
     full = stored["full"]
     inline = stored["inline"]
     known = ("exact", "recommended", "partial", "no_substitute", "unsourced")
@@ -3854,6 +4126,8 @@ def build_app():
             mcp.remove_tool(tool)
         UI_BUNDLES.pop(UI_CROSSREF_URI, None)
         mcp._resource_manager._resources.pop(UI_CROSSREF_URI, None)
+    else:
+        WORK.start_sweeper()
     _instrument_calls()
     assert_widgets_resolve()
     app = mcp.streamable_http_app()

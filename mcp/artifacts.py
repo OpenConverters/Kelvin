@@ -41,6 +41,10 @@ from pathlib import Path
 MAX_FETCH_BYTES = 512 * 1024 * 1024
 
 
+class ArtifactTooLarge(ValueError):
+    """A fetched file is over the size limit."""
+
+
 def _env(prefix: str, name: str) -> str:
     return os.environ.get(f"{prefix}_{name}", "").strip()
 
@@ -59,11 +63,12 @@ def display_name(reference: str) -> str:
 
 
 @contextmanager
-def resolved(reference: str, prefix: str, what: str = "file"):
+def resolved(reference: str, prefix: str, what: str = "file", max_bytes: int = MAX_FETCH_BYTES):
     """Yield a local path for `reference`, fetching it first if it is remote.
 
     `prefix` names the server's env vars (FARADAY, HERTZ, KIRCHHOFF). A fetched file is
-    removed when the block exits; a local one is left exactly where it was.
+    removed when the block exits; a local one is left exactly where it was. A fetch of more than
+    `max_bytes` is stopped and refused with ArtifactTooLarge; a local file is not measured.
     """
     if not reference or not str(reference).strip():
         raise ValueError(f"no {what} given")
@@ -114,14 +119,16 @@ def resolved(reference: str, prefix: str, what: str = "file"):
                 if not chunk:
                     break
                 size += len(chunk)
-                if size > MAX_FETCH_BYTES:
-                    raise ValueError(
-                        f"{ref} exceeds the {MAX_FETCH_BYTES // (1024 * 1024)} MB fetch limit")
+                if size > max_bytes:
+                    raise ArtifactTooLarge(
+                        f"{ref} exceeds the {max_bytes // (1024 * 1024)} MB fetch limit")
                 handle.write(chunk)
         handle.close()
     except Exception as error:                                   # noqa: BLE001
         handle.close()
         Path(handle.name).unlink(missing_ok=True)
+        if isinstance(error, ArtifactTooLarge):
+            raise
         # The URL is named, the token never is.
         raise ValueError(
             f"could not fetch {what} {ref}: {type(error).__name__}: {error}") from error

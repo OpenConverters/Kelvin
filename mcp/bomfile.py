@@ -31,6 +31,10 @@ Windows-1252 is accepted, because it is what Altium and Excel write on a Western
 machine, but it is SAID in `notes`: a misread µ, Ω or ± changes a value, and the caller must
 carry that note into whatever it answers with.
 
+Every size is bounded BEFORE the memory for it is spent (ABT #3930): a workbook of a few KB can
+declare billions of cells, and one designator range can name millions of parts. Beyond a limit
+the file is refused with BomTooLarge, which names the limit.
+
 Salvaged from Faraday's BOM work (the file never landed there) and brought into Kelvin, which
 owns BOM cross-reference. No MCP here: server.py's crossref_bom is the tool; this is its parser.
 """
@@ -38,13 +42,74 @@ owns BOM cross-reference. No MCP here: server.py's crossref_bom is the tool; thi
 from __future__ import annotations
 
 import csv
+import enum
 import io
 import re
 import zipfile
+import zlib
 from pathlib import Path
 
 ZIP_MAGIC = b"PK\x03\x04"
 OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"      # legacy binary .xls
+
+
+class BomLimit(str, enum.Enum):
+    """Which bound a refused BOM is over."""
+    FILE_BYTES = "FILE_BYTES"
+    EXPANDED_BYTES = "EXPANDED_BYTES"        # a workbook's parts, decompressed
+    XML_TAGS = "XML_TAGS"                    # markup in a workbook, each piece costing memory
+    ROWS = "ROWS"
+    COLUMNS = "COLUMNS"                      # filled cells in the header
+    CELLS = "CELLS"
+    CELL_CHARS = "CELL_CHARS"
+    TEXT_CHARS = "TEXT_CHARS"                # all cells' text, repeated for each designator
+    RANGE_REFS = "RANGE_REFS"                # references one range names
+    TOTAL_REFS = "TOTAL_REFS"
+    DESIGNATOR_CHARS = "DESIGNATOR_CHARS"    # a range's own text, repeated in every reference
+
+
+LIMITS: dict[BomLimit, int] = {
+    BomLimit.FILE_BYTES: 10 * 1024 * 1024,
+    BomLimit.EXPANDED_BYTES: 64 * 1024 * 1024,
+    BomLimit.XML_TAGS: 3_000_000,
+    BomLimit.ROWS: 20_000,
+    BomLimit.COLUMNS: 500,
+    BomLimit.CELLS: 1_000_000,
+    BomLimit.CELL_CHARS: 32_767,             # Excel's own limit
+    BomLimit.TEXT_CHARS: 32 * 1024 * 1024,
+    BomLimit.RANGE_REFS: 2_000,
+    BomLimit.TOTAL_REFS: 20_000,
+    BomLimit.DESIGNATOR_CHARS: 64,
+}
+SHEET_ROWS = 1_048_576           # the last row a spreadsheet has
+_LIMIT_WORDS = {
+    BomLimit.FILE_BYTES: "bytes in the file",
+    BomLimit.EXPANDED_BYTES: "bytes once the workbook is decompressed",
+    BomLimit.XML_TAGS: "XML tags in the workbook",
+    BomLimit.ROWS: "rows (blank ones above the last filled cell included)",
+    BomLimit.COLUMNS: "columns in the header",
+    BomLimit.CELLS: "cells",
+    BomLimit.CELL_CHARS: "characters in one cell",
+    BomLimit.TEXT_CHARS: "characters of text, counting a row's text once per designator",
+    BomLimit.RANGE_REFS: "references in one designator range",
+    BomLimit.TOTAL_REFS: "designators in the whole file",
+    BomLimit.DESIGNATOR_CHARS: "characters in one designator range",
+}
+
+
+class BomTooLarge(ValueError):
+    """The file is over one of LIMITS; `.limit` says which."""
+
+    def __init__(self, limit: BomLimit, where: str):
+        super().__init__(f"{where}: more than {LIMITS[limit]:,} {_LIMIT_WORDS[limit]}, which is "
+                         f"over what a BOM is read with")
+        self.limit = BomLimit(limit)
+
+
+def _bound(limit: BomLimit, amount: int, where: str) -> None:
+    if amount > LIMITS[limit]:
+        raise BomTooLarge(limit, where)
+
 
 # The column vocabulary, normalised (lower case, letters and digits only). Within a role the
 # order is the PRIORITY when a sheet has several matching columns: "MPN" beats a bare "Part
@@ -218,17 +283,67 @@ def _decode(raw: bytes, name: str) -> tuple[str, str | None]:
                              f"save it as UTF-8 CSV") from error
 
 
-def _csv_rows(text: str, delim: str) -> tuple[list[list[str]], list[int]]:
-    """Records and the 1-based LINE each starts on. A quoted cell may hold a newline, so the
-    record index is not the line a text editor shows; the reader's own line counter is."""
-    reader = csv.reader(io.StringIO(text), delimiter=delim)
+class _Size:
+    """What a table being read has cost so far, bounded as it grows."""
+
+    def __init__(self, name: str):
+        self.name, self.cells, self.text = name, 0, 0
+
+    def row(self, number: int, cells: list[str]) -> bool:
+        """Count a row; whether to keep it. Blank rows past the limit are not kept, because Excel
+        writes a formatted but empty column down to row 1,048,576; a filled one is refused."""
+        self.cells += len(cells)
+        _bound(BomLimit.CELLS, self.cells, self.name)
+        if number <= LIMITS[BomLimit.ROWS]:
+            return True
+        if any(cells) or number > SHEET_ROWS:
+            raise BomTooLarge(BomLimit.ROWS, self.name)
+        return False
+
+    def cell(self, text: str, row_no: int) -> str:
+        _bound(BomLimit.CELL_CHARS, len(text), f"{self.name}: row {row_no}")
+        self.text += len(text)
+        _bound(BomLimit.TEXT_CHARS, self.text, self.name)
+        return text
+
+
+def _csv_rows(text: str, delim: str, name: str) \
+        -> tuple[list[list[str]], list[int], ValueError | None]:
+    """Records, the 1-based LINE each starts on, and what stopped the reading, if anything. A
+    quoted cell may hold a newline, so the record index is not the line a text editor shows; the
+    reader's own line counter is.
+
+    The error is returned, not raised: under the wrong separator a good file can read as one
+    huge cell, and that must not refuse it."""
+    pending = 0                       # characters handed to the reader for the current record
+
+    def feed():
+        nonlocal pending
+        for line in io.StringIO(text):
+            pending += len(line)
+            yield line
+
+    reader = csv.reader(feed(), delimiter=delim)
+    size = _Size(name)
     rows, lines = [], []
-    start = 1
-    for record in reader:
-        rows.append([c.strip() for c in record])
-        lines.append(start)
-        start = reader.line_num + 1
-    return rows, lines
+    start, number = 1, 0
+    try:
+        for record in reader:
+            pending = 0
+            number += 1
+            cells = [size.cell(c.strip(), start) for c in record]
+            if size.row(number, cells):
+                rows.append(cells)
+                lines.append(start)
+            start = reader.line_num + 1
+    except BomTooLarge as error:
+        return rows, lines, error
+    except csv.Error as error:
+        if pending > csv.field_size_limit():
+            return rows, lines, BomTooLarge(BomLimit.CELL_CHARS, f"{name}: line {start}")
+        return rows, lines, ValueError(f"{name}: line {start} is not readable as delimited text "
+                                       f"({error})")
+    return rows, lines, None
 
 
 def _text_rows(raw: bytes, name: str) -> tuple[list[list[str]], list[int], int, str, list[str]]:
@@ -237,61 +352,104 @@ def _text_rows(raw: bytes, name: str) -> tuple[list[list[str]], list[int], int, 
     if not text.strip():
         raise ValueError(f"{name} is empty")
     notes = [note] if note else []
+    read = {label: _csv_rows(text, delim, name) for delim, label in DELIMITERS.items()}
     found = {}
-    for delim, label in DELIMITERS.items():
-        rows, lines = _csv_rows(text, delim)
+    for label, (rows, lines, error) in read.items():
         header = _find_header(rows)
         if header is not None:
-            found[label] = (rows, lines, header)
+            found[label] = (rows, lines, header, error)
     if not found:
         # Nothing in the vocabulary: the table goes to Jev, IF its separator is not a guess —
         # exactly one of them splits the first row into two or more cells.
-        tables = {}
-        for delim, label in DELIMITERS.items():
-            rows, lines = _csv_rows(text, delim)
-            first = _first_wide_row(rows)
-            if first is not None:
-                tables[label] = (rows, lines, None)
-        if len(tables) == 1:
-            (label, (rows, lines, header)), = tables.items()
-            return rows, lines, header, label, notes
-        raise ValueError(
-            f"{name}: no row names the BOM's columns, with tab, semicolon or comma as the "
-            f"separator, and no row has two or more cells for Jev to map. A header needs an "
-            f"MPN or value column. The first rows read: "
-            f"{_shown([[ln] for ln in text.splitlines()])}")
+        tables = {label: (rows, lines, None, error) for label, (rows, lines, error) in read.items()
+                  if _first_wide_row(rows) is not None}
+        if len(tables) != 1:
+            stopped = [error for _, _, error in read.values() if error is not None]
+            if stopped:
+                raise next((e for e in stopped if isinstance(e, BomTooLarge)), stopped[0])
+            raise ValueError(
+                f"{name}: no row names the BOM's columns, with tab, semicolon or comma as the "
+                f"separator, and no row has two or more cells for Jev to map. A header needs an "
+                f"MPN or value column. The first rows read: "
+                f"{_shown([[ln] for ln in text.splitlines()])}")
+        found = tables
     if len(found) > 1:
         raise ValueError(
             f"{name}: the separator is ambiguous — a header is recognisable when the file is "
             f"split on {' and on '.join(found)}. Re-export it with one separator.")
-    (label, (rows, lines, header)), = found.items()
+    (label, (rows, lines, header, error)), = found.items()
+    if error is not None:
+        raise error
     return rows, lines, header, label, notes
 
 
-def _xlsx_rows(path: Path, name: str) -> tuple[list[list[str]], list[int], int, str, list[str]]:
+# What openpyxl and the layers under it raise on a damaged workbook. (lxml's and ElementTree's
+# parse errors are both SyntaxErrors.)
+_BROKEN_WORKBOOK = (zipfile.BadZipFile, zlib.error, KeyError, OSError, EOFError, SyntaxError,
+                    NotImplementedError, RuntimeError, TypeError, AttributeError, IndexError,
+                    ValueError)
+
+
+def _check_workbook(raw: bytes, name: str) -> None:
+    """Bound what a workbook expands to, by decompressing it once in pieces before any of it is
+    parsed. A zip member never yields more than its declared file_size (zipfile stops there)."""
+    with zipfile.ZipFile(io.BytesIO(raw)) as book:
+        members = book.infolist()
+        _bound(BomLimit.EXPANDED_BYTES, sum(m.file_size for m in members), name)
+        tags = 0
+        for member in members:
+            if member.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                raise ValueError(f"{name}: {member.filename[:80]!r} uses a compression no "
+                                 f"spreadsheet program writes")
+            tail = b""
+            with book.open(member) as part:
+                while piece := part.read(1 << 20):
+                    tags += piece.count(b"<")
+                    _bound(BomLimit.XML_TAGS, tags, name)
+                    # OOXML has no document type; one could define entities that expand.
+                    if b"<!DOCTYPE" in tail + piece:
+                        raise ValueError(f"{name}: {member.filename[:80]!r} declares a document "
+                                         f"type, which a workbook never does")
+                    tail = piece[-8:]
+
+
+def _xlsx_rows(raw: bytes, name: str) -> tuple[list[list[str]], list[int], int, str, list[str]]:
     """(rows, row numbers, header index, 'sheet <title>', notes) for a workbook.
 
-    Loaded in full rather than read-only: read-only mode trusts the sheet's declared dimension,
-    which some writers get wrong, and silently truncates to it. A BOM is small.
+    Streamed read-only and counted row by row: the full mode creates every cell of a merged range
+    and fills the sheet out to its last cell, so one stray cell cost gigabytes. Read-only mode
+    trusts the sheet's declared dimension, which some writers get wrong, and would silently
+    truncate to it; reset_dimensions() makes it read what is there. A row ends at its own last
+    cell, so rows differ in length.
     """
     import openpyxl
 
     try:
-        book = openpyxl.load_workbook(path, data_only=True)
-    except (zipfile.BadZipFile, KeyError, OSError) as error:
-        raise ValueError(f"{name} is a zip but not a readable .xlsx workbook: {error}") from error
-    try:
-        with_header, with_data = [], []
-        for sheet in book.worksheets:
-            rows = [[_cell(v) for v in r] for r in sheet.iter_rows(min_row=1, values_only=True)]
-            header = _find_header(rows)
-            if header is not None:
-                with_header.append((sheet.title, rows, header))
-            if _first_wide_row(rows) is not None:
-                with_data.append((sheet.title, rows))
-        titles = [s.title for s in book.worksheets]
-    finally:
-        book.close()
+        _check_workbook(raw, name)
+        book = openpyxl.load_workbook(io.BytesIO(raw), data_only=True, read_only=True)
+        try:
+            size = _Size(name)
+            with_header, with_data = [], []
+            for sheet in book.worksheets:
+                sheet.reset_dimensions()
+                rows: list[list[str]] = []
+                for row_no, values in enumerate(sheet.iter_rows(min_row=1, values_only=True), 1):
+                    cells = [size.cell(_cell(v), row_no) for v in values]
+                    if size.row(row_no, cells):
+                        rows.append(cells)
+                header = _find_header(rows)
+                if header is not None:
+                    with_header.append((sheet.title, rows, header))
+                if _first_wide_row(rows) is not None:
+                    with_data.append((sheet.title, rows))
+            titles = [s.title for s in book.worksheets]
+        finally:
+            book.close()
+    except BomTooLarge:
+        raise
+    except _BROKEN_WORKBOOK as error:
+        raise ValueError(f"{name} is a zip but not a readable .xlsx workbook: "
+                         f"{type(error).__name__}: {str(error)[:300]}") from error
     if not with_header:
         # Nothing in the vocabulary: a workbook with ONE sheet holding data goes to Jev.
         if len(with_data) == 1:
@@ -315,27 +473,30 @@ def _xlsx_rows(path: Path, name: str) -> tuple[list[list[str]], list[int], int, 
 _RANGE = re.compile(r"^([A-Za-z_]+)(\d+)-([A-Za-z_]*)(\d+)$")
 
 
-def expand_designators(cell: str, row_no: int) -> list[str]:
-    """'C1, C2 C5' -> [C1, C2, C5]; 'R1-R4' and 'R1-4' -> [R1, R2, R3, R4]."""
-    text = re.sub(r"\s*[-–—]\s*", "-", cell.strip())
+def expand_designators(cell: str, row_no: int, already: int = 0) -> list[str]:
+    """'C1, C2 C5' -> [C1, C2, C5]; 'R1-R4' and 'R1-4' -> [R1, R2, R3, R4]. `already` is how many
+    references the file has named above this row, for the bound on their total."""
+    # Spaces around a dash go. Split and strip, not a pattern: \s*-\s* is quadratic on spaces.
+    text = "-".join(piece.strip() for piece in re.split(r"[-–—]", cell.strip()))
     refs: list[str] = []
     for token in re.split(r"[,;\s]+", text):
         if not token:
             continue
         m = _RANGE.match(token)
         if m:
+            _bound(BomLimit.DESIGNATOR_CHARS, len(token), f"row {row_no}")
             prefix, lo, prefix2, hi = m.group(1), int(m.group(2)), m.group(3), int(m.group(4))
             if prefix2 and prefix2 != prefix:
                 raise ValueError(f"row {row_no}: the designator range {token!r} spans two "
                                  f"prefixes ({prefix} and {prefix2})")
             if hi < lo:
                 raise ValueError(f"row {row_no}: the designator range {token!r} runs backwards")
-            if hi - lo > 10_000:
-                raise ValueError(f"row {row_no}: the designator range {token!r} names "
-                                 f"{hi - lo + 1} parts")
+            _bound(BomLimit.RANGE_REFS, hi - lo + 1, f"row {row_no}: {token!r}")
+            _bound(BomLimit.TOTAL_REFS, already + len(refs) + hi - lo + 1, f"row {row_no}")
             refs += [f"{prefix}{n}" for n in range(lo, hi + 1)]
         else:
             refs.append(token)
+            _bound(BomLimit.TOTAL_REFS, already + len(refs), f"row {row_no}")
     return refs
 
 
@@ -397,17 +558,23 @@ def read_bom_file(path: Path, name: str) -> dict:
     skipped: {reason: count}, notes, headerRow}. `row` is the 1-based line (text) or row
     (sheet) the BOM line starts on, as an editor or spreadsheet program numbers it.
     """
+    # Read once, one byte past the limit: a file that grows meanwhile is still bounded.
     with path.open("rb") as handle:
-        head = handle.read(8)
+        raw = handle.read(LIMITS[BomLimit.FILE_BYTES] + 1)
+    _bound(BomLimit.FILE_BYTES, len(raw), name)
+    head = raw[:8]
     if head.startswith(OLE_MAGIC):
         raise ValueError(f"{name} is a legacy binary .xls workbook; save it as .xlsx or CSV")
     if head.startswith(ZIP_MAGIC):
-        rows, numbers, header, fmt, notes = _xlsx_rows(path, name)
+        rows, numbers, header, fmt, notes = _xlsx_rows(raw, name)
         fmt = f"xlsx, {fmt}"
     else:
-        rows, numbers, header, delim, notes = _text_rows(path.read_bytes(), name)
+        rows, numbers, header, delim, notes = _text_rows(raw, name)
         fmt = f"delimited text, {delim}-separated"
 
+    first = header if header is not None else _first_wide_row(rows)
+    _bound(BomLimit.COLUMNS, sum(1 for c in rows[first] if c.strip()),
+           f"{name}: row {numbers[first]}")
     decided = "the header was matched to Kelvin's column vocabulary"
     if header is None:
         # No row names a known column. Jev maps the first row with two or more filled cells,
@@ -488,6 +655,12 @@ def read_bom_file(path: Path, name: str) -> dict:
 
     out: list[dict] = []
     skipped: dict[str, int] = {}
+    named = 0                        # references read, a repeated one included
+    text_chars = 0                   # the rows' text, once per reference that will carry it
+    head_cells = [c.strip() for c in head_row]
+    head_roles = _header_roles(head_row)
+    merged_refs: dict[str, set[str]] = {}      # by part: the references on its line
+    merged_notes: dict[str, dict[str, None]] = {}    # by part: its rows' notes, in order
     claimed: dict[str, dict] = {}
     by_part: dict[str, dict] = {}
     merged = 0
@@ -513,8 +686,11 @@ def read_bom_file(path: Path, name: str) -> dict:
         if not any(c.strip() for c in row):
             skipped["blank"] = skipped.get("blank", 0) + 1
             continue
-        if all(c.strip() == head_row[i].strip() for i, c in enumerate(row) if i < len(head_row)) \
-                or (ref_kind == "designator" and _header_roles(row) == _header_roles(head_row)):
+        # The roles are compared only when the vocabulary knows the header's: under a header Jev
+        # mapped it knows none, and every data row "matches" that.
+        cells = [c.strip() for c in row[:len(head_cells)]]
+        if cells + [""] * (len(head_cells) - len(cells)) == head_cells \
+                or (ref_kind == "designator" and head_roles and _header_roles(row) == head_roles):
             skipped["repeated header"] = skipped.get("repeated header", 0) + 1
             continue
         part = part_of(row)
@@ -528,7 +704,10 @@ def read_bom_file(path: Path, name: str) -> dict:
                     f"{name}: row {row_no} carries part data "
                     f"({', '.join(repr(c) for c in row if c.strip())[:160]}) but no designator — "
                     f"a BOM line without one cannot be placed")
-            refs = expand_designators(ref_cell, row_no)
+            refs = expand_designators(ref_cell, row_no, named)
+            named += len(refs)
+            text_chars += len(refs) * sum(len(c) for c in row)
+            _bound(BomLimit.TEXT_CHARS, text_chars, f"{name}: row {row_no}")
             qty = _quantity(get(row, "quantity"), row_no, grouped) if "quantity" in columns else None
             if qty is not None and qty != len(refs):
                 raise ValueError(
@@ -577,15 +756,15 @@ def read_bom_file(path: Path, name: str) -> dict:
             # The same part on another row is one line: every reference and the summed
             # quantity on it, cross-referenced once.
             line = by_part[key]
-            if ref not in line["refs"]:
+            if ref not in merged_refs[key]:
+                merged_refs[key].add(ref)
                 line["refs"].append(ref)
             if line["quantity"] is not None or qty is not None:
                 line["quantity"] = (line["quantity"] or 0) + (qty or 0)
             line["rows"].append(row_no)
             # Merged rows are one line; their notes are joined, none dropped.
-            note = get(row, "note")
-            if note and note not in (line.get("note") or "").split(" · "):
-                line["note"] = " · ".join(filter(None, (line.get("note"), note)))
+            if get(row, "note"):
+                merged_notes[key].setdefault(get(row, "note"))
             merged += 1
             claimed.setdefault(ref, {"row": row_no, "_part": part})
             continue
@@ -593,9 +772,14 @@ def read_bom_file(path: Path, name: str) -> dict:
                 "quantity": qty, "rows": [row_no]}
         if get(row, "note"):
             line["note"] = get(row, "note")
+        merged_refs[key] = {ref}
+        merged_notes[key] = {line["note"]: None} if "note" in line else {}
         by_part[key] = line
         claimed[ref] = {"row": row_no, "_part": part}
         out.append(line)
+    for key, line in by_part.items():
+        if merged_notes[key]:
+            line["note"] = " · ".join(merged_notes[key])
     if not out:
         raise ValueError(f"{name}: the header is row {header_no}, but no row below it names a "
                          f"part")
