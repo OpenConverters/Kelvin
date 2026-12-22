@@ -141,9 +141,7 @@ def client(monkeypatch, data_dir):
     import api
     from starlette.testclient import TestClient
     monkeypatch.setattr(api, "RATE_LIMIT", 0)
-    with TestClient(S.build_app(), base_url="http://127.0.0.1",
-                    raise_server_exceptions=False) as c:
-        yield c
+    return TestClient(S.build_app(), raise_server_exceptions=False)
 
 
 def answered(name, **arguments):
@@ -213,3 +211,112 @@ def test_the_tools_run_in_their_own_kind(monkeypatch):
         call("cross_reference", family="mosfet", mpn="X")
     assert S.reason_of(caught.value, S.kelvin) is Reason.NOT_READY
     assert call("list_families")
+
+
+# --- (3) one status per reason, always JSON, no server paths -----------------------------------
+
+SECRET = "/cache/kelvin-secret/dir"
+
+
+def test_every_reason_has_a_status_and_every_error_status_a_code():
+    import api
+    import errors
+    assert set(errors.HTTP_STATUS) == set(Reason) == set(errors.PAGE_HTTP_STATUS)
+    assert set(errors.HTTP_STATUS.values()) <= set(api._CODES)
+    assert {r for r in Reason if errors.HTTP_STATUS[r] == 503} == {
+        Reason.NOT_READY, Reason.DATA_ERROR, Reason.INDEX_UNAVAILABLE, Reason.WORKER_ERROR,
+        Reason.STORAGE_ERROR, Reason.CONFIGURATION}
+    assert errors.HTTP_STATUS[Reason.WORKER_TIMEOUT] == 504
+
+
+@pytest.mark.parametrize("error, status, code, retry", [
+    (KelvinError(Reason.NOT_READY, "busy, retry"), 503, "unavailable", True),
+    (KelvinRuntimeError(Reason.WORKER_ERROR, f"ENOENT {SECRET}"), 503, "unavailable", True),
+    (KelvinRuntimeError(Reason.WORKER_TIMEOUT, "stopped"), 504, "timeout", True),
+    (KelvinError(Reason.CONFIGURATION, f"{SECRET} is not a directory"), 503, "unavailable", False),
+    (S.kelvin.DataError(f"cannot open {SECRET}"), 503, "unavailable", False),
+    (S.kelvin.InvalidOptions("no such option"), 400, "bad_request", False),
+    (KelvinError(Reason.NOT_FOUND, "no such part"), 404, "not_found", False),
+    (OSError(f"{SECRET}: gone"), 500, "internal_error", False),
+    (ZeroDivisionError(), 500, "internal_error", False),
+])
+def test_an_api_failure_has_its_own_status_and_never_a_path(client, monkeypatch, error, status,
+                                                            code, retry):
+    def fails(*_args):
+        raise error
+
+    monkeypatch.setattr(S, "part_details", fails)
+    response = client.get("/api/v1/part/mosfet/X")
+    assert response.status_code == status and set(response.json()) == {"error"}
+    assert set(response.json()["error"]) == {"code", "message"}
+    assert response.json()["error"]["code"] == code and response.json()["error"]["message"]
+    assert SECRET not in response.text
+    assert ("retry-after" in response.headers) is retry
+    monkeypatch.setattr(S, "_part_lookup", fails)
+    page = client.get("/part/mosfet/X")
+    assert page.status_code == status and page.json()["error"] and SECRET not in page.text
+
+
+def test_what_no_route_catches_is_json_too(client, monkeypatch, data_dir):
+    monkeypatch.setenv("KELVIN_TAS_DATA_DIR", SECRET)
+    for path in ("/api/v1/families", "/sitemap.xml"):
+        monkeypatch.setattr(S, "_data_version", lambda: S._data_version_compute())
+        monkeypatch.setenv("KELVIN_SITEMAP_DIR", str(data_dir))
+        (data_dir / "build.json").write_text("{}")
+        response = client.get(path)
+        assert response.status_code == 503 and response.json()["error"], path
+        assert SECRET not in response.text
+    assert set(client.get("/api/v1/families").json()["error"]) == {"code", "message"}
+
+
+def test_the_public_mcp_does_not_name_its_directories(monkeypatch):
+    import asyncio
+    from mcp.server.fastmcp.exceptions import ToolError
+    monkeypatch.setenv("KELVIN_TAS_DATA_DIR", SECRET)
+    monkeypatch.setattr(S, "_engine", None)
+    S._instrument_calls()
+
+    def message():
+        with pytest.raises(ToolError) as caught:
+            asyncio.run(S.mcp._tool_manager.call_tool("describe_family", {"family": "mosfet"}))
+        assert S.reason_of(caught.value, S.kelvin) is Reason.CONFIGURATION
+        return str(caught.value)
+
+    assert SECRET in message()                       # a local server tells its owner
+    monkeypatch.setattr(S, "PUBLIC_MODE", True)
+    assert SECRET not in message()
+
+
+def test_bad_numbers_and_bodies_are_refused_before_the_engine(client, monkeypatch):
+    def never(*_args):
+        raise AssertionError("reached the engine")
+
+    monkeypatch.setattr(S, "_browse", never)
+    monkeypatch.setattr(S, "recommend_parts", never)
+    monkeypatch.setattr(S, "_xref", never)
+    huge = "9" * 30
+    good = {"requirements": {}}
+    for response in [
+        client.get("/api/v1/search/mosfet", params={"offset": huge}),
+        client.get("/api/v1/search/mosfet", params={"limit": "9" * 5000}),
+        client.get("/api/v1/search/mosfet", params={"limit": "x"}),
+        client.get("/api/v1/search/mosfet", params={"filters": "[" * 20_000}),
+        client.get("/api/v1/crossref/mosfet/X", params={"max_results": huge}),
+        client.post("/api/v1/select/mosfet", content=b'{"requirements": {}, "max_results": 1e999}'),
+        client.post("/api/v1/select/mosfet", json={**good, "max_results": 2.5}),
+        client.post("/api/v1/select/mosfet", json={**good, "max_results": True}),
+        client.post("/api/v1/select/mosfet", json={**good, "options": [1]}),
+        client.post("/api/v1/select/mosfet", json={**good, "options": "x"}),
+        client.post("/api/v1/select/mosfet", json=[1]),
+        client.get("/part/mosfet", params={"page": "x"}),
+    ]:
+        assert response.status_code == 400, response.text
+    assert reason(S.search_parts, "mosfet", offset=10**30) is Reason.INVALID_VALUE
+
+
+def test_a_null_options_is_no_options(client, monkeypatch):
+    seen = []
+    monkeypatch.setattr(S, "recommend_parts", lambda *a: seen.append(a) or answered("x"))
+    assert client.post("/api/v1/select/mosfet",
+                       json={"requirements": {}, "options": None}).status_code == 200
+    assert seen == [("mosfet", {}, None, 12, False)]

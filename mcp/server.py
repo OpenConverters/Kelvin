@@ -83,7 +83,10 @@ from mcp.server.transport_security import (            # noqa: E402
 from mcp.types import CallToolResult, TextContent, ToolAnnotations   # noqa: E402
 
 import aliases as _aliases                              # noqa: E402
-from errors import KelvinError, KelvinRuntimeError, Reason, reason_of   # noqa: E402
+from errors import (                                    # noqa: E402
+    HTTP_STATUS, PAGE_HTTP_STATUS, RETRY_AFTER, KelvinError, KelvinRuntimeError, Reason,
+    public_message, reason_of,
+)
 
 # --- what each family holds -------------------------------------------------
 # Kelvin's own family list comes from the engine (kelvin.family_names()); this is
@@ -417,6 +420,12 @@ def _instrument_calls() -> None:
                 raise ToolError(_explain_arguments(name, cause)) from cause
             if isinstance(error, KelvinError) and error.reason is Reason.UNKNOWN_TOOL:
                 raise ToolError(str(error)) from error
+            if PUBLIC_MODE and HTTP_STATUS[reason] >= 500:
+                # The operator reads the whole error in the log; an outside caller must not be
+                # shown this server's paths.
+                log_fault(error, reason)
+                raise ToolError(f"Error executing tool {name}: "
+                                f"{public_message(cause or error, reason)}") from error
             raise
         if recording:
             _usage_record(name, arguments, True, result, time.monotonic() - started)
@@ -427,6 +436,32 @@ def _instrument_calls() -> None:
 
 
 from starlette.responses import JSONResponse   # noqa: E402
+
+
+def log_fault(error: BaseException, reason: Reason) -> None:
+    """A failure of the server, not of the request: said in full on stderr, because the caller
+    gets errors.public_message."""
+    if HTTP_STATUS[reason] >= 500:
+        print(f"kelvin: {reason.value}: {type(error).__name__}: {error}", file=sys.stderr)
+
+
+def page_error(error: Exception) -> JSONResponse:
+    """The answer of a page route for any exception; api.failure is the API's."""
+    reason = reason_of(error, kelvin)
+    log_fault(error, reason)
+    body = {"error": public_message(error, reason)}
+    if isinstance(error, _sitemaps.PartIndexError):
+        body["reason"] = error.problem.value
+    retry = RETRY_AFTER.get(reason)
+    return JSONResponse(body, status_code=PAGE_HTTP_STATUS[reason],
+                        headers={"Retry-After": str(retry)} if retry else None)
+
+
+async def _uncaught(request, error: Exception) -> JSONResponse:
+    """What no route caught. JSON like every other error, never starlette's plain-text 500."""
+    if request.url.path.startswith("/api/"):
+        return _api.failure(sys.modules[__name__], error)
+    return page_error(error)
 
 
 # --- how many calls of each kind run at once --------------------------------------------------
@@ -622,10 +657,8 @@ async def part_page(request):
     try:
         key, row, record, others = await POOL_LIGHT.run(
             _part_lookup, request.path_params["family"], mpn, manufacturer)
-    except ValueError as error:                       # unknown family
-        return JSONResponse({"error": str(error)}, status_code=404)
-    except _sitemaps.PartIndexError as error:         # not built, or built from other data
-        return JSONResponse({"error": str(error), "reason": error.problem.value}, status_code=503)
+    except Exception as error:                        # noqa: BLE001 — every failure is answered
+        return page_error(error)
     if row is None:
         return JSONResponse({"error": f"no {key} with MPN {mpn!r}"}, status_code=404)
     base = "https://" + (_public_host or "kelvin.openconverters.com")
@@ -707,8 +740,8 @@ async def family_index(request):
         key = _family(request.path_params["family"])
         page = await POOL_ENGINE.run(
             _browse, key, {"limit": INDEX_PAGE_SIZE, "offset": (page_no - 1) * INDEX_PAGE_SIZE})
-    except ValueError as error:
-        return JSONResponse({"error": str(error)}, status_code=404)
+    except Exception as error:                        # noqa: BLE001 — every failure is answered
+        return page_error(error)
     rows = page.get("rows") or []
     if not rows:
         return JSONResponse({"error": f"{key} has no page {page_no}"}, status_code=404)
@@ -2024,6 +2057,8 @@ def search_parts(family: str, filters: dict | None = None, sort: dict | None = N
     key = _family_noted(family, notes)
     filters = _checked_filters(key, filters, notes)
     sort = _checked_sort(key, sort, notes)
+    if int(offset) >= 2**31:                         # more than the engine's integers hold
+        raise KelvinError(Reason.INVALID_VALUE, f"offset is too large ({key} has fewer parts)")
     query: dict = {"limit": max(0, min(int(limit), 200)), "offset": max(0, int(offset))}
     if PUBLIC_MODE and query["offset"] + query["limit"] > PUBLIC_MAX_WINDOW:
         raise KelvinError(
@@ -3642,8 +3677,11 @@ class _Jobs:
     @staticmethod
     def _failed(job: _Job, error: Exception) -> None:
         job.digest = job.result = None
-        job.error = f"{type(error).__name__}: {error}"
-        job.reason = reason_of(error, kelvin).value
+        reason = reason_of(error, kelvin)
+        log_fault(error, reason)
+        job.error = (public_message(error, reason) if PUBLIC_MODE
+                     else f"{type(error).__name__}: {error}")
+        job.reason = reason.value
         job.finished_at = _now()
         job.state = "failed"
 
@@ -4277,6 +4315,7 @@ def build_app():
     _instrument_calls()
     assert_widgets_resolve()
     app = mcp.streamable_http_app()
+    app.add_exception_handler(Exception, _uncaught)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],          # tighten to your host origins in production

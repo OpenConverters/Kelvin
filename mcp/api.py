@@ -24,11 +24,13 @@ import time
 
 from starlette.responses import JSONResponse
 
-from errors import Reason
+from errors import HTTP_STATUS, RETRY_AFTER, KelvinError, Reason, public_message
 
-# The reasons an API caller sees as 404: the thing asked about is not there (a part, a selection
-# that nothing satisfies, a cross-reference model for the family). Every other refusal is a 400.
-_NOT_FOUND_REASONS = frozenset({Reason.NOT_FOUND, Reason.NO_CANDIDATES, Reason.NOT_SUPPORTED})
+# The `code` of an error answer, by its HTTP status (which errors.HTTP_STATUS gives).
+_CODES = {400: "bad_request", 404: "not_found", 413: "too_large", 500: "internal_error",
+          503: "unavailable", 504: "timeout"}
+
+INT_MAX = 2**31 - 1          # what the engine's integers hold
 
 API_VERSION = "v1"
 _PREFIX = f"/api/{API_VERSION}"
@@ -69,6 +71,43 @@ def _limited(request) -> float | None:
     return None
 
 
+def whole_number(name: str, value) -> int:
+    """A caller's integer, or INVALID_VALUE: 3.7, true, NaN and 10**400 are refused, not cut."""
+    try:
+        number = int(value)
+        exact = isinstance(value, str) or number == value
+    except (TypeError, ValueError, OverflowError):
+        exact = False
+    if not exact or isinstance(value, bool) or abs(number) > INT_MAX:
+        raise KelvinError(Reason.INVALID_VALUE,
+                          f"{name} must be a whole number between -{INT_MAX} and {INT_MAX}")
+    return number
+
+
+def json_text(name: str, text: str | bytes):
+    try:
+        return json.loads(text)
+    except (ValueError, RecursionError):
+        raise KelvinError(Reason.INVALID_VALUE, f"{name} must be JSON") from None
+
+
+def json_object(name: str, value) -> dict | None:
+    if value is not None and not isinstance(value, dict):
+        raise KelvinError(Reason.INVALID_VALUE, f"{name} must be a JSON object")
+    return value
+
+
+def failure(S, error: Exception) -> JSONResponse:
+    """The answer for any exception: its status, code and message from its Reason."""
+    reason = S.reason_of(error, S.kelvin)
+    S.log_fault(error, reason)
+    status = HTTP_STATUS[reason]
+    retry = RETRY_AFTER.get(reason)
+    return JSONResponse({"error": {"code": _CODES[status], "message": public_message(error, reason)}},
+                        status_code=status,
+                        headers={"Retry-After": str(retry)} if retry else None)
+
+
 def register(mcp, S) -> None:
     """Add the /api/v1 routes to `mcp`. `S` is the server module (engine, tools, helpers)."""
 
@@ -99,25 +138,19 @@ def register(mcp, S) -> None:
         started = time.monotonic()
         try:
             result = await pool.run(call)
-        except S.kelvin.InvalidOptions as exc:        # the engine's own verdict on a bad request body
-            S._telemetry("api_" + route, family, {"channel": "api", "ok": False}, _PREFIX + "/" + route)
-            return error(400, "bad_request", str(exc))
-        except ValueError as exc:                     # unknown family/field, no match, bad input
-            # The status follows the error's Reason (set where it was raised), never its text.
-            reason = S.reason_of(exc, S.kelvin)
+            payload = public(dict(result.structuredContent or {}))
+            payload.setdefault("family", family)
+            answer = JSONResponse({"dataVersion": S._data_version(), **payload},
+                                  headers={"Cache-Control": "public, max-age=300"})
+        except Exception as error:                    # noqa: BLE001 — every failure is answered
             S._telemetry("api_" + route, family,
-                         {"channel": "api", "ok": False, "reason": reason.value},
-                         _PREFIX + "/" + route)
-            found_nothing = reason in _NOT_FOUND_REASONS
-            return error(404 if found_nothing else 400,
-                         "not_found" if found_nothing else "bad_request", str(exc))
-        payload = public(dict(result.structuredContent or {}))
-        payload.setdefault("family", family)
+                         {"channel": "api", "ok": False,
+                          "reason": S.reason_of(error, S.kelvin).value}, _PREFIX + "/" + route)
+            return failure(S, error)
         S._telemetry("api_" + route, payload.get("family"),
                      {"channel": "api", "ok": True, "seconds": round(time.monotonic() - started, 3)},
                      _PREFIX + "/" + route)
-        return JSONResponse({"dataVersion": S._data_version(), **payload},
-                            headers={"Cache-Control": "public, max-age=300"})
+        return answer
 
     @mcp.custom_route(f"{_PREFIX}/families", methods=["GET"])
     async def api_families(request):
@@ -131,7 +164,8 @@ def register(mcp, S) -> None:
     async def api_part(request):
         q = request.query_params
         fam, mpn = request.path_params["family"], request.path_params["mpn"]
-        return await run(request, "part", fam, S.POOL_ENGINE, lambda: S.part_details(fam, mpn, q.get("manufacturer"), True))
+        return await run(request, "part", fam, S.POOL_ENGINE,
+                         lambda: S.part_details(fam, mpn, q.get("manufacturer"), True))
 
     @mcp.custom_route(_PREFIX + "/crossref/{family}/{mpn:path}", methods=["GET"])
     async def api_crossref(request):
@@ -139,41 +173,35 @@ def register(mcp, S) -> None:
         fam, mpn = request.path_params["family"], request.path_params["mpn"]
         targets = [t for t in (q.get("target_manufacturers") or "").split(",") if t.strip()]
         same_type = (q.get("same_type", "true").lower() not in ("0", "false", "no"))
-        try:
-            limit = int(q.get("max_results", "12"))
-        except ValueError:
-            return error(400, "bad_request", "max_results must be an integer")
-        return await run(request, "crossref", fam, S.POOL_XREF, lambda: S.cross_reference(fam, mpn, q.get("manufacturer"), targets or None,
-                                      same_type, limit))
+        return await run(request, "crossref", fam, S.POOL_XREF, lambda: S.cross_reference(
+            fam, mpn, q.get("manufacturer"), targets or None, same_type,
+            whole_number("max_results", q.get("max_results", "12"))))
 
     @mcp.custom_route(_PREFIX + "/select/{family}", methods=["POST"])
     async def api_select(request):
         fam = request.path_params["family"]
-        try:
-            body = await request.json()
-        except ValueError:
-            return error(400, "bad_request", "the body must be JSON")
-        if not isinstance(body, dict) or not isinstance(body.get("requirements"), dict):
-            return error(400, "bad_request", "the body must be {\"requirements\": {...}}")
-        try:
-            limit = int(body.get("max_results", 12))
-        except (TypeError, ValueError):
-            return error(400, "bad_request", "max_results must be an integer")
-        return await run(request, "select", fam, S.POOL_ENGINE, lambda: S.recommend_parts(fam, body["requirements"], body.get("options"), limit,
-                                      False))
+        raw = await request.body()
+
+        def select():
+            body = json_object("the body", json_text("the body", raw))
+            if not body or not isinstance(body.get("requirements"), dict):
+                raise KelvinError(Reason.INVALID_VALUE, "the body must be {\"requirements\": {...}}")
+            return S.recommend_parts(fam, body["requirements"],
+                                     json_object("options", body.get("options")),
+                                     whole_number("max_results", body.get("max_results", 12)), False)
+
+        return await run(request, "select", fam, S.POOL_ENGINE, select)
 
     @mcp.custom_route(_PREFIX + "/search/{family}", methods=["GET"])
     async def api_search(request):
         q = request.query_params
         fam = request.path_params["family"]
-        try:
-            filters = json.loads(q["filters"]) if q.get("filters") else None
-            sort = json.loads(q["sort"]) if q.get("sort") else None
-            limit, offset = int(q.get("limit", "25")), int(q.get("offset", "0"))
-        except ValueError:
-            return error(400, "bad_request", "filters and sort must be JSON; limit and offset integers")
         facets = q.get("with_facets", "false").lower() in ("1", "true", "yes")
-        return await run(request, "search", fam, S.POOL_ENGINE, lambda: S.search_parts(fam, filters, sort, limit, offset, facets))
+        return await run(request, "search", fam, S.POOL_ENGINE, lambda: S.search_parts(
+            fam, json_text("filters", q["filters"]) if q.get("filters") else None,
+            json_text("sort", q["sort"]) if q.get("sort") else None,
+            whole_number("limit", q.get("limit", "25")),
+            whole_number("offset", q.get("offset", "0")), facets))
 
     @mcp.custom_route(f"{_PREFIX}/quality", methods=["GET"])
     async def api_quality(request):
@@ -202,7 +230,7 @@ def openapi(server_url: str) -> dict:
           "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Result"}}}}
     err = {"description": "Error", "content": {"application/json": {
         "schema": {"$ref": "#/components/schemas/Error"}}}}
-    responses = {"200": ok, "400": err, "404": err, "429": err}
+    responses = {"200": ok, **{s: err for s in ("400", "404", "429", "500", "503", "504")}}
     return {
         "openapi": "3.1.0",
         "info": {"title": "Kelvin API", "version": API_VERSION,

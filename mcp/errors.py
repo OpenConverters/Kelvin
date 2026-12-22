@@ -65,6 +65,58 @@ class KelvinRuntimeError(RuntimeError):
         self.reason = Reason(reason)
 
 
+# The HTTP status of each reason, for every route (api.py, the pages, any uncaught error).
+HTTP_STATUS: dict[Reason, int] = {
+    Reason.UNKNOWN_TOOL: 404,
+    Reason.MISSING_ARGUMENT: 400,
+    Reason.INVALID_ARGUMENT: 400,
+    Reason.UNKNOWN_FAMILY: 400,
+    Reason.UNKNOWN_FIELD: 400,
+    Reason.INVALID_VALUE: 400,
+    Reason.UNKNOWN_MANUFACTURER: 400,
+    Reason.NOT_FOUND: 404,
+    Reason.AMBIGUOUS: 400,
+    Reason.NOT_SUPPORTED: 404,
+    Reason.NO_CANDIDATES: 404,
+    Reason.PUBLIC_LIMIT: 400,
+    Reason.NOT_READY: 503,
+    Reason.BOM_UNREADABLE: 400,
+    Reason.BOM_TOO_LARGE: 413,
+    Reason.JOB_FAILED: 500,
+    Reason.ENGINE_REJECTED: 400,
+    Reason.DATA_ERROR: 503,
+    Reason.INDEX_UNAVAILABLE: 503,
+    Reason.WORKER_ERROR: 503,
+    Reason.WORKER_TIMEOUT: 504,
+    Reason.STORAGE_ERROR: 503,
+    Reason.CONFIGURATION: 503,
+    Reason.UNCLASSIFIED: 500,
+}
+# On a page the family is part of the path, so an unknown one is a page that does not exist.
+PAGE_HTTP_STATUS = {**HTTP_STATUS, Reason.UNKNOWN_FAMILY: 404}
+
+# Seconds, where the same request can succeed later without anybody changing anything.
+RETRY_AFTER: dict[Reason, int] = {Reason.NOT_READY: 5, Reason.WORKER_ERROR: 5,
+                                  Reason.WORKER_TIMEOUT: 30}
+
+# What an outside caller is told where the error itself may name files of this server.
+_FAULT_TEXT: dict[Reason, str] = {
+    Reason.DATA_ERROR: "Kelvin could not read its catalogue; this is a fault on the server.",
+    Reason.INDEX_UNAVAILABLE: "the index of part numbers is not available for this catalogue; this "
+                              "is a fault on the server.",
+    Reason.WORKER_ERROR: "the cross-reference worker failed; retry in a few seconds.",
+    Reason.STORAGE_ERROR: "Kelvin could not store or read a result on its disk; this is a fault on "
+                          "the server.",
+    Reason.CONFIGURATION: "the server is not set up correctly; this is a fault on the server.",
+    Reason.UNCLASSIFIED: "internal error; this is a fault on the server.",
+}
+
+
+def public_message(error: BaseException, reason: Reason) -> str:
+    """The error's own message, or a fixed one for the faults whose message may hold a path."""
+    return _FAULT_TEXT.get(reason) or str(error)
+
+
 def reason_of(error: BaseException, engine=None) -> Reason:
     """The reason code of a failed call. `engine` is the PyKelvin module (its exception classes
     classify what the engine raised)."""
