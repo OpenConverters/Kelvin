@@ -74,13 +74,29 @@ def dig(obj, path):
     return cur
 
 
+def dig_all(obj, path):
+    """Every value the path reaches ([] fans out over an array). [None] when it reaches none,
+    so an absent field is still tested once ('exists': false, '!=')."""
+    level = [obj]
+    for part in path.split("."):
+        nxt = []
+        for cur in level:
+            if part == "[]":
+                nxt += [el for el in cur if el is not None] if isinstance(cur, list) else []
+            elif isinstance(cur, dict) and cur.get(part) is not None:
+                nxt.append(cur[part])
+        level = nxt
+    return level or [None]
+
+
 def match(rec, conds):
+    """[] means ANY element. Testing only the first one counted a record as clean whenever its
+    bad element came second, and a zero population is what closes a ticket (ABT #3946)."""
     for c in conds:
-        val = dig(rec, c["path"])
         op = OPS.get(c.get("op", "=="))
         if op is None:
             raise ValueError(f"unknown op {c.get('op')!r}")
-        if not op(val, c.get("value")):
+        if not any(op(val, c.get("value")) for val in dig_all(rec, c["path"])):
             return False
     return True
 
@@ -94,18 +110,22 @@ def run(query, limit=10, data_dir=TAS):
         raise SystemExit("query has no conditions — refusing to match every record")
     hits, n, samples = 0, 0, []
     with path.open(encoding="utf-8") as fh:
-        for line in fh:
+        for lineno, line in enumerate(fh, 1):
             if not line.strip():
                 continue
             n += 1
+            # A line that does not parse is a record nobody tested. Skipping it let a git-LFS
+            # pointer file (three lines, no JSON) report "population 0" (ABT #3946).
             try:
                 rec = json.loads(line)
-            except json.JSONDecodeError:
-                continue
+            except json.JSONDecodeError as e:
+                raise ValueError(f"{path}:{lineno} is not JSON ({e}); population unknown") from e
             if match(rec, conds):
                 hits += 1
                 if len(samples) < limit:
                     samples.append(_ref(rec))
+    if not n:
+        raise ValueError(f"{path} holds no records; population unknown")
     return {"file": query["file"], "scanned": n, "population": hits,
             "samples": samples}
 
