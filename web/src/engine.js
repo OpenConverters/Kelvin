@@ -12,7 +12,25 @@ const _pending = new Map()
 
 function worker() {
   if (!_worker) {
-    _worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' })
+    const w = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' })
+    _worker = w
+    // A worker script that does not load answers no call at all. Reject what is waiting and drop
+    // the worker with everything it held, so the next call starts a fresh one.
+    const failed = (ev) => {
+      ev.preventDefault?.()
+      if (_worker !== w) return
+      w.terminate()
+      _worker = null
+      _fmtPromise = null
+      _shards.clear()
+      _curves.clear()
+      const waiting = [..._pending.values()]
+      _pending.clear()
+      const error = new Error(`Kelvin engine worker failed${ev.message ? `: ${ev.message}` : ' to load'}`)
+      for (const p of waiting) p.reject(error)
+    }
+    _worker.onerror = failed
+    _worker.onmessageerror = failed
     _worker.onmessage = (ev) => {
       const { id, ok, result, error } = ev.data
       const p = _pending.get(id)
@@ -57,6 +75,9 @@ export function manifest() {
       if (!m?.families) throw new Error('Kelvin manifest malformed (no families)')
       return m
     })()
+    // A failed request is retryable, not cached: kept, it would fail every family until a reload.
+    const mine = _manifestPromise
+    mine.catch(() => { if (_manifestPromise === mine) _manifestPromise = null })
   }
   return _manifestPromise
 }
@@ -82,7 +103,11 @@ function emitShard(family, phase, kind = 'base') {
 // cannot drift from the C++ constant.
 let _fmtPromise = null
 function shardFormatVersion() {
-  if (!_fmtPromise) _fmtPromise = call('shard_format_version')
+  if (!_fmtPromise) {
+    const mine = call('shard_format_version')
+    _fmtPromise = mine
+    mine.catch(() => { if (_fmtPromise === mine) _fmtPromise = null })
+  }
   return _fmtPromise
 }
 
@@ -137,7 +162,7 @@ async function fetchShardBytes(family, buildId, { skipCache = false, file = `${f
 export function ensureShard(family) {
   if (!_shards.has(family)) {
     emitShard(family, 'loading')
-    _shards.set(family, (async () => {
+    const mine = (async () => {
       const entry = await manifestEntry(family)
       // The URL promises a buildId; nothing until now checked that the BYTES
       // are that build. The shard's own header check is self-consistency — an
@@ -173,10 +198,11 @@ export function ensureShard(family) {
       emitShard(family, 'loaded')
       return meta
     })().catch((e) => {
-      _shards.delete(family) // a failed load is retryable, not cached
+      if (_shards.get(family) === mine) _shards.delete(family) // a failed load is retryable, not cached
       emitShard(family, 'error')
       throw e
-    }))
+    })
+    _shards.set(family, mine)
   }
   return _shards.get(family)
 }
@@ -196,7 +222,7 @@ const _curves = new Map() // family -> Promise<meta>
 
 export function ensureCurves(family) {
   if (!_curves.has(family)) {
-    _curves.set(family, (async () => {
+    const mine = (async () => {
       await ensureShard(family)
       const entry = await manifestEntry(family)
       if (!entry.curves) return null // a family without curves (resistor, timing, ...)
@@ -226,9 +252,10 @@ export function ensureCurves(family) {
         throw e
       }
     })().catch((e) => {
-      _curves.delete(family) // a failed load is retryable, not cached
+      if (_curves.get(family) === mine) _curves.delete(family) // a failed load is retryable, not cached
       throw e
-    }))
+    })
+    _curves.set(family, mine)
   }
   return _curves.get(family)
 }

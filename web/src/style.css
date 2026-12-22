@@ -114,7 +114,7 @@ button.primary {
   font-weight: 500;
 }
 button.primary:hover:not(:disabled) { background: var(--k-hi); color: #05121e; }
-button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible {
+th:focus-visible, tr:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible {
   outline: 2px solid var(--k);
   outline-offset: 1px;
 }

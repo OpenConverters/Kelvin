@@ -17,18 +17,22 @@ export const store = reactive({
   drawer: null, // {family, mpn, manufacturer, srcOffset, srcLength}
 })
 
-export function isPinned(mpn) {
-  return store.pins.some((p) => p.mpn === mpn)
+// A part is its family, maker and part number: two makers use the same number for different parts.
+export const pinKey = (family, part) => JSON.stringify([family, part?.manufacturer ?? null, part?.mpn])
+const samePart = (family, part) => (p) => pinKey(p.family, p) === pinKey(family, part)
+
+export function isPinned(family, part) {
+  return store.pins.some(samePart(family, part))
 }
 
-export function pinColor(mpn) {
-  return store.pins.find((p) => p.mpn === mpn)?.color ?? null
+export function pinColor(family, part) {
+  return store.pins.find(samePart(family, part))?.color ?? null
 }
 
 // Pins live within ONE family at a time (curves are only comparable within a family).
 export function togglePin(family, part) {
   store.pinNote = ''
-  const i = store.pins.findIndex((p) => p.mpn === part.mpn)
+  const i = store.pins.findIndex(samePart(family, part))
   if (i >= 0) {
     store.pins.splice(i, 1)
     trackEvent('unpin', { target: part.mpn, family, manufacturer: part.manufacturer })

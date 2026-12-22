@@ -4,11 +4,16 @@
 // "Exception: " protocol is handled by the caller (engine.js).
 
 let enginePromise = null
+let attempts = 0
 
 function engine() {
   if (!enginePromise) {
-    enginePromise = import(/* @vite-ignore */ new URL('kelvin.js', self.location.origin + '/').href)
-      .then((m) => m.default())
+    // A failed load is retryable, not cached. The browser's module map may keep the failure of a
+    // URL, so a retry asks for a new one.
+    const url = new URL('kelvin.js', self.location.origin + '/')
+    if (attempts++) url.searchParams.set('retry', attempts)
+    enginePromise = import(/* @vite-ignore */ url.href).then((m) => m.default())
+    enginePromise.catch(() => { enginePromise = null })
   }
   return enginePromise
 }

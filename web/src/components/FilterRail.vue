@@ -2,7 +2,7 @@
 // Left filter rail: unit-aware min/max inputs per numeric spec + faceted value
 // lists with live counts (zero-count values grey out, never vanish) + MPN search.
 import { computed, reactive, ref, watch } from 'vue'
-import { parseSI, si } from '../units.js'
+import { parseQuantity, parseProblem, si } from '../units.js'
 import { SIZE_FILTERS, filterColumn } from '../families.js'
 
 const props = defineProps({
@@ -21,24 +21,26 @@ watch(
 )
 
 function commitNum(f, side, raw) {
-  let v = parseSI(raw)
+  const col = filterColumn(props.family, f)
+  const { value } = parseQuantity(raw, col?.unit ?? '')
   // scaled display columns (tol %, ppm): the user types display units, the shard
   // stores the raw fraction — divide back before filtering
-  const col = filterColumn(props.family, f)
-  if (v != null && !Number.isNaN(v) && col?.scale) v = v / col.scale
+  const v = value != null && col?.scale ? value / col.scale : value
   const next = JSON.parse(JSON.stringify(props.modelValue))
   next.num[f] = next.num[f] ?? {}
+  // a refused limit is not applied (the rail says so) and does not leave the previous one in force
   if (v == null) delete next.num[f][side]
-  else if (!Number.isNaN(v)) next.num[f][side] = v
+  else next.num[f][side] = v
   if (next.num[f] && Object.keys(next.num[f]).length === 0) delete next.num[f]
   emit('update:modelValue', next)
 }
 
-function invalid(f, side) {
-  const raw = text[`${f}.${side}`]
-  if (raw == null || raw.trim() === '') return false
-  return Number.isNaN(parseSI(raw))
+// The message for a limit that was not applied, or null.
+function problem(col, side) {
+  const raw = text[`${col.f}.${side}`]
+  return parseProblem(`${col.label} ${side}`, raw, col.unit, parseQuantity(raw, col.unit ?? '').status)
 }
+const problems = (col) => ['min', 'max'].map((side) => problem(col, side)).filter(Boolean)
 
 function toggleFacet(field, value) {
   const next = JSON.parse(JSON.stringify(props.modelValue))
@@ -101,7 +103,7 @@ const sizeFields = SIZE_FILTERS
       <div class="minmax">
         <input
           v-model="text[`${c.f}.min`]"
-          :class="{ bad: invalid(c.f, 'min') }"
+          :class="{ bad: problem(c, 'min') }"
           placeholder="min"
           @change="commitNum(c.f, 'min', text[`${c.f}.min`])"
           @keyup.enter="commitNum(c.f, 'min', text[`${c.f}.min`])"
@@ -109,12 +111,13 @@ const sizeFields = SIZE_FILTERS
         <span class="dash">–</span>
         <input
           v-model="text[`${c.f}.max`]"
-          :class="{ bad: invalid(c.f, 'max') }"
+          :class="{ bad: problem(c, 'max') }"
           placeholder="max"
           @change="commitNum(c.f, 'max', text[`${c.f}.max`])"
           @keyup.enter="commitNum(c.f, 'max', text[`${c.f}.max`])"
         />
       </div>
+      <span v-for="p in problems(c)" :key="p" class="hint refused" role="alert">{{ p }}: not applied</span>
       <span class="hint mono">{{ rangeHint(c.f) }}</span>
     </div>
 
@@ -124,7 +127,7 @@ const sizeFields = SIZE_FILTERS
       <div class="minmax">
         <input
           v-model="text[`${c.f}.min`]"
-          :class="{ bad: invalid(c.f, 'min') }"
+          :class="{ bad: problem(c, 'min') }"
           placeholder="min"
           @change="commitNum(c.f, 'min', text[`${c.f}.min`])"
           @keyup.enter="commitNum(c.f, 'min', text[`${c.f}.min`])"
@@ -132,12 +135,13 @@ const sizeFields = SIZE_FILTERS
         <span class="dash">–</span>
         <input
           v-model="text[`${c.f}.max`]"
-          :class="{ bad: invalid(c.f, 'max') }"
+          :class="{ bad: problem(c, 'max') }"
           placeholder="max"
           @change="commitNum(c.f, 'max', text[`${c.f}.max`])"
           @keyup.enter="commitNum(c.f, 'max', text[`${c.f}.max`])"
         />
       </div>
+      <span v-for="p in problems(c)" :key="p" class="hint refused" role="alert">{{ p }}: not applied</span>
       <span class="hint mono">{{ rangeHint(c.f) }}</span>
     </div>
 
@@ -194,4 +198,5 @@ const sizeFields = SIZE_FILTERS
 .facet .count { color: var(--ink-dim); font-size: calc(10px + var(--fs-bump, 0px)); }
 .facet input[type='checkbox'] { accent-color: var(--k); }
 .more { margin-top: 4px; font-size: calc(10px + var(--fs-bump, 0px)); padding: 2px 8px; }
+.refused { color: var(--fault); }
 </style>

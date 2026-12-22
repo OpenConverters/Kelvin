@@ -1,3 +1,5 @@
+import { si } from './units.js'
+
 // Extract chartable curves + spec-sheet rows from a full TAS NDJSON record.
 //
 // Known curve carriers (from the TAS catalogs):
@@ -34,15 +36,19 @@ export function datasheetInfo(record) {
 
 const num = (x) => (typeof x === 'number' && Number.isFinite(x) ? x : null)
 
-// dimensionWithTolerance-or-scalar -> display scalar (nominal → mid → max → min)
-export function dimScalar(v) {
-  if (typeof v === 'number') return v
-  if (v && typeof v === 'object') {
-    if (num(v.nominal) != null) return v.nominal
-    if (num(v.minimum) != null && num(v.maximum) != null) return (v.minimum + v.maximum) / 2
-    if (num(v.maximum) != null) return v.maximum
-    if (num(v.minimum) != null) return v.minimum
-  }
+// Which figure of a dimensionWithTolerance a displayed number is.
+export const Bound = Object.freeze({ NOMINAL: 'nominal', MIDPOINT: 'midpoint', MAXIMUM: 'maximum', MINIMUM: 'minimum' })
+const BOUND_LABEL = {
+  [Bound.NOMINAL]: 'nom', [Bound.MIDPOINT]: 'mid', [Bound.MAXIMUM]: 'max', [Bound.MINIMUM]: 'min',
+}
+
+// dimensionWithTolerance -> {value, bound} to display (nominal → mid → max → min), or null
+export function dimValue(v) {
+  if (!v || typeof v !== 'object') return null
+  if (num(v.nominal) != null) return { value: v.nominal, bound: Bound.NOMINAL }
+  if (num(v.minimum) != null && num(v.maximum) != null) return { value: (v.minimum + v.maximum) / 2, bound: Bound.MIDPOINT }
+  if (num(v.maximum) != null) return { value: v.maximum, bound: Bound.MAXIMUM }
+  if (num(v.minimum) != null) return { value: v.minimum, bound: Bound.MINIMUM }
   return null
 }
 
@@ -218,8 +224,8 @@ export function specRows(record) {
     else if (typeof v === 'string' && v && v.length < 120) rows.push({ group, key, value: v })
     else if (typeof v === 'boolean') rows.push({ group, key, value: v ? 'yes' : 'no' })
     else if (v && typeof v === 'object' && !Array.isArray(v)) {
-      const s = dimScalar(v)
-      if (s != null) rows.push({ group, key, value: s, dim: v })
+      const d = dimValue(v)
+      if (d) rows.push({ group, key, value: d.value, bound: d.bound, dim: v })
     }
   }
   const sweep = (group, block) => {
@@ -233,4 +239,43 @@ export function specRows(record) {
   sweep('thermal', ds.thermal)
   sweep('mechanical', ds.mechanical)
   return rows
+}
+
+function fmtNumber(x, unit, digits) {
+  return x === 0 || (Math.abs(x) >= 1e-15 && Math.abs(x) < 1e15) ? si(x, unit, digits) : String(x)
+}
+
+// One spec row as text. A figure taken from a toleranced value says which one it is: a datasheet
+// maximum must not read as nominal.
+export function fmtSpec(row, { digits = 4, unit = unitFor(row.key) } = {}) {
+  if (typeof row.value !== 'number') return String(row.value)
+  const text = fmtNumber(row.value, unit, digits)
+  return row.dim ? `${text} (${BOUND_LABEL[row.bound]})` : text
+}
+
+// ── side-by-side comparison of one spec across parts ─────────────────────────
+// Raw figures decide "differs", never their rounded text. Twelve significant digits keep unit
+// conversion noise (0.1 + 0.2) from counting as a difference.
+const figure = (x) => (num(x) == null ? null : Number(x.toPrecision(12)))
+function rawKey(row) {
+  if (typeof row.value !== 'number') return `t:${row.value}`
+  const d = row.dim
+  return d ? `d:${figure(d.nominal)}|${figure(d.minimum)}|${figure(d.maximum)}` : `n:${figure(row.value)}`
+}
+function rangeText(row, digits) {
+  if (!row.dim) return fmtSpec(row, { digits, unit: '' })
+  return ['nominal', 'minimum', 'maximum'].filter((k) => num(row.dim[k]) != null)
+    .map((k) => `${BOUND_LABEL[k]} ${fmtNumber(row.dim[k], '', digits)}`).join(', ')
+}
+
+// `rows`: the spec row of each part, null where a part does not state it. Returns {texts, diff}.
+// Parts that differ get texts that differ: more digits first, then every stated bound.
+export function compareSpec(rows) {
+  const stated = rows.filter(Boolean)
+  const distinct = (xs) => new Set(xs).size
+  const want = distinct(stated.map(rawKey))
+  const styles = [4, 6, 9, 12].map((digits) => (r) => fmtSpec(r, { digits, unit: '' }))
+  styles.push((r) => rangeText(r, 4), (r) => rangeText(r, 12))
+  const style = styles.find((f) => distinct(stated.map(f)) >= want) ?? styles.at(-1)
+  return { texts: rows.map((r) => (r ? style(r) : null)), diff: want > 1 }
 }

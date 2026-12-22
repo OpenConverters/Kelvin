@@ -3,37 +3,43 @@
 // carries) + a side-by-side spec table with differing rows highlighted. Each part
 // keeps its pin color everywhere — table, legend, traces.
 import { computed, ref, watchEffect } from 'vue'
-import { store, record, clearPins } from '../store.js'
-import { extractCurves, specRows } from '../curves.js'
+import { store, record, clearPins, pinKey } from '../store.js'
+import { extractCurves, specRows, compareSpec } from '../curves.js'
 import { familyByKey } from '../families.js'
-import { si } from '../units.js'
 import CurveChart from '../components/CurveChart.vue'
 
 const loaded = ref([]) // [{pin, record, curves, specs}]
 const errs = ref([])
 const loading = ref(false)
 
+let loadToken = 0 // a set of records that arrives after the pins changed is dropped
 watchEffect(async () => {
+  const token = ++loadToken
   const pins = [...store.pins]
   loaded.value = []
   errs.value = []
+  loading.value = pins.length > 0
   if (!pins.length) return
-  loading.value = true
+  const failed = []
   const out = await Promise.all(pins.map(async (pin) => {
     try {
       const rec = await record(pin.family, pin.srcOffset, pin.srcLength)
       return { pin, record: rec, curves: extractCurves(rec), specs: specRows(rec) }
     } catch (e) {
-      errs.value.push(`${pin.mpn}: ${e.message}`)
+      failed.push(`${pin.mpn}: ${e.message}`)
       return null
     }
   }))
+  if (token !== loadToken) return
+  errs.value = failed
   loaded.value = out.filter(Boolean)
   loading.value = false
 })
 
 // merge: one overlay chart per curve (key,title) present on ≥1 part; a part
 // contributes its first series of that curve (multi-temperature curves note it).
+const partName = (pin) => (loaded.value.filter((x) => x.pin.mpn === pin.mpn).length > 1
+  ? `${pin.mpn} · ${pin.manufacturer}` : pin.mpn)
 const overlays = computed(() => {
   const byKey = new Map()
   for (const item of loaded.value) {
@@ -43,8 +49,8 @@ const overlays = computed(() => {
       const src = c.series[0]
       if (!src) continue
       const name = c.series.length > 1 && src.name
-        ? `${item.pin.mpn} (${src.name})`
-        : item.pin.mpn
+        ? `${partName(item.pin)} (${src.name})`
+        : partName(item.pin)
       byKey.get(k).series.push({ name, points: src.points, color: item.pin.color })
     }
   }
@@ -59,13 +65,9 @@ const specTable = computed(() => {
   }
   const rows = []
   for (const { group, key } of keys.values()) {
-    const values = loaded.value.map((item) => {
-      const r = item.specs.find((s) => s.group === group && s.key === key)
-      if (!r) return null
-      return typeof r.value === 'number' ? si(r.value, '', 4) : String(r.value)
-    })
-    const present = values.filter((v) => v != null)
-    rows.push({ group, key, values, diff: new Set(present).size > 1 })
+    const { texts, diff } = compareSpec(loaded.value.map((item) =>
+      item.specs.find((s) => s.group === group && s.key === key) ?? null))
+    rows.push({ group, key, values: texts, diff })
   }
   return rows
 })
@@ -117,7 +119,7 @@ const familyLabel = computed(() =>
             <thead>
               <tr>
                 <th>spec</th>
-                <th v-for="item in loaded" :key="item.pin.mpn">
+                <th v-for="item in loaded" :key="pinKey(item.pin.family, item.pin)">
                   <i class="dot" :style="{ background: item.pin.color }" />
                   <span class="mono">{{ item.pin.mpn }}</span>
                   <span class="mfr">{{ item.pin.manufacturer }}</span>

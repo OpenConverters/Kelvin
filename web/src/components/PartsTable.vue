@@ -30,6 +30,20 @@ function cell(row, col) {
   return col.plain ? `${Math.round(scaled * 100) / 100}${col.unit ? ` ${col.unit}` : ''}` : si(scaled, col.unit)
 }
 
+// Headers and rows answer the keyboard as they do the mouse: Tab reaches them, Enter or Space acts.
+function sortKeys(f) {
+  const on = props.sort.field === f
+  return {
+    tabindex: 0,
+    'aria-sort': !on ? 'none' : props.sort.dir === 'asc' ? 'ascending' : 'descending',
+    onKeydown: (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return
+      e.preventDefault()
+      clickSort(f)
+    },
+  }
+}
+
 function sortClass(f) {
   return props.sort.field === f ? `sorted-${props.sort.dir}` : ''
 }
@@ -41,11 +55,11 @@ function sortClass(f) {
       <thead>
         <tr>
           <th class="pin-col" aria-label="pin"></th>
-          <th class="sortable" :class="sortClass('mpn')" @click="clickSort('mpn')">MPN</th>
-          <th class="sortable" :class="sortClass('manufacturer')" @click="clickSort('manufacturer')">Manufacturer</th>
+          <th class="sortable" :class="sortClass('mpn')" v-bind="sortKeys('mpn')" @click="clickSort('mpn')">MPN</th>
+          <th class="sortable" :class="sortClass('manufacturer')" v-bind="sortKeys('manufacturer')" @click="clickSort('manufacturer')">Manufacturer</th>
           <th
             v-for="c in family.columns" :key="c.f"
-            class="num sortable" :class="sortClass(c.f)"
+            class="num sortable" :class="sortClass(c.f)" v-bind="sortKeys(c.f)"
             @click="clickSort(c.f)"
           >{{ c.label }}</th>
         </tr>
@@ -54,15 +68,18 @@ function sortClass(f) {
         <tr
           v-for="row in rows"
           :key="row.lineno"
-          :class="{ pinned: isPinned(row.mpn) }"
+          :class="{ pinned: isPinned(family.key, row) }"
+          tabindex="0"
           @click="emit('open', row)"
+          @keydown.enter.self="emit('open', row)"
+          @keydown.space.self.prevent="emit('open', row)"
         >
           <td class="pin-col" @click.stop="emit('pin', row)">
             <button
               class="pin-btn"
               type="button"
-              :title="isPinned(row.mpn) ? 'unpin from compare' : 'pin to compare'"
-              :style="isPinned(row.mpn) ? { color: pinColor(row.mpn), borderColor: pinColor(row.mpn) } : {}"
+              :title="isPinned(family.key, row) ? 'unpin from compare' : 'pin to compare'"
+              :style="isPinned(family.key, row) ? { color: pinColor(family.key, row), borderColor: pinColor(family.key, row) } : {}"
             >◉</button>
           </td>
           <td class="mono mpn">{{ row.mpn }}</td>

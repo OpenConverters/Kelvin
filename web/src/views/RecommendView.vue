@@ -5,7 +5,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { browse, select } from '../engine.js'
 import { FAMILIES, familyByKey, MARGIN_LABELS } from '../families.js'
-import { parseSI, si } from '../units.js'
+import { parseQuantity, parseProblem, Parse, si } from '../units.js'
 import { store, togglePin, isPinned, pinColor } from '../store.js'
 import { trackEvent } from '../telemetry.js'
 import MarginMeter from '../components/MarginMeter.vue'
@@ -45,8 +45,17 @@ const result = ref(null)
 const errorMsg = ref('')
 const busy = ref(false)
 const ran = ref(false)
+const submitted = ref(false) // "Find parts" was pressed: from here on the form says what is missing
 
-watch(() => fam.value.key, () => { result.value = null; errorMsg.value = ''; ran.value = false })
+let runToken = 0 // bumped on a family change: a run that ends after it is dropped
+watch(() => fam.value.key, () => {
+  runToken++
+  busy.value = false
+  result.value = null
+  errorMsg.value = ''
+  ran.value = false
+  submitted.value = false
+})
 
 // select options come from the live shard facets, not hardcoded lists
 const topologies = ref([])
@@ -57,6 +66,7 @@ watch(() => fam.value.key, async (k) => {
   if (!wantsTopo && !facetFields.length) return
   try {
     const r = await browse(k, { withFacets: true, limit: 0 })
+    if (fam.value.key !== k) return
     if (wantsTopo) topologies.value = r.facets.topologies.values.map(([v]) => v)
     for (const ff of facetFields) {
       facetOptions[ff.facet] = r.facets[ff.facet].values.map(([v]) => v)
@@ -74,13 +84,17 @@ function applies(x) {
 const visibleFields = computed(() => (fam.value.recommend.fields ?? []).filter(applies))
 const visibleFacetFields = computed(() => (fam.value.recommend.facetFields ?? []).filter(applies))
 
+// {status, value} of a field; run() only starts when no status is a problem, so nothing typed is
+// ever left out of a search without a word.
 function parsedField(field) {
-  const raw = form().text[field.key]
-  if (raw == null || String(raw).trim() === '') return null
-  const v = parseSI(raw)
-  if (v == null || Number.isNaN(v)) return NaN
-  return field.scale ? v * field.scale : v
+  const p = parseQuantity(form().text[field.key], field.unit ?? '')
+  return p.status === Parse.OK && field.scale ? { ...p, value: p.value * field.scale } : p
 }
+const fieldValue = (field) => parsedField(field).value // null when empty or refused
+const CONTEXT_FIELDS = [
+  { key: 'inputVoltage', label: 'Input voltage', unit: 'V' },
+  { key: 'switchingFrequency', label: 'Switching frequency', unit: 'Hz' },
+]
 
 // The operating-point loss inputs the user filled in (blank = not given, never defaulted).
 // A lossPoint with a modeField shows (and sends) only the fields of the chosen mode.
@@ -97,10 +111,8 @@ function lossPointFields() {
 function lossPointValues() {
   const out = {}
   for (const field of lossPointFields()) {
-    const raw = form().loss[field.key]
-    if (raw == null || String(raw).trim() === '') continue
-    const v = parseSI(raw)
-    out[field.key] = v == null ? NaN : v
+    const p = parseQuantity(form().loss[field.key], field.unit ?? '')
+    if (p.status === Parse.OK) out[field.key] = p.value
   }
   return out
 }
@@ -111,19 +123,25 @@ const formErrors = computed(() => {
   for (const ff of f.recommend.facetFields ?? []) {
     if (ff.required && !form().facet[ff.key]) errs.push(`${ff.label} is required`)
   }
+  const refused = (field, text) => {
+    const why = parseProblem(field.label, text, field.unit, parseQuantity(text, field.unit ?? '').status)
+    if (why) errs.push(why)
+    return !!why
+  }
   for (const field of visibleFields.value) {
-    const v = parsedField(field)
-    if (Number.isNaN(v)) errs.push(`${field.label}: can't parse "${form().text[field.key]}"`)
-    else if (v == null && field.required) errs.push(`${field.label} is required`)
-    else if (v != null && field.pairWith && parsedField(visibleFields.value.find((x) => x.key === field.pairWith)) == null) {
+    const v = fieldValue(field)
+    if (refused(field, form().text[field.key])) continue
+    if (v == null && field.required) errs.push(`${field.label} is required`)
+    else if (v != null && field.pairWith && fieldValue(visibleFields.value.find((x) => x.key === field.pairWith)) == null) {
       errs.push(`${field.label} needs ${visibleFields.value.find((x) => x.key === field.pairWith).label} too`)
     }
   }
+  for (const opt of f.recommend.options ?? []) refused(opt, form().text[opt.key])
   if (f.recommend.lossPoint) {
     const lp = lossPointValues()
-    for (const [k, v] of Object.entries(lp)) {
-      if (Number.isNaN(v)) errs.push(`${k}: can't parse "${form().loss[k]}"`)
-    }
+    const unread = lossPointFields().filter((x) => refused(x, form().loss[x.key]))
+    // an unreadable field is reported as such, not also as missing
+    for (const x of unread) lp[x.key] = NaN
     const given = Object.keys(lp).length
     const mf = f.recommend.lossPoint.modeField
     if (given && mf && !lossPointMode()) errs.push(`Operating-point loss needs the ${mf.label.toLowerCase()}`)
@@ -148,34 +166,42 @@ const formErrors = computed(() => {
     }
   }
   if (f.recommend.priceQuantity && form().priceQuantity !== '') {
-    const q = parseSI(form().priceQuantity)
-    if (q == null || Number.isNaN(q) || !(q > 0)) errs.push('Price quantity must be a positive number')
+    const q = parseQuantity(form().priceQuantity).value
+    if (q == null || !(q > 0)) errs.push('Price quantity must be a positive number')
   }
   if (f.recommend.contextRequired) {
     if (!form().topology) errs.push('Topology is required')
-    if (Number.isNaN(parseSI(form().inputVoltage)) || parseSI(form().inputVoltage) == null) errs.push('Input voltage is required')
-    if (Number.isNaN(parseSI(form().switchingFrequency)) || parseSI(form().switchingFrequency) == null) errs.push('Switching frequency is required')
+    for (const c of CONTEXT_FIELDS) {
+      if (!refused(c, form()[c.key]) && parseQuantity(form()[c.key], c.unit).status === Parse.EMPTY) {
+        errs.push(`${c.label} is required`)
+      }
+    }
   }
   return errs
 })
 
+function submit() {
+  submitted.value = true
+  if (!formErrors.value.length) run()
+}
+
 async function run() {
+  const token = ++runToken
   const f = fam.value
   const st = form()
   const req = {}
   const options = { maxCandidates: Number(st.maxCandidates) || 25 }
 
   for (const field of visibleFields.value) {
-    const v = parsedField(field)
-    if (v == null || Number.isNaN(v)) continue
+    const v = fieldValue(field)
+    if (v == null) continue
     if (field.dimArray) req[field.dimArray] = [{ nominal: v }]
     else if (field.dim) req[field.key] = { nominal: v }
     else req[field.key] = v
   }
   for (const opt of f.recommend.options ?? []) {
-    const raw = st.text[opt.key]
-    const v = parseSI(raw)
-    if (v != null && !Number.isNaN(v)) options[opt.key] = v
+    const v = fieldValue(opt)
+    if (v != null) options[opt.key] = v
   }
   if (f.recommend.roleToggle && st.role) req[f.recommend.roleToggle.key] = f.recommend.roleToggle.value
   for (const ff of visibleFacetFields.value) {
@@ -185,8 +211,7 @@ async function run() {
   if (st.tiebreaker) options.tiebreaker = st.tiebreaker
   if (f.recommend.contextRequired) {
     options.topology = st.topology
-    options.inputVoltage = parseSI(st.inputVoltage)
-    options.switchingFrequency = parseSI(st.switchingFrequency)
+    for (const c of CONTEXT_FIELDS) options[c.key] = parseQuantity(st[c.key], c.unit).value
   }
   if (f.recommend.lossPoint) {
     const lp = lossPointValues()
@@ -196,7 +221,7 @@ async function run() {
       if (mf && lossPointMode()) options.lossOperatingPoint[mf.key] = lossPointMode()
     }
   }
-  if (f.recommend.priceQuantity && st.priceQuantity !== '') options.priceQuantity = parseSI(st.priceQuantity)
+  if (f.recommend.priceQuantity && st.priceQuantity !== '') options.priceQuantity = parseQuantity(st.priceQuantity).value
   if (st.diversity) options.maxManufacturerFraction = 0.2
   if (st.allowlist.length) options.manufacturerAllowlist = st.allowlist
 
@@ -211,18 +236,21 @@ async function run() {
     allowlist: st.allowlist.length || undefined,
   })
   try {
-    result.value = await select(fam.value.key, req, options)
+    const r = await select(f.key, req, options)
+    if (token !== runToken) return
+    result.value = r
     trackEvent('recommend_result', {
-      target: fam.value.key,
+      target: f.key,
       candidates: result.value?.candidates?.length ?? 0,
       error: result.value?.error || undefined,
     })
   } catch (e) {
+    if (token !== runToken) return
     result.value = null
     errorMsg.value = e.message
     trackEvent('recommend_error', { target: fam.value.key, message: (e.message || '').slice(0, 120) })
   } finally {
-    busy.value = false
+    if (token === runToken) busy.value = false
   }
 }
 
@@ -512,11 +540,11 @@ function priceCell(c) {
           </select>
         </label>
 
-        <ul v-if="ran && formErrors.length" class="form-errs">
+        <ul v-if="submitted && formErrors.length" class="form-errs" role="alert">
           <li v-for="e in formErrors" :key="e">{{ e }}</li>
         </ul>
 
-        <button class="primary run" type="button" :disabled="busy" @click="formErrors.length ? null : run()">
+        <button class="primary run" type="button" :disabled="busy" @click="submit">
           {{ busy ? 'balancing…' : 'Find parts' }}
         </button>
 
@@ -573,65 +601,65 @@ function priceCell(c) {
             <thead>
               <tr>
                 <th />
-                <th v-for="c in compareCands" :key="c.mpn">{{ c.mpn }}<br><span class="dim">{{ c.manufacturer }}</span></th>
+                <th v-for="c in compareCands" :key="`${c.manufacturer}|${c.mpn}`">{{ c.mpn }}<br><span class="dim">{{ c.manufacturer }}</span></th>
               </tr>
             </thead>
             <tbody>
               <tr v-if="!RATINGS && fam.key !== 'capacitor'">
                 <th>{{ ratingsRow.label }}</th>
-                <td v-for="c in compareCands" :key="c.mpn">{{ ratingsRow.keys.map(([k, u]) => si(c.ratings?.[k], u)).join(' / ') }}</td>
+                <td v-for="c in compareCands" :key="`${c.manufacturer}|${c.mpn}`">{{ ratingsRow.keys.map(([k, u]) => si(c.ratings?.[k], u)).join(' / ') }}</td>
               </tr>
               <tr v-if="fam.key === 'capacitor'">
                 <th>C / V rated</th>
-                <td v-for="c in compareCands" :key="c.mpn" :title="[c.ratings?.technology, c.ratings?.dielectric].filter(Boolean).join(' ')">{{ si(c.ratings?.capacitance, 'F') }} / {{ si(c.ratings?.voltage, 'V') }}</td>
+                <td v-for="c in compareCands" :key="`${c.manufacturer}|${c.mpn}`" :title="[c.ratings?.technology, c.ratings?.dielectric].filter(Boolean).join(' ')">{{ si(c.ratings?.capacitance, 'F') }} / {{ si(c.ratings?.voltage, 'V') }}</td>
               </tr>
               <template v-if="RATINGS">
                 <tr v-for="[k, label, unit] in RATINGS" :key="'r-' + k">
                   <th>{{ label }}</th>
-                  <td v-for="c in compareCands" :key="c.mpn">{{ c.ratings?.[k] == null ? 'not stated' : si(c.ratings[k], unit) }}</td>
+                  <td v-for="c in compareCands" :key="`${c.manufacturer}|${c.mpn}`">{{ c.ratings?.[k] == null ? 'not stated' : si(c.ratings[k], unit) }}</td>
                 </tr>
               </template>
               <tr>
                 <th>Over-rated</th>
-                <td v-for="c in compareCands" :key="c.mpn" :title="(c.overRating?.notes ?? []).join('; ')" :class="{ warnc: c.overRating?.axes?.length }">
+                <td v-for="c in compareCands" :key="`${c.manufacturer}|${c.mpn}`" :title="(c.overRating?.notes ?? []).join('; ')" :class="{ warnc: c.overRating?.axes?.length }">
                   {{ c.overRating?.axes?.length ? c.overRating.axes.join(', ') : 'no' }}
                 </td>
               </tr>
               <template v-if="compareCands.some((c) => c.loss)">
                 <tr v-for="[k, label, unit] in DERIVED" :key="'d-' + k">
                   <th>{{ label }}</th>
-                  <td v-for="c in compareCands" :key="c.mpn">{{ c.loss?.[k] == null ? '—' : si(c.loss[k], unit) }}</td>
+                  <td v-for="c in compareCands" :key="`${c.manufacturer}|${c.mpn}`">{{ c.loss?.[k] == null ? '—' : si(c.loss[k], unit) }}</td>
                 </tr>
                 <tr v-for="[k, label] in CHECKS" :key="'c-' + k">
                   <th>{{ label }}</th>
-                  <td v-for="c in compareCands" :key="c.mpn" :title="statusCheckCell(c, k).title" :class="{ warnc: statusCheckCell(c, k).unverified }">{{ statusCheckCell(c, k).text }}</td>
+                  <td v-for="c in compareCands" :key="`${c.manufacturer}|${c.mpn}`" :title="statusCheckCell(c, k).title" :class="{ warnc: statusCheckCell(c, k).unverified }">{{ statusCheckCell(c, k).text }}</td>
                 </tr>
                 <tr v-for="[k, label] in lossTerms.filter(([t]) => compareCands.some((c) => c.loss?.terms?.[t]))" :key="k">
                   <th>{{ label }}</th>
-                  <td v-for="c in compareCands" :key="c.mpn" :title="termCell(c, k).title" :class="{ warnc: termCell(c, k).unverified }">{{ termCell(c, k).text }}</td>
+                  <td v-for="c in compareCands" :key="`${c.manufacturer}|${c.mpn}`" :title="termCell(c, k).title" :class="{ warnc: termCell(c, k).unverified }">{{ termCell(c, k).text }}</td>
                 </tr>
                 <tr class="total">
                   <th>Total loss</th>
-                  <td v-for="c in compareCands" :key="c.mpn" :title="totalCell(c).title" :class="{ warnc: totalCell(c).unverified }">{{ totalCell(c).text }}</td>
+                  <td v-for="c in compareCands" :key="`${c.manufacturer}|${c.mpn}`" :title="totalCell(c).title" :class="{ warnc: totalCell(c).unverified }">{{ totalCell(c).text }}</td>
                 </tr>
                 <template v-if="compareCands.some((c) => c.loss?.checks)">
                   <tr v-for="[k, uk, unit, label] in CAP_CHECKS.filter(([t]) => compareCands.some((c) => c.loss?.checks?.[t]))" :key="k">
                     <th>{{ label }}</th>
-                    <td v-for="c in compareCands" :key="c.mpn" :title="checkCell(c, k, uk, unit).title" :class="{ warnc: checkCell(c, k, uk, unit).unverified }">{{ checkCell(c, k, uk, unit).text }}</td>
+                    <td v-for="c in compareCands" :key="`${c.manufacturer}|${c.mpn}`" :title="checkCell(c, k, uk, unit).title" :class="{ warnc: checkCell(c, k, uk, unit).unverified }">{{ checkCell(c, k, uk, unit).text }}</td>
                   </tr>
                 </template>
               </template>
               <tr>
                 <th>Board area</th>
-                <td v-for="c in compareCands" :key="c.mpn" :title="areaCell(c).title" :class="{ warnc: areaCell(c).unverified }">{{ areaCell(c).text }}</td>
+                <td v-for="c in compareCands" :key="`${c.manufacturer}|${c.mpn}`" :title="areaCell(c).title" :class="{ warnc: areaCell(c).unverified }">{{ areaCell(c).text }}</td>
               </tr>
               <tr v-if="fam.recommend.lossPoint?.volume || compareCands.some((c) => c.volume)">
                 <th>Volume</th>
-                <td v-for="c in compareCands" :key="c.mpn" :title="volumeCell(c).title" :class="{ warnc: volumeCell(c).unverified }">{{ volumeCell(c).text }}</td>
+                <td v-for="c in compareCands" :key="`${c.manufacturer}|${c.mpn}`" :title="volumeCell(c).title" :class="{ warnc: volumeCell(c).unverified }">{{ volumeCell(c).text }}</td>
               </tr>
               <tr>
                 <th>Price<template v-if="compareCands[0]?.price?.quantity"> @ {{ compareCands[0].price.quantity }}</template></th>
-                <td v-for="c in compareCands" :key="c.mpn" :title="priceCell(c).title" :class="{ warnc: priceCell(c).unverified }">{{ priceCell(c).text }}</td>
+                <td v-for="c in compareCands" :key="`${c.manufacturer}|${c.mpn}`" :title="priceCell(c).title" :class="{ warnc: priceCell(c).unverified }">{{ priceCell(c).text }}</td>
               </tr>
             </tbody>
           </table>
@@ -643,21 +671,21 @@ function priceCell(c) {
             <thead>
               <tr>
                 <th />
-                <th v-for="c in compareCands" :key="c.mpn">{{ c.mpn }}<br><span class="dim">{{ c.manufacturer }}</span></th>
+                <th v-for="c in compareCands" :key="`${c.manufacturer}|${c.mpn}`">{{ c.mpn }}<br><span class="dim">{{ c.manufacturer }}</span></th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="k in checkKeys" :key="'sc-' + k">
                 <th>{{ k }}</th>
-                <td v-for="c in compareCands" :key="c.mpn" :title="specCheckCell(c, k).title" :class="{ warnc: specCheckCell(c, k).unverified }">{{ specCheckCell(c, k).text }}</td>
+                <td v-for="c in compareCands" :key="`${c.manufacturer}|${c.mpn}`" :title="specCheckCell(c, k).title" :class="{ warnc: specCheckCell(c, k).unverified }">{{ specCheckCell(c, k).text }}</td>
               </tr>
               <tr>
                 <th>Board area</th>
-                <td v-for="c in compareCands" :key="c.mpn" :title="areaCell(c).title" :class="{ warnc: areaCell(c).unverified }">{{ areaCell(c).text }}</td>
+                <td v-for="c in compareCands" :key="`${c.manufacturer}|${c.mpn}`" :title="areaCell(c).title" :class="{ warnc: areaCell(c).unverified }">{{ areaCell(c).text }}</td>
               </tr>
               <tr class="total">
                 <th>UNVERIFIED items</th>
-                <td v-for="c in compareCands" :key="c.mpn" :title="(c.unverified ?? []).join(', ')">{{ c.sortKey?.unverifiedItems ?? '—' }}</td>
+                <td v-for="c in compareCands" :key="`${c.manufacturer}|${c.mpn}`" :title="(c.unverified ?? []).join(', ')">{{ c.sortKey?.unverifiedItems ?? '—' }}</td>
               </tr>
             </tbody>
           </table>
@@ -665,7 +693,7 @@ function priceCell(c) {
         </div>
 
         <ol class="cand-list">
-          <li v-for="(c, i) in candidates" :key="c.mpn" class="cand">
+          <li v-for="(c, i) in candidates" :key="`${c.manufacturer}|${c.mpn}`" class="cand">
             <header class="cand-head">
               <span class="rank mono">{{ String(i + 1).padStart(2, '0') }}</span>
               <button class="mpn-link mono" type="button" @click="openPart(c)">{{ c.mpn }}</button>
@@ -681,7 +709,7 @@ function priceCell(c) {
               <button
                 class="pin"
                 type="button"
-                :style="isPinned(c.mpn) ? { color: pinColor(c.mpn), borderColor: pinColor(c.mpn) } : {}"
+                :style="isPinned(fam.key, c) ? { color: pinColor(fam.key, c), borderColor: pinColor(fam.key, c) } : {}"
                 @click="togglePin(fam.key, c)"
               >◉</button>
             </header>

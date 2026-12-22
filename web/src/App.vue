@@ -5,7 +5,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { loadEngine, manifest, ensureShard, shardEvents } from './engine.js'
 import { FAMILIES } from './families.js'
-import { store, syncUrl, restoreFromUrl, bindHashNavigation, clearPins } from './store.js'
+import { store, syncUrl, restoreFromUrl, bindHashNavigation, clearPins, pinKey } from './store.js'
 import CatalogView from './views/CatalogView.vue'
 import RecommendView from './views/RecommendView.vue'
 import CrossRefView from './views/CrossRefView.vue'
@@ -47,11 +47,19 @@ const railLabel = computed(() => {
   return `${shardState.loaded.size}/${FAMILIES.length} shards loaded`
 })
 
-onMounted(async () => {
+onMounted(() => {
   const familyKeys = FAMILIES.map((f) => f.key)
   restoreFromUrl(familyKeys)
   bindHashNavigation(familyKeys)
   syncUrl()
+  start()
+})
+
+// A failed boot (engine or manifest request) shows as FAULT and is tried again, so one dropped
+// request does not need a page reload.
+const RETRY_MS = [2000, 5000, 15000, 30000]
+let failures = 0
+async function start() {
   try {
     await loadEngine()
     boot.phase = 'engine'
@@ -65,14 +73,16 @@ onMounted(async () => {
     buildTag.value = String(anyBuild).slice(0, 8)
     boot.phase = 'ready'
     boot.detail = ''
+    boot.error = ''
     // pre-cool the active family — but not on the home page, which is built from a
     // few-KB build-time summary and must not pull a multi-MB shard nobody asked for
-    if (store.view !== 'home' && !onStatsHome()) ensureShard(store.family)
+    if (store.view !== 'home' && !onStatsHome()) ensureShard(store.family).catch(() => {})
   } catch (e) {
     boot.error = e.message
     boot.detail = ''
+    setTimeout(start, RETRY_MS[Math.min(failures++, RETRY_MS.length - 1)])
   }
-})
+}
 
 // leaving home for a data view: start cooling that family's shard right away
 // the all-families stats overview is built from the same build-time summary as home
@@ -163,7 +173,7 @@ const VIEWS = [
     <!-- compare tray -->
     <div v-if="store.pins.length && store.view !== 'compare'" class="tray panel">
       <span class="tray-label section-label">compare tray</span>
-      <span v-for="p in store.pins" :key="p.mpn" class="chip on tray-chip">
+      <span v-for="p in store.pins" :key="pinKey(p.family, p)" class="chip on tray-chip">
         <i class="dot" :style="{ background: p.color }" />{{ p.mpn }}
       </span>
       <span v-if="store.pinNote" class="tray-note">{{ store.pinNote }}</span>

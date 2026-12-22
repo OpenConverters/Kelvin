@@ -75,6 +75,9 @@ watch([filters, sort, page, () => store.family], () => {
   debounce = setTimeout(run, 150)
 }, { deep: true, immediate: true })
 
+// the boot retry succeeded: a query that failed meanwhile is asked again
+watch(() => props.counts, () => { if (error.value) run() })
+
 watch([filters, sort], () => { page.value = 0 }, { deep: true })
 
 // applied-filter chips

@@ -3,7 +3,7 @@
 // chartable curve the datasheet carries, the flattened spec sheet, and provenance.
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { record, store, togglePin, isPinned, pinColor } from '../store.js'
-import { extractCurves, specRows, familyNode, unitFor } from '../curves.js'
+import { extractCurves, specRows, familyNode, fmtSpec } from '../curves.js'
 import { familyByKey } from '../families.js'
 import { si } from '../units.js'
 import { trackEvent } from '../telemetry.js'
@@ -16,18 +16,22 @@ const loading = ref(false)
 const part = computed(() => store.drawer)
 const fam = computed(() => familyByKey(part.value?.family))
 
+let openToken = 0 // a record that arrives after another part was opened is dropped
 watch(part, async (p) => {
+  const token = ++openToken
   rec.value = null
   err.value = ''
+  loading.value = false
   if (!p) return
   trackEvent('drawer_open', { target: p.mpn, family: p.family, manufacturer: p.manufacturer })
   loading.value = true
   try {
-    rec.value = await record(p.family, p.srcOffset, p.srcLength)
+    const r = await record(p.family, p.srcOffset, p.srcLength)
+    if (token === openToken) rec.value = r
   } catch (e) {
-    err.value = e.message
+    if (token === openToken) err.value = e.message
   } finally {
-    loading.value = false
+    if (token === openToken) loading.value = false
   }
 }, { immediate: true })
 
@@ -56,16 +60,6 @@ const headline = computed(() => {
     }))
 })
 
-function fmtSpec(row) {
-  if (typeof row.value === 'number') {
-    const pretty = Math.abs(row.value) >= 1e-15 && Math.abs(row.value) < 1e15
-      ? si(row.value, unitFor(row.key), 4)
-      : String(row.value)
-    return row.dim ? `${pretty} (nom)` : pretty
-  }
-  return String(row.value)
-}
-
 function close() {
   store.drawer = null
 }
@@ -92,10 +86,10 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
           <div class="head-actions">
             <button
               type="button"
-              :style="isPinned(part.mpn) ? { color: pinColor(part.mpn), borderColor: pinColor(part.mpn) } : {}"
+              :style="isPinned(part.family, part) ? { color: pinColor(part.family, part), borderColor: pinColor(part.family, part) } : {}"
               @click="togglePin(part.family, part)"
             >
-              {{ isPinned(part.mpn) ? '◉ pinned' : '◉ pin to compare' }}
+              {{ isPinned(part.family, part) ? '◉ pinned' : '◉ pin to compare' }}
             </button>
             <button type="button" @click="close">✕</button>
           </div>

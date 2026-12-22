@@ -27,19 +27,31 @@ const searchRows = ref(null) // null = untouched; [] = no hits
 const searchTotal = ref(0)
 let searchToken = 0
 
+// Everything asked about the part or family in force carries its token. A run that ends after the
+// user moved on is dropped: its substitutes would be listed under another original.
+let partToken = 0
+function dropRunning() {
+  partToken++
+  searchToken++
+  searching.value = false
+  busy.value = false
+  result.value = null
+  errorMsg.value = ''
+}
+
 watch(() => fam.value.key, () => {
   search.value = ''
   searchRows.value = null
   original.value = null
   marked.value = []
-  result.value = null
-  errorMsg.value = ''
+  mfrs.value = []
+  dropRunning()
 })
 
 async function runSearch() {
   const q = search.value.trim()
-  if (q.length < 2) { searchRows.value = null; return }
   const token = ++searchToken
+  if (q.length < 2) { searchRows.value = null; searching.value = false; return }
   searching.value = true
   try {
     const r = await browse(fam.value.key, { filters: { mpn: q }, sort: { field: 'mpn', dir: 'asc' }, limit: 15 })
@@ -61,8 +73,12 @@ function pickOriginal(r) {
   original.value = r
   searchRows.value = null
   search.value = ''
-  result.value = null
+  dropRunning()
   loadMfrs()
+}
+function changeOriginal() {
+  original.value = null
+  dropRunning()
 }
 
 // ── step 2: mark target manufacturer(s) ──────────────────────────────────────
@@ -72,10 +88,13 @@ const marked = ref([])
 const sameType = ref(true)
 
 async function loadMfrs() {
+  const token = partToken
   try {
     const r = await browse(fam.value.key, { withFacets: true, facetTop: 500, limit: 0 })
+    if (token !== partToken) return
     mfrs.value = r.facets.manufacturer?.values ?? []
   } catch (e) {
+    if (token !== partToken) return
     errorMsg.value = e.message
   }
 }
@@ -98,6 +117,7 @@ const canRun = computed(() => original.value && marked.value.length > 0 && !busy
 
 async function run() {
   const f = fam.value
+  const token = partToken
   busy.value = true
   errorMsg.value = ''
   result.value = null
@@ -109,13 +129,15 @@ async function run() {
       family: store.family, original: original.value, manufacturers: marked.value,
       sameType: sameType.value, maxResults: maxResults.value,
     })
+    if (token !== partToken) return
     result.value = r
     trackEvent('crossref_result', { target: f.key, pool: r.poolScored, ranked: r.ranked.length })
   } catch (e) {
+    if (token !== partToken) return
     errorMsg.value = e.message
     trackEvent('crossref_error', { target: f.key, message: (e.message || '').slice(0, 120) })
   } finally {
-    busy.value = false
+    if (token === partToken) busy.value = false
   }
 }
 
@@ -296,7 +318,7 @@ function openPart(r) {
           <header class="orig-head">
             <button class="mpn-link mono" type="button" @click="openPart(original)">{{ original.mpn }}</button>
             <span class="mfr">{{ original.manufacturer }}</span>
-            <button class="more" type="button" @click="original = null; result = null">change</button>
+            <button class="more" type="button" @click="changeOriginal">change</button>
           </header>
           <dl class="orig-specs mono">
             <div v-for="p in fam.params" :key="p.key">
@@ -392,15 +414,15 @@ function openPart(r) {
                 <tr>
                   <th v-for="h in [['rank', '#'], ['mpn', 'MPN'], ['manufacturer', 'Manufacturer'], ['status', 'Status']]" :key="h[0]"
                       class="sortable" :class="[sortClass(h[0]), { mono: h[0] === 'rank' }]" :aria-sort="ariaSort(h[0])"
-                      tabindex="0" @click="clickSort(h[0])" @keydown.enter="clickSort(h[0])">{{ h[1] }}</th>
+                      tabindex="0" @click="clickSort(h[0])" @keydown.enter="clickSort(h[0])" @keydown.space.prevent="clickSort(h[0])">{{ h[1] }}</th>
                   <th v-for="p in fam.params" :key="p.key" class="num sortable" :class="sortClass(p.key)" :aria-sort="ariaSort(p.key)"
-                      tabindex="0" @click="clickSort(p.key)" @keydown.enter="clickSort(p.key)">
+                      tabindex="0" @click="clickSort(p.key)" @keydown.enter="clickSort(p.key)" @keydown.space.prevent="clickSort(p.key)">
                     <span class="th-label">{{ p.label }}</span><span class="orig-ref mono">{{ cellValue(original, p) }}</span>
                   </th>
                   <th class="sortable" :class="sortClass('fit')" :aria-sort="ariaSort('fit')" tabindex="0" title="does the substitute fit the original's board space?"
-                      @click="clickSort('fit')" @keydown.enter="clickSort('fit')">fit</th>
+                      @click="clickSort('fit')" @keydown.enter="clickSort('fit')" @keydown.space.prevent="clickSort('fit')">fit</th>
                   <th class="num sortable" :class="sortClass('penalty')" :aria-sort="ariaSort('penalty')" tabindex="0" title="total penalty — lower is better (0 = ideal)"
-                      @click="clickSort('penalty')" @keydown.enter="clickSort('penalty')">penalty</th>
+                      @click="clickSort('penalty')" @keydown.enter="clickSort('penalty')" @keydown.space.prevent="clickSort('penalty')">penalty</th>
                   <th></th>
                 </tr>
               </thead>
@@ -429,7 +451,7 @@ function openPart(r) {
                   <td>
                     <button
                       class="pin" type="button"
-                      :style="isPinned(dispMpn(c)) ? { color: pinColor(dispMpn(c)), borderColor: pinColor(dispMpn(c)) } : {}"
+                      :style="isPinned(fam.key, rowOf(c)) ? { color: pinColor(fam.key, rowOf(c)), borderColor: pinColor(fam.key, rowOf(c)) } : {}"
                       @click="togglePin(fam.key, rowOf(c))"
                     >◉</button>
                   </td>
