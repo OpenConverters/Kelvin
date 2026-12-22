@@ -188,7 +188,8 @@ page can serve (a part whose MPN is shipped by several vendors gets `?manufactur
 every data deploy; the server serves them at `/sitemap.xml` and `/sitemap-*.xml`, and answers 503
 for a directory built from a different catalogue instead of listing parts that may no longer exist.
 `/part/<family>?page=N` is a plain HTML index of 200 parts a page with previous/next links, so a
-crawler that ignores sitemaps can still walk the whole catalogue. `web/public/robots.txt` points at
+crawler that ignores sitemaps can still walk the whole catalogue. It reads the same `parts-<family>.idx`
+as the part pages (below): 200 rows are at most five blocks, and no family is loaded. `web/public/robots.txt` points at
 the sitemap and keeps crawlers out of `/api/` (an API call is a computation, not a page).
 
 The same walk writes `parts-<family>.idx`, every row of the family sorted by lower-cased MPN in

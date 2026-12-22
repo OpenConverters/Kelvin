@@ -155,7 +155,7 @@ class PartIndexWriter:
 
 class PartIndex:
     """A read-only, mmapped part index. lookup() touches only the pages it bisects through and
-    the one block holding the part."""
+    the one block holding the part; page() only the blocks of its rows."""
 
     def __init__(self, path: Path):
         self.path = Path(path)
@@ -184,6 +184,32 @@ class PartIndex:
         start = self._keys_at + off
         return self._mm[start:start + length]
 
+    def _block(self, n: int) -> list[dict]:
+        """Block n's rows. Every block but the last holds ROWS_PER_BLOCK."""
+        off, length = _BLOCK.unpack_from(self._mm, self._blocks_at + n * _BLOCK.size)
+        start = self._data_at + off
+        try:
+            rows = json.loads(zlib.decompress(self._mm[start:start + length]))
+        except (zlib.error, ValueError) as error:
+            raise PartIndexError(PartIndexProblem.CORRUPT,
+                                 f"{self.path}: block {n} is unreadable") from error
+        if len(rows) != min(ROWS_PER_BLOCK, self.count - n * ROWS_PER_BLOCK):
+            raise PartIndexError(PartIndexProblem.CORRUPT,
+                                 f"{self.path}: block {n} holds {len(rows)} rows")
+        return rows
+
+    def page(self, offset: int, limit: int) -> list[dict]:
+        """Rows offset .. offset + limit - 1 in shard order; only their blocks are inflated. Past
+        the end there are none."""
+        if offset < 0 or limit < 0:
+            raise ValueError(f"offset and limit must not be negative, got {offset} and {limit}")
+        end = min(offset + limit, self.count)
+        if offset >= end:
+            return []
+        first = offset // ROWS_PER_BLOCK
+        rows = [row for n in range(first, (end - 1) // ROWS_PER_BLOCK + 1) for row in self._block(n)]
+        return rows[offset - first * ROWS_PER_BLOCK:end - first * ROWS_PER_BLOCK]
+
     def lookup(self, mpn: str) -> list[dict]:
         """Every row whose MPN equals `mpn` case-insensitively, in shard order."""
         want = mpn.lower().encode("utf-8")
@@ -199,9 +225,7 @@ class PartIndex:
         while lo < self.count and self._key(lo) == want:
             _, _, block, slot = _ENTRY.unpack_from(self._mm, self._entries_at + lo * _ENTRY.size)
             if block not in inflated:
-                off, length = _BLOCK.unpack_from(self._mm, self._blocks_at + block * _BLOCK.size)
-                start = self._data_at + off
-                inflated[block] = json.loads(zlib.decompress(self._mm[start:start + length]))
+                inflated[block] = self._block(block)
             rows.append(inflated[block][slot])
             lo += 1
         return rows

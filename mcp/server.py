@@ -730,6 +730,14 @@ def _index_page(key: str, page_no: int, rows: list, total: int, base: str) -> st
             "</body></html>")
 
 
+def _index_rows(family: str, page_no: int) -> tuple[str, list[dict], int]:
+    """(family, the page's rows, the family's part count), from the part index like the part
+    pages: a crawler walking these pages must not make the server load every family."""
+    key = _family(family)
+    index = _part_index(key)
+    return key, index.page((page_no - 1) * INDEX_PAGE_SIZE, INDEX_PAGE_SIZE), index.count
+
+
 @mcp.custom_route("/part/{family}", methods=["GET"])
 async def family_index(request):
     try:
@@ -737,16 +745,14 @@ async def family_index(request):
     except ValueError:
         return JSONResponse({"error": "page must be an integer"}, status_code=400)
     try:
-        key = _family(request.path_params["family"])
-        page = await POOL_ENGINE.run(
-            _browse, key, {"limit": INDEX_PAGE_SIZE, "offset": (page_no - 1) * INDEX_PAGE_SIZE})
+        key, rows, total = await POOL_LIGHT.run(_index_rows, request.path_params["family"],
+                                                page_no)
     except Exception as error:                        # noqa: BLE001 — every failure is answered
         return page_error(error)
-    rows = page.get("rows") or []
     if not rows:
         return JSONResponse({"error": f"{key} has no page {page_no}"}, status_code=404)
     base = "https://" + (_public_host or "kelvin.openconverters.com")
-    return HTMLResponse(_index_page(key, page_no, rows, page["total"], base))
+    return HTMLResponse(_index_page(key, page_no, rows, total, base))
 
 
 # --- data quality (ABT #1924) -----------------------------------------------------------------

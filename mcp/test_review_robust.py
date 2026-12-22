@@ -415,3 +415,76 @@ def test_the_artifact_base_must_be_a_web_address(monkeypatch, tmp_path):
 
 def test_a_bom_that_is_not_there_has_a_reason(tmp_path):
     assert reason(S._read_bom, str(tmp_path / "none.csv")) is Reason.BOM_UNREADABLE
+
+
+# --- (5) family index pages come from the part index -------------------------------------------
+
+@pytest.fixture()
+def index_of(monkeypatch, data_dir):
+    """Write a mosfet part index of n rows for the catalogue in force; its path."""
+    import sitemaps
+    monkeypatch.setenv("KELVIN_SITEMAP_DIR", str(data_dir))
+    monkeypatch.setattr(S, "_part_indexes", {})
+
+    def no_family(*_args, **_kwargs):
+        raise AssertionError("a page loaded the family")
+
+    monkeypatch.setattr(S, "_browse", no_family)
+
+    def write(n, version=None):
+        path = sitemaps.part_index_path(data_dir, "mosfet")
+        writer = sitemaps.PartIndexWriter(path, version or S._data_version())
+        for i in range(n):                             # shard order is not alphabetical order
+            writer.add({"mpn": f"P{(i * 7919) % n:05}", "manufacturer": "M", "n": i})
+        writer.close()
+        return path
+
+    return write
+
+
+@pytest.mark.parametrize("n", [1, 64, 65, 200, 201, 450])
+def test_pages_of_the_index_are_the_rows_in_shard_order(index_of, n):
+    import sitemaps
+    index = sitemaps.PartIndex(index_of(n))
+    for offset, limit in [(0, 0), (0, 1), (0, 200), (63, 2), (64, 64), (127, 130), (200, 200),
+                          (400, 200), (n - 1, 5), (n, 5), (10**12, 200)]:
+        assert [r["n"] for r in index.page(offset, limit)] == list(range(n))[offset:offset + limit]
+    with pytest.raises(ValueError):
+        index.page(-1, 5)
+
+
+def test_a_page_inflates_only_its_own_blocks(index_of, monkeypatch):
+    import sitemaps
+    index = sitemaps.PartIndex(index_of(6400))
+    inflated, real = [], index._block
+    monkeypatch.setattr(index, "_block", lambda n: inflated.append(n) or real(n))
+    assert len(index.page(3000, 200)) == 200
+    assert inflated == [46, 47, 48, 49]
+
+
+def test_family_index_pages(client, index_of):
+    index_of(450)
+    first, last = client.get("/part/mosfet"), client.get("/part/mosfet?page=3")
+    assert first.status_code == 200 and "450 parts, page 1 of 3" in first.text
+    assert first.text.count("<li>") == 200 and last.text.count("<li>") == 50
+    assert client.get("/part/mosfet?page=4").status_code == 404
+    assert client.get("/part/mosfet?page=" + "9" * 40).status_code == 404
+    assert client.get("/part/nosuchfamily").status_code == 404
+
+
+def test_a_missing_stale_or_damaged_index_is_a_503(client, index_of):
+    def answer():
+        response = client.get("/part/mosfet")
+        return response.status_code, response.json()["reason"]
+
+    index_of(450).unlink()
+    assert answer() == (503, "missing")
+    index_of(450, version="0" * 16)
+    assert answer() == (503, "stale")
+    path = index_of(450)
+    good = path.read_bytes()
+    path.write_bytes(good[:-40] + b"\0" * 40)          # the last block
+    assert client.get("/part/mosfet").status_code == 200
+    broken = client.get("/part/mosfet?page=3")
+    assert (broken.status_code, broken.json()["reason"]) == (503, "corrupt")
+    assert str(path) not in broken.text
