@@ -46,10 +46,42 @@ have no requirements emitter yet.)
 ```bash
 cmake -S . -B build -G Ninja
 ninja -C build -j4            # kelvin lib, kelvin-index CLI, test_kelvin, PyKelvin
-./build/test_kelvin          # Catch2 suite (parity/index/determinism/select/components)
+./build/test_kelvin          # the C++ suite, see "Tests" below
 ```
 
 Emscripten/embind (`libKelvin`, for the KH web worker) builds under `emcmake cmake`.
+
+## Tests
+
+The suites are run by hand; the repository has no CI configuration. Run from the repository root.
+
+```bash
+# C++ (Catch2). Needs node on PATH: the cross-ref fuzz pass checks its spec table
+# (tests/fixtures/crossref_spec_table.json) against web/src/crossref.js.
+ninja -C build -j4 test_kelvin && ./build/test_kelvin
+./build/test_kelvin --list-tests          # the cases; "[tag]" or a case name runs a part
+
+# after changing a spec field in web/src/crossref.js, regenerate and commit the table
+node tests/crossref_spec_table.mjs
+
+# node scripts
+node tools/qarlos/test_crossref_variants.mjs
+node mcp/test-columns.mjs
+node mcp/test-crossref-rows.mjs
+
+# Python: PyKelvin must be built; several files need the real catalogue and fail without it
+KELVIN_TAS_DATA_DIR=/path/to/TAS/data python3 -m pytest mcp tools/qarlos
+
+# web end to end (headless Playwright over the production build; needs the WASM engine and
+# the shards, see "Web frontend" below)
+cd web && npm run build && npm run test:e2e
+```
+
+Tests write their scratch files in a temporary directory of their own (`tests/TempDir.hpp`),
+never inside `tests/`.
+
+A suggestion, not set up: a CI job on each push that builds and runs `test_kelvin` and the node
+scripts. The catalogue-backed Python and Playwright suites would need the data on the runner.
 
 ## Index a catalog
 
@@ -106,8 +138,8 @@ See `docs/CONTRACT.md` for the frozen interface.
 
 ## Status
 
-- **Core (v1 + Phase 5 + cross-ref ranker):** complete and parity-green — `test_kelvin` at 1257
-  assertions / 43 cases; differential fuzzer 0 mismatches over the full DB.
+- **Core (v1 + Phase 5 + cross-ref ranker):** complete; differential fuzzer 0 mismatches over the
+  full DB (selector). `test_kelvin` prints its own case and assertion counts (see "Tests").
 - **Kirchhoff (Phase 3):** C++ (`select_components`/`bind_part`) done; web PartDrawer shows real
   WASM-Kelvin candidates (Playwright e2e green). *Remaining:* in-drawer bind+re-sim over hosted
   NDJSON Range requests, and the prod shard/NDJSON deploy (ABT #124 tail).
