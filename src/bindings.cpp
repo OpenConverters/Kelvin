@@ -50,6 +50,7 @@ PYBIND11_MODULE(PyKelvin, m) {
         .value("UNCLASSIFIED", kelvin::InvalidReason::Unclassified)
         .value("MISSING_REQUIREMENT", kelvin::InvalidReason::MissingRequirement)
         .value("UNKNOWN_REQUIREMENT", kelvin::InvalidReason::UnknownRequirement)
+        .value("UNKNOWN_OPTION", kelvin::InvalidReason::UnknownOption)
         .value("INVALID_VALUE", kelvin::InvalidReason::InvalidValue);
 
     py::register_exception_translator([](std::exception_ptr p) {

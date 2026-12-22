@@ -18,8 +18,9 @@ namespace kelvin {
 // gets a new value here, never a sentence for callers to match.
 enum class InvalidReason {
     Unclassified,        // a raise site with no code yet
-    MissingRequirement,  // a designRequirements key the selector needs is absent
+    MissingRequirement,  // a designRequirements key or an option the selector needs is absent
     UnknownRequirement,  // a designRequirements key the selector does not read (refused, not dropped)
+    UnknownOption,       // an option / query key nothing reads (refused, not dropped; ABT #3938)
     InvalidValue,        // a key is present but its value has the wrong type / form / range
 };
 inline const char* to_string(InvalidReason r) {
@@ -27,6 +28,7 @@ inline const char* to_string(InvalidReason r) {
         case InvalidReason::Unclassified: return "UNCLASSIFIED";
         case InvalidReason::MissingRequirement: return "MISSING_REQUIREMENT";
         case InvalidReason::UnknownRequirement: return "UNKNOWN_REQUIREMENT";
+        case InvalidReason::UnknownOption: return "UNKNOWN_OPTION";
         case InvalidReason::InvalidValue: return "INVALID_VALUE";
     }
     return "UNCLASSIFIED";
