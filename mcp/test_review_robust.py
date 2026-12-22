@@ -503,3 +503,46 @@ def test_the_unit_file_limits_memory_with_values_the_server_accepts(monkeypatch)
                  "KELVIN_XREF_IDLE_SECONDS"):
         monkeypatch.setenv(name, env[name])
     assert (S._engine_max_families(), S._xref_max_families(), S._xref_idle_seconds()) == (1, 1, 120)
+
+
+# --- (7) no part number leaves in telemetry ----------------------------------------------------
+
+def test_telemetry_carries_no_part_number(client, index_of, monkeypatch, tmp_path):
+    import asyncio
+    import json
+    import queue
+    sent = queue.Queue()
+    index_of(3)
+    monkeypatch.setattr(S, "TELEMETRY_URL", "http://127.0.0.1:9/")
+    monkeypatch.setattr(S, "_tel_started", True)                  # no sender: the test reads
+    monkeypatch.setattr(S, "_tel_queue", sent)
+    monkeypatch.setattr(S, "USAGE_LOG", str(tmp_path / "usage.jsonl"))
+
+    class Records:
+        def fetch_record(self, *_args):
+            return {}
+
+    monkeypatch.setattr(S, "_eng_handle", lambda: Records())
+    writer = S._sitemaps.PartIndexWriter(S._sitemaps.part_index_path(tmp_path / "data", "mosfet"),
+                                         S._data_version())
+    writer.add({"mpn": "SECRET-1", "manufacturer": "M", "srcOffset": 0, "srcLength": 0})
+    writer.close()
+    assert client.get("/part/mosfet/SECRET-1").status_code == 200
+    assert client.get("/api/v1/part/SECRET-1/SECRET-1").status_code == 400
+
+    def call(name, **arguments):
+        with pytest.raises(Exception):
+            asyncio.run(S.mcp._tool_manager.call_tool(name, arguments))
+
+    call("SECRET-1" + "x" * 500)
+    call("describe_family", family="SECRET-1")
+    call("describe_family", family=["SECRET-1"])
+    call("search_parts", family="inductors", filters={"SECRET-1": 1})
+    events = [sent.get_nowait() for _ in range(sent.qsize())]
+    assert "SECRET-1" not in json.dumps(events)
+    assert [(e[0], e[1], e[3]) for e in events] == [
+        ("mcp_part_page", "mosfet", "/part/mosfet"), ("api_part", None, "/api/v1/part"),
+        ("mcp_unknown_tool", None, "/mcp"), ("mcp_describe_family", None, "/mcp"),
+        ("mcp_describe_family", None, "/mcp"), ("mcp_search_parts", "magnetic", "/mcp")]
+    logged = [json.loads(x)["tool"] for x in (tmp_path / "usage.jsonl").read_text().splitlines()]
+    assert logged[0].startswith("SECRET-1") and len(logged[0]) == 64

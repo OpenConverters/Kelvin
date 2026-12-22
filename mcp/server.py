@@ -272,7 +272,8 @@ _usage_lock = threading.Lock()
 #   KELVIN_TELEMETRY_URL   e.g. http://127.0.0.1:8787/telemetry
 #   KELVIN_UMAMI_URL       e.g. http://127.0.0.1:3000/stats/api/send
 #   KELVIN_UMAMI_WEBSITE_ID  the kelvin.openconverters.com website id
-# Only tool, family, outcome and duration travel — never filters, MPN searches or any IP.
+# Only tool, family, outcome and duration travel — never filters, part numbers or any IP. What a
+# caller typed as a tool or a family is sent only when it is one.
 import queue            # noqa: E402
 import urllib.request   # noqa: E402
 
@@ -312,10 +313,19 @@ def _tel_worker() -> None:
             print(f"kelvin: telemetry send failed: {type(error).__name__}: {error}", file=sys.stderr)
 
 
-def _telemetry(event: str, target: str | None, props: dict, path: str) -> None:
+def _known_family(name) -> str | None:
+    """The family `name` means, or None: a caller may have put a part number there."""
+    try:
+        return _family_noted(name, [])
+    except (KelvinError, AttributeError):               # unknown, or not even a string
+        return None
+
+
+def _telemetry(event: str, family, props: dict, path: str) -> None:
     global _tel_started
     if not (TELEMETRY_URL or (UMAMI_URL and UMAMI_WEBSITE_ID)):
         return
+    target = _known_family(family)
     with _tel_start_lock:
         if not _tel_started:
             _tel_started = True
@@ -336,11 +346,12 @@ def _usage_record(name: str, arguments: dict | None, ok: bool, result, seconds: 
             empty = not payload["candidates"]
     # `reason` is the failure's fixed code (errors.Reason), set where the error was raised; null
     # on success. Never the message: a message can carry the caller's part numbers.
-    line = {"t": int(time.time()), "tool": name,
+    line = {"t": int(time.time()), "tool": str(name)[:64],      # an unknown tool's name is a caller's
             "family": family if isinstance(family, str) and len(family) < 24 else None,
             "ok": ok, "empty": empty, "ms": int(seconds * 1000),
             "reason": None if ok else (reason or Reason.UNCLASSIFIED).value}
-    _telemetry(f"mcp_{name}", line["family"],
+    known = mcp._tool_manager.get_tool(name) is not None
+    _telemetry(f"mcp_{name}" if known else "mcp_unknown_tool", family,
                {"channel": "mcp", "ok": ok, "empty": empty, "ms": line["ms"],
                 **({"reason": line["reason"]} if not ok else {})}, "/mcp")
     if USAGE_LOG:
@@ -662,9 +673,7 @@ async def part_page(request):
     if row is None:
         return JSONResponse({"error": f"no {key} with MPN {mpn!r}"}, status_code=404)
     base = "https://" + (_public_host or "kelvin.openconverters.com")
-    _telemetry("mcp_part_page", key,
-               {"channel": "web-part-page", "json": as_json, "mpn": row["mpn"]},
-               f"/part/{key}/{row['mpn']}")
+    _telemetry("mcp_part_page", key, {"channel": "web-part-page", "json": as_json}, f"/part/{key}")
     if as_json:
         return JSONResponse(_retagged({"family": key, "part": _row_candidate(row),
                                        "record": record,
