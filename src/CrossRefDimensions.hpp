@@ -2122,6 +2122,23 @@ inline bool footprint_is_the_body(const std::string& category) {
 // Categories whose package strings vary too much by series for the generic mount
 // rule to be safe (mirrors Heaviside's GFoot skip list). IGBTs are gated: TAS 33069cb
 // corrected their mounts from each record's stated package (ABT #2428).
+// A bare die sold unpackaged (ABT #3763; Qarlos r49 #60: TI LM311-MIL, part.package
+// "WAFERSALE", orderable LM311-MWC "WAFERSALE (YS)", was offered at minor_review for the MAX40002
+// comparator). Read from the package / case string the RECORD states, never from the part number:
+// TI writes the die-sale outline "DIESALE" / "WAFERSALE" with an optional designator in
+// parentheses ("DIESALE (Y)", "DIESALE (KGD)"); a stated "bare die" / "KGD" (known good die) is
+// the same thing. No substring match elsewhere in the string: "SOIC-DIE" is not read as a die.
+inline bool is_bare_die_package(const std::string& package) {
+    std::string n;
+    for (const char ch : package)
+        if (std::isalnum(static_cast<unsigned char>(ch)))
+            n += static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+    if (n.empty()) return false;
+    auto starts = [&](const char* p) { return n.rfind(p, 0) == 0; };
+    return starts("DIESALE") || starts("WAFERSALE") || starts("BAREDIE") || n == "DIE" ||
+           n == "WAFER" || n == "KGD" || n == "KNOWNGOODDIE";
+}
+
 inline bool mount_gate_applies(const std::string& category) {
     return !(category == "magnetic" || category == "chipBead" || category == "mosfet" ||
              category == "diode");

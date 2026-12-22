@@ -1889,6 +1889,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     bool power_basis_unverified = false;
     // SMD vs through-hole could not be established for this pair (compare_mount Unknown).
     bool mount_unverified = false;
+    // A bare die against a record stating no package, case or mount (ABT #3763): WARN, capped
+    // at major_review.
+    bool bare_die_unstated = false;
     // An original's AC rating the substitute does not state (owner 2026-11-14): capped
     // minor_review like a missing primary rating.
     bool ac_rating_unverified = false;
@@ -8842,6 +8845,43 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                             mount_src(s_mt, s_mpkg));
             return reject("mount type incompatible (a different board-mount process)");
         }
+        // A bare die against a packaged part, either way round (ABT #3763; after the stated-mount
+        // rejection above, which keeps its own note when both mounts are stated and differ): a
+        // die is wire-bonded or flip-chip attached, not reflowed on a land or soldered through
+        // holes, so this is a different board-attach process — the stated SMD <-> through-hole rule (R5, owner
+        // 2026-11-29): a FAIL on the mount row and a rejection. Decided on the package / case
+        // each record states (is_bare_die_package). When the other record states no package,
+        // case or mount at all, nothing establishes that it is packaged: a WARN on the mount
+        // row with a note, capped at major_review (bare_die_unstated) — never minor_review or
+        // better, the bare die's own nature being on record. Two dies: no rule here.
+        const bool o_die = is_bare_die_package(o_pkg), s_die = is_bare_die_package(s_pkg);
+        if (o_die != s_die) {
+            const std::string& other_pkg = o_die ? s_pkg : o_pkg;
+            const std::string& other_mt = o_die ? s_mt : o_mt;
+            const std::string die_side = o_die ? "the original" : "the substitute";
+            const std::string die_pkg = o_die ? o_pkg : s_pkg;
+            if (!other_pkg.empty() || !normalize_mount(other_mt).empty()) {
+                params.push_back({{"name", "mounting"}, {"verdict", FAIL}});
+                notes.push_back("bare die against a packaged part: " + die_side + " is sold as \"" +
+                                die_pkg + "\" (an unpackaged die), the " +
+                                (o_die ? "substitute" : "original") + " is " +
+                                mount_src(other_mt, other_pkg) +
+                                " — a die is bonded, not soldered to a land; a different "
+                                "board-attach process, not a substitute");
+                return reject("bare die against a packaged part (a different board-attach "
+                              "process)");
+            }
+            params.push_back({{"name", "mounting"}, {"verdict", WARN}});
+            demote();
+            penalty += opt.footprint_weight * kVerdictWarnPenalty;
+            bare_die_unstated = true;
+            notes.push_back(die_side + " is sold as \"" + die_pkg +
+                            "\" (an unpackaged die); the " +
+                            (o_die ? "substitute's" : "original's") +
+                            " record states no package, case or mount — if it is a packaged part "
+                            "this is a different board-attach process; confirm both from the "
+                            "datasheets");
+        }
         const std::string o_cls = mount_class(o_mt, o_mpkg), s_cls = mount_class(s_mt, s_mpkg);
         // A connector's board attach is one of its identity rows in the verdict table, so a
         // match is reported, not left blank (the other families keep a silent match).
@@ -8865,7 +8905,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                 : "the original's record states no board mount; the substitute "
                                   "is " + mount_src(s_mt, s_pkg) + "-mounted — confirm it uses the same "
                                   "board-attach process");
-        } else if (mount_match == MountMatch::Unknown && (!o_cls.empty() || !s_cls.empty())) {
+        } else if (!bare_die_unstated && mount_match == MountMatch::Unknown &&
+                   (!o_cls.empty() || !s_cls.empty())) {
+            // (A bare die against an unstated package already has its mount row: ABT #3763.)
             // One record states its mount and the other does not: not on record is not
             // compatible — SMD vs through-hole is a different board process. Capped like
             // an unverified footprint. (Neither stating one leaves the axis silent, the
@@ -11507,6 +11549,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     //   magnetic / bead application, both stated, differ
     //     (owner 2026-12-21, ABT #3649;
     //     magnetic_application_differs)                       established WARN, cap major_review
+    //   bare die against a record stating no package, case
+    //     or mount (ABT #3763; bare_die_unstated; a die
+    //     against a stated package is a mount FAIL, rejected) WARN, cap major_review
     //   magnetic / bead application stated by one record
     //     only (magnetic_application_one_sided)               primary    note, demoted, cap
     //                                                                    minor_review, direction
@@ -11547,7 +11592,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                              missing_required_data || connector_identity_gaps_major ||
                                  timebase_tech_major || bead_impedance_far ||
                                  // Two stated, different applications (ABT #3649).
-                                 magnetic_application_differs,
+                                 magnetic_application_differs ||
+                                 // A bare die against an unstated package (ABT #3763).
+                                 bare_die_unstated,
                              hfit);
 
     // Direction: on the directional parameters we could actually compare, did

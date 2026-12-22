@@ -286,3 +286,44 @@ TEST_CASE("ABT #3762: MOSFET Coss when the original states no Vds",
         CHECK(has_note(c, "at no drain-source voltage"));
     }
 }
+
+// ABT #3763 (Qarlos r49 #60): TI LM311-MIL is sold as a bare die (part.package "WAFERSALE").
+// Against LM311 (case "SOIC", package "PDIP"), either way round: a mount FAIL and a rejection, as a
+// stated SMD <-> through-hole change. Against MAX40002, whose record states no package, case or
+// mount: a WARN on the mount row, capped at major_review (was minor_review).
+TEST_CASE("ABT #3763: a bare die is not a substitute for a packaged part",
+          "[qarlos-3763][crossref][analog]") {
+    CHECK(kelvin::crossref::is_bare_die_package("WAFERSALE"));
+    CHECK(kelvin::crossref::is_bare_die_package("DIESALE (KGD)"));
+    CHECK_FALSE(kelvin::crossref::is_bare_die_package("SOIC"));
+    CHECK_FALSE(kelvin::crossref::is_bare_die_package(""));
+    const json rows = rows_by_mpn(kelvin::deserialize_analog_shard(kelvin::serialize_shard(
+        kelvin::build_analog_shard(fixture("qarlos_3763_analog_bare_die.ndjson")))));
+    REQUIRE(rows.size() == 3);
+    REQUIRE(rows.at("LM311-MIL").value("caseCode", "") == "WAFERSALE");
+    {  // A die for a packaged original: rejected on the mount.
+        const json c =
+            rank_in("analog", analog_spec(rows.at("LM311")), analog_spec(rows.at("LM311-MIL")));
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "mounting") == "fail");
+        CHECK(c.at("status") == "no_substitute");
+        CHECK(has_note(c, "bare die"));
+    }
+    {  // A packaged part for a die original: the same.
+        const json c =
+            rank_in("analog", analog_spec(rows.at("LM311-MIL")), analog_spec(rows.at("LM311")));
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "mounting") == "fail");
+        CHECK(c.at("status") == "no_substitute");
+    }
+    {  // The r49 pair: the original states no package: WARN, never minor_review or better.
+        const json c = rank_in("analog", analog_spec(rows.at("MAX40002")),
+                               analog_spec(rows.at("LM311-MIL")));
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "mounting") == "warn");
+        CHECK(c.at("status") != "no_substitute");
+        CHECK(c.at("grade") != "drop_in");
+        CHECK(c.at("grade") != "minor_review");
+        CHECK(has_note(c, "unpackaged die"));
+    }
+}
