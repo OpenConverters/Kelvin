@@ -576,6 +576,21 @@ inline std::optional<Dims> resolve_dimensions(const std::string& case_code,
     if (!leaded_body && std::regex_search(raw, fm, four)) {
         const std::string code = fm[1].str();
         // 4a) Chip passives (and chip inductors): imperial EIA first.
+        // A tantalum metric size WITH its height suffix ("3216-18", "7343-31": EIA 535) is read
+        // before the chip tables: 3216, 2012 and 1608 are metric chip codes too, and the chip row
+        // dropped the stated 1.8 mm (ABT #3936).
+        if (cat == "capacitor") {
+            static const std::regex with_height(R"((?:^|[^0-9])(\d{4})-(\d{2})(?:[^0-9]|$))");
+            std::smatch hm;
+            if (std::regex_search(raw, hm, with_height)) {
+                auto tan = tantalum_metric().find(hm[1].str());
+                if (tan != tantalum_metric().end()) {
+                    LWH v = tan->second;
+                    v.h = std::stod(hm[2].str()) / 10.0;
+                    return to_metres(v);
+                }
+            }
+        }
         auto imp = chip_imperial().find(code);
         if (imp != chip_imperial().end()) {
             LWH v = imp->second;
@@ -604,15 +619,11 @@ inline std::optional<Dims> resolve_dimensions(const std::string& case_code,
             auto met = chip_metric().find(code);
             if (met != chip_metric().end()) return to_metres(met->second);
         }
-        // 4d) Tantalum metric footprint, with optional "-NN" height suffix.
+        // 4d) Tantalum metric footprint without a height suffix (read above).
         if (cat == "capacitor") {
             auto tan = tantalum_metric().find(code);
             if (tan != tantalum_metric().end()) {
-                LWH v = tan->second;
-                static const std::regex tant(R"((\d{4})-(\d{2}))");
-                std::smatch tm;
-                if (std::regex_search(raw, tm, tant)) v.h = std::stod(tm[2].str()) / 10.0;
-                return to_metres(v);
+                return to_metres(tan->second);
             }
         }
     }
@@ -1288,9 +1299,25 @@ inline const std::vector<std::string>& d2pak_group() {
                                                "D2PAK3", "TO2633", "TO2632",  "PGTO2633"};
     return g;
 }
+// DPAK and SC-70 / SOT-323, one registered outline each, shared by the MOSFET, transistor and
+// diode tables (ABT #3936): the diode table held neither, so "DPAK" against "TO-252AA (DPAK)" and
+// "SOT-323" against "SC-70" were "a different land pattern" for a diode and the same case for a
+// MOSFET. Not members, so they stay themselves: the 5-lead TO-252-5 / DPAK 5-pin, onsemi's
+// SC-70-5 / SC-70-6, "TO-252-2" / "TO-252-2L" / "DPAK R2P" / "DPAK HV 2L" (two-lead forms; no
+// drawing compared), SlimDPAK, ThinDPAK, TO-252M, SOT-323F and the PowerPAK SC-70.
+inline const std::vector<std::string>& dpak_group() {
+    static const std::vector<std::string> g = {"DPAK",  "TO252",  "TO252AA",
+                                               "DPAK3", "TO2523", "PGTO2523"};
+    return g;
+}
+inline const std::vector<std::string>& sc70_group() {
+    static const std::vector<std::string> g = {"SC70", "SOT323", "SC703", "SOT3233",
+                                               "PGSOT3233"};
+    return g;
+}
 inline const std::vector<std::vector<std::string>>& mosfet_case_groups() {
     static const std::vector<std::vector<std::string>> kGroups = {
-        {"DPAK", "TO252", "TO252AA", "DPAK3", "TO2523", "PGTO2523"},
+        dpak_group(),
         d2pak_group(),
         {"IPAK", "TO251", "TO251AA"},
         {"I2PAK", "TO262", "TO2623"},
@@ -1305,7 +1332,7 @@ inline const std::vector<std::vector<std::string>>& mosfet_case_groups() {
         // FZT1147A "SOT223" -> PBSS302PZ "SC-73" was "a different land pattern".
         {"SOT223", "TO261", "TO261AA", "SOT2234", "TO2614", "SC73"},
         {"SO8", "SOIC8"},
-        {"SC70", "SOT323"},
+        sc70_group(),
         // TOLLA is Alpha & Omega's TOLL variant (ABT #3231): AOS's "TOLLA PACKAGE OUTLINE"
         // (PO-00272 rev F, aosmd.com/res/packaging_information/TOLLA.pdf) and its "TOLL PACKAGE
         // OUTLINE" (PO-00251 rev H) print the same body (9.70-9.90 x 11.58-11.78 x 2.20-2.40),
@@ -1342,6 +1369,15 @@ inline std::string canonical_mosfet_case(const std::string& s) {
 // the registered outline's table body (dims_detail::package_mm); anything else is left as
 // written. SZMMBZ5228BLT1G was "different_case" against BZX84-A3V9 'SOT-23' with identical
 // pads (r15 seed 26544849).
+//
+// TO-220 and TO-247 (ABT #3936) are NOT shared with the MOSFET table: a rectifier comes in a
+// two-lead and a three-lead form of each, with different holes. JEDEC names them TO-220AC (two
+// leads) and TO-220AB (three); for the TO-247 the lead count is written beside the name (Vishay
+// "TO-247AD 2L" 111 records, "TO-247AD 3L" 75). Each form is a group of the spellings that state
+// it. A BARE "TO-220", "TO-247" or "TO-247AD" does not state it, and in the diode records it
+// names both (v32: 123 of the 141 "TO-247" records draw two pads; the 55 "TO-220" hold ROHM and
+// onsemi single diodes and ST common-cathode duals), so it equals only itself. The full-pack
+// forms (ITO-220, TO-220FP, TO-220 FullPAK 2L) and "TO-247AC modified (2 pins)" stay themselves.
 inline const std::vector<std::vector<std::string>>& diode_case_groups() {
     static const std::vector<std::vector<std::string>> kGroups = {
         {"DO214AC", "SMA", "SMA2"}, {"DO214AA", "SMB", "SMB2"}, {"DO214AB", "SMC"},
@@ -1351,7 +1387,12 @@ inline const std::vector<std::vector<std::string>>& diode_case_groups() {
         {"DO219AC", "MICROSMF"}, {"DO219AD", "MICROSMP"}, {"DO220AA", "SMP"},
         {"DO215AA", "SMBG"},     {"DO215AB", "SMCG"},    {"DO221AC", "SLIMSMA"},
         {"DO221BC", "SMPA"},     {"TO277A", "SMPC"},     {"TO263AC", "SMPD"},
-        d2pak_group(),           sot227_group()};
+        d2pak_group(),           sot227_group(),         dpak_group(),
+        sc70_group(),
+        {"TO220AB", "TO2203", "PGTO2203", "TO220AB3L", "3LTO220AB"},
+        {"TO220AC", "TO2202", "TO2202L", "PGTO2202", "TO220AC2L", "2LTO220AC"},
+        {"TO247AC", "TO2473", "PGTO2473", "TO2473L", "TO2473LD", "TO247AC3L", "TO247AD3L"},
+        {"TO2472", "TO2472L", "TO2472LD", "TO247AC2L", "TO247AD2L", "TO247AD2LD"}};
     return kGroups;
 }
 // onsemi's "<name> LxW[xH][, pitchP]" form (see diode_case_groups above), for any group table:
@@ -1387,6 +1428,8 @@ inline std::string canonical_case_with_body_suffix(
     return agrees ? c : plain;
 }
 inline std::string canonical_diode_case(const std::string& s) {
+    // A '+' names a different outline ("D2PAK+"), as in canonical_mosfet_case (ABT #3936).
+    if (s.find('+') != std::string::npos) return normalize_case_code(s) + "+";
     const auto& kGroups = diode_case_groups();
     return canonical_case_with_body_suffix(kGroups, s, canonical_case_in(kGroups, s));
 }

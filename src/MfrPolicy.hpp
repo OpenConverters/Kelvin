@@ -41,8 +41,7 @@ inline char _fold_latin1(unsigned char b2) {
 }
 
 // Lowercase + trim + fold Latin-1 accents, so an allowlist entry matches a
-// catalogue name regardless of accent/case. Matching is substring-based
-// ("wurth" matches "würth elektronik").
+// catalogue name regardless of accent/case. Matching is by whole words (mfr_name_matches).
 inline std::string norm_mfr(const std::string& s) {
     std::string out;
     out.reserve(s.size());
@@ -63,11 +62,39 @@ inline std::string norm_mfr(const std::string& s) {
     return (a == std::string::npos) ? "" : out.substr(a, b - a + 1);
 }
 
+// The words of a normalised name: runs of letters, digits and non-ASCII bytes.
+inline std::vector<std::string> mfr_words(const std::string& normalized) {
+    std::vector<std::string> out;
+    std::string word;
+    for (char ch : normalized) {
+        const unsigned char c = static_cast<unsigned char>(ch);
+        if (std::isalnum(c) || c >= 0x80) {
+            word += ch;
+        } else if (!word.empty()) {
+            out.push_back(word);
+            word.clear();
+        }
+    }
+    if (!word.empty()) out.push_back(word);
+    return out;
+}
+
+// True when the allowlist entry IS the manufacturer name, or is a run of whole words of it:
+// "wurth" and "würth elektronik" name "Würth Elektronik", "te" names "TE Connectivity". A piece of
+// a word names nobody: "te" is not Vishay Intertechnology and "on" is not Infineon (ABT #3936; the
+// match was a plain substring). Both arguments are normalised (norm_mfr).
+inline bool mfr_name_matches(const std::string& name, const std::string& allowed) {
+    if (allowed.empty()) return false;
+    if (name == allowed) return true;
+    const std::vector<std::string> n = mfr_words(name), a = mfr_words(allowed);
+    return !a.empty() && std::search(n.begin(), n.end(), a.begin(), a.end()) != n.end();
+}
+
 inline bool mfr_allowed(const std::string& manufacturer, const MfrPolicy& p) {
     if (p.allowlist.empty()) return true;
     const std::string m = norm_mfr(manufacturer);
     for (const std::string& allowed : p.allowlist)
-        if (!allowed.empty() && m.find(allowed) != std::string::npos) return true;
+        if (mfr_name_matches(m, allowed)) return true;
     return false;
 }
 
@@ -86,8 +113,14 @@ std::vector<const Row*> apply_mfr_policy(const std::vector<const Row*>& sorted,
     const std::vector<const Row*>* src = &sorted;
     std::vector<const Row*> allowed;
     if (!p.allowlist.empty()) {
-        for (const Row* r : sorted)
-            if (mfr_allowed(r->manufacturer, p)) allowed.push_back(r);
+        // One decision per manufacturer name: a pool holds up to 10^5 rows of a few hundred names.
+        std::unordered_map<std::string, bool> decided;
+        for (const Row* r : sorted) {
+            auto it = decided.find(r->manufacturer);
+            if (it == decided.end())
+                it = decided.emplace(r->manufacturer, mfr_allowed(r->manufacturer, p)).first;
+            if (it->second) allowed.push_back(r);
+        }
         src = &allowed;
     }
     const size_t n = std::min(max_candidates, src->size());

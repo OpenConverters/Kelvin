@@ -382,11 +382,13 @@ inline std::string dielectric_regression(const std::string& original, const std:
             issues.push_back("capacitance change " + band(*s) + " vs " + band(*o) +
                              " over the temperature range");
         }
-    } else if (s->delta_c_pct > o->delta_c_pct) {
+    } else if (o->class1 && s->delta_c_pct > o->delta_c_pct) {
         issues.push_back("capacitance change +/-" + std::to_string(static_cast<int>(s->delta_c_pct)) +
                          "% vs +/-" + std::to_string(static_cast<int>(o->delta_c_pct)) + "%");
     }
-    if (!o->class1 && s->class1) return "";  // class 1 for class 2 is an improvement
+    // Class 1 for class 2 is an improvement in the capacitance change only, so that axis raises
+    // no issue above. The temperature range still counts: C0G (125 degC) for X8R (150 degC) is
+    // a regression at the hot end, exactly as X7R for X8R is (ABT #3936).
     if (o->class1 && !s->class1)
         issues.push_back("class-1 dielectric replaced by class-2 (adds bias derating and ageing)");
     if (issues.empty()) return "";
