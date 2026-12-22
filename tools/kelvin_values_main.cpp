@@ -13,7 +13,7 @@
 // Unresolved parts are REPORTED, never filled with a plausible value: a wrong
 // capacitance is a wrong impedance curve that looks exactly like a right one.
 
-#include "SpiceModel.hpp"   // for the shared json include and value helpers
+#include "ComponentValue.hpp"
 
 #include <algorithm>
 #include <fstream>
@@ -25,64 +25,13 @@
 
 namespace {
 
+using Kelvin::values::ValueStatus;
+
 std::string trim(std::string s) {
     const char* ws = " \t\r\n\"";
     const size_t a = s.find_first_not_of(ws);
     const size_t b = s.find_last_not_of(ws);
     return a == std::string::npos ? "" : s.substr(a, b - a + 1);
-}
-
-// SI, with a unit, so the consumer never has to guess: "100pF", "4.7uF".
-std::string format_si(double v, const char* unit) {
-    struct Step { double mult; const char* prefix; };
-    static const Step steps[] = {{1e-12, "p"}, {1e-9, "n"}, {1e-6, "u"},
-                                 {1e-3, "m"}, {1.0, ""}};
-    for (const auto& s : steps) {
-        const double scaled = v / s.mult;
-        if (scaled < 1000.0 || s.mult == 1.0) {
-            char b[64];
-            std::snprintf(b, sizeof b, "%g%s%s", scaled, s.prefix, unit);
-            return b;
-        }
-    }
-    return "";
-}
-
-struct Resolved {
-    std::string value;
-    std::string series, package, manufacturer;
-};
-
-// The value of a part, from whichever family the catalogue filed it under.
-std::optional<Resolved> value_of(const nlohmann::json& rec) {
-    static const std::pair<const char*, const char*> families[] = {
-        {"capacitor", "F"}, {"inductor", "H"}, {"resistor", "Ohm"},
-    };
-    for (const auto& [family, unit] : families) {
-        if (!rec.contains(family)) continue;
-        const auto& mi = rec[family].value("manufacturerInfo", nlohmann::json::object());
-        const auto& ds = mi.value("datasheetInfo", nlohmann::json::object());
-        const auto& el = ds.value("electrical", nlohmann::json::object());
-        static const char* keys[] = {"capacitance", "inductance", "resistance"};
-        for (const char* k : keys) {
-            if (!el.contains(k)) continue;
-            const auto& v = el[k];
-            double x = 0;
-            if (v.is_number()) x = v.get<double>();
-            else if (v.is_object() && v.contains("nominal") && v["nominal"].is_number())
-                x = v["nominal"].get<double>();
-            else continue;
-            if (!(x > 0)) continue;
-            Resolved r;
-            r.value = format_si(x, unit);
-            r.manufacturer = mi.value("name", "");
-            const auto& part = ds.value("part", nlohmann::json::object());
-            r.series = part.value("series", "");
-            r.package = part.value("case", "");
-            return r;
-        }
-    }
-    return std::nullopt;
 }
 
 }  // namespace
@@ -126,7 +75,7 @@ int main(int argc, char** argv) {
     for (const auto& [ref, part] : wanted) want_parts[part];
 
     // one pass per catalogue, only touching the parts this board asks for
-    std::map<std::string, Resolved> found;
+    std::map<std::string, Kelvin::values::ComponentValue> found;
     for (const auto& cat : catalogs) {
         std::ifstream in(cat);
         if (!in) { std::cerr << "cannot open catalogue " << cat << "\n"; return 2; }
@@ -139,12 +88,18 @@ int main(int argc, char** argv) {
             if (!interesting) continue;
             auto j = nlohmann::json::parse(line, nullptr, false);
             if (j.is_discarded()) continue;
-            for (const auto& family : {"capacitor", "inductor", "resistor"}) {
-                if (!j.contains(family)) continue;
-                const auto& mi = j[family].value("manufacturerInfo", nlohmann::json::object());
-                const std::string ref = mi.value("reference", "");
-                if (!want_parts.count(ref) || found.count(ref)) continue;
-                if (auto v = value_of(j)) found[ref] = *v;
+            const auto v = Kelvin::values::value_of(j);
+            if (v.status == ValueStatus::NotACandidate || !want_parts.count(v.reference))
+                continue;
+            auto [it, first] = found.emplace(v.reference, v);
+            if (first || v.status == ValueStatus::NotStated) continue;
+            // The same part number on a second record: it may fill a gap, and
+            // one that states another value leaves no single value to give.
+            auto& have = it->second;
+            if (have.status == ValueStatus::NotStated) have = v;
+            else if (have.status != v.status || have.value != v.value) {
+                have.status = ValueStatus::Ambiguous;
+                have.value.clear();
             }
         }
     }
@@ -152,31 +107,44 @@ int main(int argc, char** argv) {
     std::ostringstream out;
     out << "refdes,value\n";
     int resolved = 0;
-    std::vector<std::string> missing;
+    std::vector<std::string> missing, unstated, ambiguous;
     for (const auto& [ref, part] : wanted) {
+        const std::string label = ref + " (" + part + ")";
         auto it = found.find(part);
         if (it == found.end()) {
-            missing.push_back(ref + " (" + part + ")");
+            missing.push_back(label);
             continue;
         }
-        out << ref << "," << it->second.value << "\n";
-        ++resolved;
+        switch (it->second.status) {
+            case ValueStatus::Resolved:
+                out << ref << "," << it->second.value << "\n";
+                ++resolved;
+                break;
+            case ValueStatus::Ambiguous: ambiguous.push_back(label); break;
+            default: unstated.push_back(label); break;
+        }
     }
 
     if (out_path.empty()) std::cout << out.str();
     else {
         std::ofstream fo(out_path);
         fo << out.str();
+        fo.close();
+        if (!fo) { std::cerr << "cannot write " << out_path << "\n"; return 2; }
         std::cerr << "wrote " << out_path << "\n";
     }
     std::cerr << "resolved " << resolved << " of " << wanted.size()
               << " part number(s)\n";
-    if (!missing.empty()) {
-        std::cerr << "NOT in the catalogue (left out rather than guessed): ";
-        for (size_t i = 0; i < missing.size() && i < 8; ++i)
-            std::cerr << (i ? ", " : "") << missing[i];
-        if (missing.size() > 8) std::cerr << ", +" << (missing.size() - 8) << " more";
+    auto report = [](const char* what, const std::vector<std::string>& parts) {
+        if (parts.empty()) return;
+        std::cerr << what << ": ";
+        for (size_t i = 0; i < parts.size() && i < 8; ++i)
+            std::cerr << (i ? ", " : "") << parts[i];
+        if (parts.size() > 8) std::cerr << ", +" << (parts.size() - 8) << " more";
         std::cerr << "\n";
-    }
+    };
+    report("NOT in the catalogue (left out rather than guessed)", missing);
+    report("in the catalogue, but its record states NO value (left out)", unstated);
+    report("in the catalogue with SEVERAL different values (left out)", ambiguous);
     return resolved > 0 ? 0 : 1;
 }

@@ -165,6 +165,7 @@ if (KELVIN_BUILD_TESTS AND NOT EMSCRIPTEN AND KELVIN_TOP)
         tests/test_mfr_policy.cpp
         tests/test_browse.cpp
         tests/test_spice_model.cpp
+        tests/test_review_spice.cpp
         tests/test_qarlos_fixes.cpp
         tests/test_magnetic_curves.cpp
         tests/test_mosfet_loss.cpp

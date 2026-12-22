@@ -46,7 +46,7 @@ int main(int argc, char** argv) {
 
         const auto r = Kelvin::spice::mosfet_model(m, name);
         if (r.tier != Kelvin::spice::Tier::Datasheet) {
-            std::cerr << "refused (" << Kelvin::spice::tier_name(r.tier)
+            std::cerr << "refused (" << Kelvin::spice::refusal_name(r.refusal)
                       << "): " << r.why << "\n";
             return 1;
         }
@@ -55,6 +55,11 @@ int main(int argc, char** argv) {
         } else {
             std::ofstream fo(out);
             fo << r.card;
+            fo.close();
+            if (!fo) {
+                std::cerr << "cannot write " << out << "\n";
+                return 2;
+            }
             std::cerr << "wrote " << out << " — tier 2, "
                       << Kelvin::spice::tier_name(r.tier) << ", from "
                       << r.manufacturer << " " << r.part << "\n";
