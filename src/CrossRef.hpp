@@ -305,9 +305,48 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "automotive_grade") return {"part.qualification"};
         return {};
     }
+    // Resistors (ABT #3934). A network described element by element (RAS `elements`,
+    // extract_resistor) states its electrical and thermal blocks under elements[], whose
+    // retracted path is "elements.electrical" / "elements.thermal" (indices are dropped).
+    if (cat == "resistor") {
+        if (name == "value") return {"electrical.resistance", "elements.electrical"};
+        if (name == "power_rating")
+            return {"electrical.powerRating", "electrical.powerRatingTemperature",
+                    "factors.powerDerating", "elements.electrical"};
+        if (name == "tolerance_pct") return {"electrical.tolerance", "elements.electrical"};
+        if (name == "tcr") return {"electrical.temperatureCoefficient", "elements.electrical"};
+        if (name == "temp_min_C") return {"thermal.operatingTemperature", "elements.thermal"};
+        if (name == "temp_max_C") {
+            // No stated maximum: it is read off the derating curve (resistor_max_temperature).
+            if (!num(row, "temp_max_C")) return {"factors.powerDerating"};
+            return {"thermal.operatingTemperature", "elements.thermal"};
+        }
+        // Compared as min(maxVoltage, sqrt(P x R)) (resistor_working_voltage).
+        if (name == "max_voltage_V")
+            return {"electrical.maxVoltage", "electrical.powerRating", "electrical.resistance",
+                    "elements.electrical"};
+        if (name == "max_overload_voltage_V")
+            return {"electrical.maxOverloadVoltage", "elements.electrical"};
+        if (name == "technology") return {"part.technology"};
+        if (name == "current_sense" || name == "pulse_withstanding")  // resistor_function_class
+            return {"part.technology", "part.series", "part.description"};
+        if (name == "number_of_elements") return {"electrical.numberOfElements"};
+        if (name == "internal_connection") return {"part.internalConnection"};
+        return {};
+    }
     if (cat == "capacitor") {
         if (name == "value") return {"electrical.capacitance"};
-        if (name == "capacitance_tolerance") return {"electrical.capacitance"};
+        if (name == "capacitance_tolerance" || name == "tolerance_pct")
+            return {"electrical.capacitance"};
+        if (name == "dissipation_factor")
+            return {"electrical.dissipationFactor", "electrical.dissipationFactorFrequency"};
+        // The measured curves, each read from its own points (extract_capacitor).
+        if (name == "esr_curve") return {"electrical.esrPoints"};
+        if (name == "capacitance_bias") return {"electrical.capacitanceBiasPoints"};
+        if (name == "impedance_curve") return {"electrical.impedancePoints"};
+        if (name == "capacitance_frequency_curve")
+            return {"electrical.capacitanceFrequencyPoints"};
+        if (name == "esl_curve") return {"electrical.inductanceFrequencyPoints"};
         if (name == "voltage") return {"electrical.ratedVoltage"};
         if (name == "voltage_ac") return {"electrical.voltageRatedAcMax"};
         if (name == "esr") return {"electrical.esr", "electrical.esrPoints"};
@@ -323,7 +362,8 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "lead_form" || name == "terminal_form") return {"mechanical.shape"};
         if (name == "automotive_grade")
             return {"application", "part.safetyClass", "part.qualification"};
-        if (name == "temp_max_C") return {"thermal.operatingTemperature", "thermal.temperature"};
+        if (name == "temp_min_C" || name == "temp_max_C")
+            return {"thermal.operatingTemperature", "thermal.temperature"};
         if (name == "endurance_h")
             return {"lifetime.lifetimeEndurance", "thermal.operatingTemperature",
                     "thermal.temperature"};
@@ -357,6 +397,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "pitch_mm") return {"mechanical.pitch"};
         if (name == "rows") return {"mechanical.rows"};
         if (name == "mating_cycles") return {"mechanical.matingCycles"};
+        if (name == "contact_resistance") return {"electrical.contactResistance"};
         if (name == "tail_length_m") return {"familyDetails.tailLength"};  // ABT #3070
         if (name == "dielectric_withstanding_V")  // ABT #3085
             return {"electrical.dielectricWithstandingVoltage"};
@@ -405,8 +446,9 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "polarity") return {"part.subType"};
         if (name == "configuration") return {"electrical.biasResistors"};
         if (name == "darlington") return {"part.darlington"};
-        if (name == "bias_r1") return {"electrical.biasResistors.baseResistance"};
-        if (name == "bias_r2") return {"electrical.biasResistors.baseEmitterResistance"};
+        // A retracted path is cut to two segments, so the block is named, not its members
+        // (three-segment paths here could never match; ABT #3934).
+        if (name == "bias_r1" || name == "bias_r2") return {"electrical.biasResistors"};
         return {};
     }
     if (cat == "varistor") {
@@ -477,6 +519,8 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "frequency") return {"electrical.frequency"};
         if (name == "tolerance_ppm") return {"electrical.frequencyTolerance"};
         if (name == "stability_ppm") return {"electrical.frequencyStability"};
+        if (name == "aging_ppm_y") return {"electrical.agingPerYear"};
+        if (name == "package") return {"part.package", "part.case"};
         if (name == "load_capacitance" || name == "load_capacitance_pF")
             return {"electrical.loadCapacitance"};
         if (name == "built_in_capacitance") return {"electrical.builtInCapacitance"};
@@ -2207,6 +2251,25 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     if (has_pv) {
         params.push_back({{"name", "value"}, {"verdict", pv.verdict}});
         if (pv.verdict == FAIL) return reject("primary value out of range");
+        // The original states its primary value and the substitute's record none (ABT #3934;
+        // decision 2026-12-22): the consequence of any missing required datum — FAIL penalty,
+        // capped at major_review, noted. It scored 0 and ranked above stated near values.
+        // Not a chip bead: its primary value is |Z| (impedance_100mhz / impedance_peak), whose
+        // absence its own rows already treat this way; a bead's inductance is no requirement.
+        if (cat != "chipBead" && o_val && !s_val) {
+            demote();
+            missing_required_data = true;
+            penalty += opt.gate_weight * kVerdictFailPenalty;
+            const char* what = cat == "resistor"    ? "resistance"
+                               : cat == "capacitor" ? "capacitance"
+                               : cat == "magnetic"  ? "inductance"
+                               : cat == "varistor"  ? "varistor voltage"
+                                                    : "primary value";
+            notes.push_back(std::string("substitute's record carries no ") + what +
+                            " — the original states one, and it is the value the part is chosen "
+                            "for, so the match is not established; confirm it from the datasheet "
+                            "before this swap");
+        }
         penalty += opt.primary_weight * pv.penalty;
         // Inside the accepted window the primary score is flat, so a 20 uH part
         // tied an exact 22 uH one and the footprint decided. For RANKING the
