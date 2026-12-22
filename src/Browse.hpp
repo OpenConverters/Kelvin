@@ -22,7 +22,7 @@
 // (CurvesNotLoaded) when it is not. Without it a row of a family that has curves carries
 // "curvesOmitted": true and no curve key at all, so nothing downstream can mistake an omitted
 // curve for a record that states none (null).
-// Unknown filter/sort fields throw InvalidOptions (no silent skips).
+// Unknown keys and unknown filter/sort fields throw InvalidOptions (no silent skips).
 // mpn / manufacturer sort is case-insensitive (ASCII-folded); ties, including strings equal
 // ignoring case, break by lineno. "random" orders rows by splitmix64(lineno ^ mix(seed)) —
 // deterministic for a given seed, so paging is stable; "seed" is required (an integer) and
@@ -58,6 +58,7 @@
 #include <nlohmann/json.hpp>
 
 #include "Constraints.hpp"  // InvalidOptions
+#include "OptionCheck.hpp"
 #include "Index.hpp"
 
 namespace kelvin {
@@ -731,8 +732,14 @@ Query<Row> parse_query(const json& q) {
     const FieldTable<Row>& t = fields<Row>();
     Query<Row> out;
     if (!q.is_object() && !q.is_null())
-        throw InvalidOptions("browse: query must be an object");
+        throw InvalidOptions(InvalidReason::InvalidValue,
+                             "browse: query must be an object");
     if (q.is_null()) return out;
+    // A key nothing reads is refused, never dropped (ABT #3938). filters' own keys are checked
+    // against the field table below.
+    option_check::check_keys(q, "browse query",
+                             {{"filters", "sort", "offset", "limit", "curves", "withFacets",
+                               "facetTop", "histogram"}});
 
     auto num_index = [&](const std::string& name) -> int {
         for (size_t i = 0; i < t.nums.size(); ++i)
@@ -755,11 +762,14 @@ Query<Row> parse_query(const json& q) {
         return -1;
     };
     auto str_values = [](const json& v, const std::string& key) {
-        if (!v.is_array()) throw InvalidOptions("browse: filter '" + key + "' must be an array");
+        if (!v.is_array())
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "browse: filter '" + key + "' must be an array");
         std::vector<std::string> vals;
         for (const auto& e : v) {
             if (!e.is_string())
-                throw InvalidOptions("browse: filter '" + key + "' values must be strings");
+                throw InvalidOptions(InvalidReason::InvalidValue,
+                                     "browse: filter '" + key + "' values must be strings");
             vals.push_back(e.get<std::string>());
         }
         return vals;
@@ -767,12 +777,16 @@ Query<Row> parse_query(const json& q) {
 
     if (q.contains("filters")) {
         const json& f = q.at("filters");
-        if (!f.is_object()) throw InvalidOptions("browse: filters must be an object");
+        if (!f.is_object())
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "browse: filters must be an object");
         for (auto it = f.begin(); it != f.end(); ++it) {
             const std::string& key = it.key();
             const json& v = it.value();
             if (key == "mpn") {
-                if (!v.is_string()) throw InvalidOptions("browse: filter 'mpn' must be a string");
+                if (!v.is_string())
+                    throw InvalidOptions(InvalidReason::InvalidValue,
+                                         "browse: filter 'mpn' must be a string");
                 out.mpn_substr = lower(v.get<std::string>());
             } else if (key == "mpnExact") {
                 if (!v.is_string())
@@ -783,16 +797,20 @@ Query<Row> parse_query(const json& q) {
                 out.manufacturers = str_values(v, key);
             } else if (int i = num_index(key); i >= 0) {
                 if (!v.is_object())
-                    throw InvalidOptions("browse: filter '" + key + "' must be {min,max}");
+                    throw InvalidOptions(InvalidReason::InvalidValue,
+                                         "browse: filter '" + key + "' must be {min,max}");
+                option_check::check_keys(v, "browse filter '" + key + "'", {{"min", "max"}});
                 NumRange r;
                 if (v.contains("min")) {
-                    if (!v.at("min").is_number())
-                        throw InvalidOptions("browse: filter '" + key + "'.min must be a number");
+                    if (!v.at("min").is_number() || std::isnan(v.at("min").get<double>()))
+                        throw InvalidOptions(InvalidReason::InvalidValue,
+                                             "browse: filter '" + key + "'.min must be a number");
                     r.min = v.at("min").get<double>();
                 }
                 if (v.contains("max")) {
-                    if (!v.at("max").is_number())
-                        throw InvalidOptions("browse: filter '" + key + "'.max must be a number");
+                    if (!v.at("max").is_number() || std::isnan(v.at("max").get<double>()))
+                        throw InvalidOptions(InvalidReason::InvalidValue,
+                                             "browse: filter '" + key + "'.max must be a number");
                     r.max = v.at("max").get<double>();
                 }
                 out.num_filters[static_cast<size_t>(i)] = r;
@@ -800,24 +818,29 @@ Query<Row> parse_query(const json& q) {
                 out.str_filters[static_cast<size_t>(i2)] = str_values(v, key);
             } else if (int i3 = bool_index(key); i3 >= 0) {
                 if (!v.is_boolean())
-                    throw InvalidOptions("browse: filter '" + key + "' must be a boolean");
+                    throw InvalidOptions(InvalidReason::InvalidValue,
+                                         "browse: filter '" + key + "' must be a boolean");
                 out.bool_filters[static_cast<size_t>(i3)] = v.get<bool>();
             } else if (int i4 = list_index(key); i4 >= 0) {
                 out.list_filters[static_cast<size_t>(i4)] = str_values(v, key);
             } else {
-                throw InvalidOptions("browse: unknown filter field '" + key + "'");
+                throw InvalidOptions(InvalidReason::UnknownOption,
+                                     "browse: unknown filter field '" + key + "'");
             }
         }
     }
     if (q.contains("sort")) {
         const json& s = q.at("sort");
         if (!s.is_object() || !s.contains("field") || !s.at("field").is_string())
-            throw InvalidOptions("browse: sort must be {field, dir}");
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "browse: sort must be {field, dir}");
+        option_check::check_keys(s, "browse sort", {{"field", "dir", "seed", "near"}});
         std::string fname = s.at("field").get<std::string>();
         if (s.contains("dir")) {
             std::string dir = s.at("dir").is_string() ? s.at("dir").get<std::string>() : "";
             if (dir != "asc" && dir != "desc")
-                throw InvalidOptions("browse: sort.dir must be 'asc' or 'desc'");
+                throw InvalidOptions(InvalidReason::InvalidValue,
+                                     "browse: sort.dir must be 'asc' or 'desc'");
             out.sort_desc = dir == "desc";
         }
         using SK = typename Query<Row>::SortKey;
@@ -826,7 +849,8 @@ Query<Row> parse_query(const json& q) {
         else if (fname == "manufacturer") out.sort_key = SK::Manufacturer;
         else if (fname == "random") {
             if (s.contains("dir"))
-                throw InvalidOptions("browse: sort.dir is not allowed with field 'random'");
+                throw InvalidOptions(InvalidReason::InvalidValue,
+                                     "browse: sort.dir is not allowed with field 'random'");
             if (!s.contains("seed") || !s.at("seed").is_number_integer())
                 throw InvalidOptions("browse: sort 'random' requires an integer 'seed'");
             out.sort_key = SK::Random;
@@ -839,60 +863,76 @@ Query<Row> parse_query(const json& q) {
             out.sort_key = SK::Num;
             if (s.contains("near")) {
                 if (s.contains("dir"))
-                    throw InvalidOptions("browse: sort.dir is not allowed with 'near'");
+                    throw InvalidOptions(InvalidReason::InvalidValue,
+                                         "browse: sort.dir is not allowed with 'near'");
                 const json& nv = s.at("near");
                 if (!nv.is_number() || !std::isfinite(nv.get<double>()) || nv.get<double>() <= 0)
-                    throw InvalidOptions("browse: sort.near must be a positive finite number");
+                    throw InvalidOptions(InvalidReason::InvalidValue,
+                                         "browse: sort.near must be a positive finite number");
                 out.sort_key = SK::Near;
                 out.sort_near = nv.get<double>();
             }
         }
-        else throw InvalidOptions("browse: unknown sort field '" + fname + "'");
+        else
+            throw InvalidOptions(InvalidReason::UnknownOption,
+                                 "browse: unknown sort field '" + fname + "'");
         if (s.contains("near") && out.sort_key != SK::Near)
-            throw InvalidOptions("browse: sort.near needs a numeric field");
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "browse: sort.near needs a numeric field");
     }
     if (q.contains("offset")) {
         if (!q.at("offset").is_number_integer() || q.at("offset").get<int64_t>() < 0)
-            throw InvalidOptions("browse: offset must be a non-negative integer");
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "browse: offset must be a non-negative integer");
         out.offset = q.at("offset").get<size_t>();
     }
     if (q.contains("limit")) {
         if (!q.at("limit").is_number_integer() || q.at("limit").get<int64_t>() < 0)
-            throw InvalidOptions("browse: limit must be a non-negative integer");
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "browse: limit must be a non-negative integer");
         out.limit = std::min<size_t>(q.at("limit").get<size_t>(), 1000);
     }
     if (q.contains("curves")) {
-        if (!q.at("curves").is_boolean()) throw InvalidOptions("browse: curves must be a boolean");
+        if (!q.at("curves").is_boolean())
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "browse: curves must be a boolean");
         out.curves = q.at("curves").get<bool>();
     }
     if (q.contains("withFacets")) {
         if (!q.at("withFacets").is_boolean())
-            throw InvalidOptions("browse: withFacets must be a boolean");
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "browse: withFacets must be a boolean");
         out.with_facets = q.at("withFacets").get<bool>();
     }
     if (q.contains("facetTop")) {
         if (!q.at("facetTop").is_number_integer() || q.at("facetTop").get<int64_t>() < 1)
-            throw InvalidOptions("browse: facetTop must be a positive integer");
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "browse: facetTop must be a positive integer");
         out.facet_top = q.at("facetTop").get<size_t>();
     }
     if (q.contains("histogram")) {
         const json& h = q.at("histogram");
         if (!h.is_object() || !h.contains("field") || !h.at("field").is_string())
-            throw InvalidOptions("browse: histogram must be {field, buckets?, log?}");
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "browse: histogram must be {field, buckets?, log?}");
+        option_check::check_keys(h, "browse histogram", {{"field", "buckets", "log"}});
         int i = num_index(h.at("field").get<std::string>());
         if (i < 0)
-            throw InvalidOptions("browse: unknown histogram field '" +
+            throw InvalidOptions(InvalidReason::UnknownOption,
+                                 "browse: unknown histogram field '" +
                                  h.at("field").get<std::string>() + "'");
         out.histogram_field = i;
         if (h.contains("buckets")) {
             if (!h.at("buckets").is_number_integer() || h.at("buckets").get<int64_t>() < 1 ||
                 h.at("buckets").get<int64_t>() > 512)
-                throw InvalidOptions("browse: histogram.buckets must be in [1,512]");
+                throw InvalidOptions(InvalidReason::InvalidValue,
+                                     "browse: histogram.buckets must be in [1,512]");
             out.histogram_buckets = h.at("buckets").get<size_t>();
         }
         if (h.contains("log")) {
             if (!h.at("log").is_boolean())
-                throw InvalidOptions("browse: histogram.log must be a boolean");
+                throw InvalidOptions(InvalidReason::InvalidValue,
+                                     "browse: histogram.log must be a boolean");
             out.histogram_log = h.at("log").get<bool>();
         }
     }
@@ -1234,13 +1274,15 @@ json browse_rows(const Shard<Row>& shard, const json& query) {
 template <class Row>
 const Row& row_at_lineno(const Shard<Row>& shard, const json& lineno) {
     if (!lineno.is_number_unsigned())
-        throw InvalidOptions("cross-reference curves: " + lineno.dump() + " is not a row lineno");
+        throw InvalidOptions(InvalidReason::InvalidValue,
+                             "cross-reference curves: " + lineno.dump() + " is not a row lineno");
     const auto ln = lineno.get<uint64_t>();
     const auto& rows = shard.rows;
     auto it = std::lower_bound(rows.begin(), rows.end(), ln,
                                [](const Row& r, uint64_t v) { return r.lineno < v; });
     if (it == rows.end() || it->lineno != ln)
-        throw InvalidOptions("cross-reference curves: no " +
+        throw InvalidOptions(InvalidReason::InvalidValue,
+                             "cross-reference curves: no " +
                              std::string(family_name(shard.meta.family)) + " row at lineno " +
                              std::to_string(ln));
     return *it;
@@ -1260,7 +1302,8 @@ const Row& row_at_lineno(const Shard<Row>& shard, const json& lineno) {
 template <class Row>
 void attach_candidate_curves(const Shard<Row>& shard, json& candidates, const json& linenos) {
     if (!candidates.is_array() || !linenos.is_array() || candidates.size() != linenos.size())
-        throw InvalidOptions("cross-reference curves: candidates and linenos must be arrays of "
+        throw InvalidOptions(InvalidReason::InvalidValue,
+                             "cross-reference curves: candidates and linenos must be arrays of "
                              "one length (" + std::to_string(candidates.size()) + " vs " +
                              std::to_string(linenos.size()) + ")");
     if constexpr (row_has_curves<Row>) {
@@ -1269,7 +1312,8 @@ void attach_candidate_curves(const Shard<Row>& shard, json& candidates, const js
             json& c = candidates[i];
             const auto mpn = c.find("mpn");
             if (mpn == c.end() || !mpn->is_string() || mpn->get<std::string>() != row.mpn)
-                throw InvalidOptions("cross-reference curves: candidate " + std::to_string(i) +
+                throw InvalidOptions(InvalidReason::InvalidValue,
+                                     "cross-reference curves: candidate " + std::to_string(i) +
                                      " is not the row at lineno " + std::to_string(row.lineno) +
                                      " (" + row.mpn + ")");
             json curves = json::object();
@@ -1278,7 +1322,8 @@ void attach_candidate_curves(const Shard<Row>& shard, json& candidates, const js
                 auto slot = c.find(cv.key());
                 if (slot == c.end()) continue;  // the family's projection does not carry it
                 if (!slot->is_null())
-                    throw InvalidOptions("cross-reference curves: candidate " + row.mpn +
+                    throw InvalidOptions(InvalidReason::InvalidValue,
+                                         "cross-reference curves: candidate " + row.mpn +
                                          " already carries a value for '" + cv.key() +
                                          "' — its spec must be built from a row without curves");
                 *slot = std::move(cv.value());
