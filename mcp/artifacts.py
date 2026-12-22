@@ -19,11 +19,18 @@ bytes — Faraday, Hertz and Kirchhoff all take a path today. Nothing is fetched
 call, and nothing is cached across calls: an artifact store is the orchestrator's job, and a
 second cache here would be one more thing to go stale.
 
-Auth, when the artifact API needs it: <SERVER>_ARTIFACT_TOKEN is sent as a bearer token. It is
-never logged and never echoed into a result.
+Auth, when the artifact API needs it: <SERVER>_ARTIFACT_TOKEN is sent as a bearer token, only to
+the scheme, host and port of <SERVER>_ARTIFACT_BASE: the reference is the caller's, so a token sent
+to whatever host it names is a token given away. A redirect never carries it, not even to the same
+host. It is never logged and never echoed into a result.
 
-This file is IDENTICAL in Faraday/mcp, Hertz/mcp and Kirchhoff/mcp. It is a marked copy, not a
-fork: change it in one and copy it to the others, or the convention stops being one.
+An artifact id is one or more names separated by single slashes. What a server or a library could
+read as another path (., .., an empty name, a backslash, %, ? or #) is refused, never cleaned up.
+
+Every refusal is an ArtifactError (a ValueError).
+
+This file is IDENTICAL in Faraday/mcp, Hertz/mcp, Kelvin/mcp and Kirchhoff/mcp. It is a marked
+copy, not a fork: change it in one and copy it to the others, or the convention stops being one.
 """
 
 from __future__ import annotations
@@ -41,12 +48,52 @@ from pathlib import Path
 MAX_FETCH_BYTES = 512 * 1024 * 1024
 
 
-class ArtifactTooLarge(ValueError):
+class ArtifactError(ValueError):
+    """The reference cannot be turned into a file: malformed, not there, or not fetched."""
+
+
+class ArtifactTooLarge(ArtifactError):
     """A fetched file is over the size limit."""
 
 
 def _env(prefix: str, name: str) -> str:
     return os.environ.get(f"{prefix}_{name}", "").strip()
+
+
+def _parsed(ref: str) -> urllib.parse.ParseResult:
+    try:
+        parsed = urllib.parse.urlparse(ref)
+        _ = parsed.port                       # read here, so a bad one is refused here
+        return parsed
+    except ValueError as error:
+        raise ArtifactError(f"{ref!r} is not a valid reference: {error}") from None
+
+
+def _artifact_url(ref: str, prefix: str) -> str:
+    """The URL of artifact://<id>, under <PREFIX>_ARTIFACT_BASE."""
+    base = _env(prefix, "ARTIFACT_BASE")
+    if not base:
+        raise ArtifactError(
+            f"cannot resolve {ref}: set {prefix}_ARTIFACT_BASE to the orchestrator's "
+            f"artifact endpoint (e.g. http://127.0.0.1:8404/artifacts), or pass a local "
+            f"path instead")
+    if _parsed(base).scheme not in ("http", "https"):
+        raise ArtifactError(f"{prefix}_ARTIFACT_BASE must be an http:// or https:// URL")
+    # Read from the text as given: urlparse drops tabs and newlines, and splits at ? and #.
+    after = ref.split(":", 1)[1]
+    ident = after[2:] if after.startswith("//") else ""
+    if (any(name in ("", ".", "..") for name in ident.split("/"))
+            or any(c in "\\%?#" or c <= " " or c == "\x7f" for c in ident)):
+        raise ArtifactError(
+            f"{ref!r} is not an artifact reference: artifact://<id>, the id being names separated "
+            f"by single slashes, without ., .., \\, %, ?, # or spaces")
+    return f"{base.rstrip('/')}/{ident}"
+
+
+def _origin(url: str) -> tuple[str, str | None, int | None]:
+    parsed = _parsed(url)
+    port = parsed.port or {"http": 80, "https": 443}.get(parsed.scheme)
+    return parsed.scheme, parsed.hostname, port
 
 
 def display_name(reference: str) -> str:
@@ -57,7 +104,7 @@ def display_name(reference: str) -> str:
     is the reference they gave, laundered into noise.
     """
     ref = str(reference).strip()
-    parsed = urllib.parse.urlparse(ref)
+    parsed = _parsed(ref)
     tail = (parsed.netloc + parsed.path) if parsed.scheme else ref
     return Path(urllib.parse.unquote(tail)).name or ref
 
@@ -71,15 +118,15 @@ def resolved(reference: str, prefix: str, what: str = "file", max_bytes: int = M
     `max_bytes` is stopped and refused with ArtifactTooLarge; a local file is not measured.
     """
     if not reference or not str(reference).strip():
-        raise ValueError(f"no {what} given")
+        raise ArtifactError(f"no {what} given")
     ref = str(reference).strip()
-    parsed = urllib.parse.urlparse(ref)
+    parsed = _parsed(ref)
 
     if parsed.scheme in ("", "file"):
         path = Path(urllib.parse.unquote(parsed.path) if parsed.scheme == "file" else ref)
         path = path.expanduser()
         if not path.exists():
-            raise ValueError(
+            raise ArtifactError(
                 f"no {what} at {path} — a bare path is read from the machine running this "
                 f"server, so it must be local to it. For a file held by the orchestrator, "
                 f"pass artifact://<id> or an https:// URL instead.")
@@ -87,25 +134,20 @@ def resolved(reference: str, prefix: str, what: str = "file", max_bytes: int = M
         return
 
     if parsed.scheme == "artifact":
-        base = _env(prefix, "ARTIFACT_BASE")
-        if not base:
-            raise ValueError(
-                f"cannot resolve {ref}: set {prefix}_ARTIFACT_BASE to the orchestrator's "
-                f"artifact endpoint (e.g. http://127.0.0.1:8404/artifacts), or pass a local "
-                f"path instead")
-        ident = (parsed.netloc + parsed.path).strip("/")
-        url = f"{base.rstrip('/')}/{ident}"
+        url = _artifact_url(ref, prefix)
     elif parsed.scheme in ("http", "https"):
         url = ref
     else:
-        raise ValueError(
+        raise ArtifactError(
             f"unsupported reference scheme {parsed.scheme!r} in {ref} — use a local path, "
             f"file://, artifact://<id> or https://")
 
     request = urllib.request.Request(url)
     token = _env(prefix, "ARTIFACT_TOKEN")
-    if token:
-        request.add_header("Authorization", f"Bearer {token}")
+    base = _env(prefix, "ARTIFACT_BASE")
+    if token and base and _origin(url) == _origin(base):
+        # Unredirected: urllib copies ordinary headers to wherever a redirect points.
+        request.add_unredirected_header("Authorization", f"Bearer {token}")
     suffix = Path(urllib.parse.urlparse(url).path).suffix or ""
     handle = tempfile.NamedTemporaryFile("wb", suffix=suffix, delete=False)
     # The FETCH is what this try guards. The caller's own work happens after it, below, and
@@ -130,7 +172,7 @@ def resolved(reference: str, prefix: str, what: str = "file", max_bytes: int = M
         if isinstance(error, ArtifactTooLarge):
             raise
         # The URL is named, the token never is.
-        raise ValueError(
+        raise ArtifactError(
             f"could not fetch {what} {ref}: {type(error).__name__}: {error}") from error
 
     try:

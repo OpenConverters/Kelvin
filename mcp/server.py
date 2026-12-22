@@ -3264,15 +3264,15 @@ def _is_local_reference(bom: str) -> bool:
 
 def _read_bom(bom: str) -> tuple[dict, str]:
     """The BOM file, parsed, and the name to call it by in an answer."""
-    from artifacts import ArtifactTooLarge, display_name, resolved
+    from artifacts import ArtifactError, ArtifactTooLarge, display_name, resolved
     from bomfile import LIMITS, BomLimit, BomTooLarge, read_bom_file
 
-    name = display_name(bom)
     if PUBLIC_MODE and not str(bom).strip().startswith("artifact://"):
         raise KelvinError(Reason.NOT_SUPPORTED,
                           "this public server reads a BOM only as artifact://<id>; a path on the "
                          "server or an arbitrary URL is not accepted")
     try:
+        name = display_name(bom)
         with resolved(bom, "KELVIN", "BOM", max_bytes=LIMITS[BomLimit.FILE_BYTES]) as path:
             if path.is_dir():
                 raise KelvinError(Reason.BOM_UNREADABLE,
@@ -3293,6 +3293,8 @@ def _read_bom(bom: str) -> tuple[dict, str]:
                 raise KelvinError(Reason.BOM_UNREADABLE, str(error)) from error
     except (BomTooLarge, ArtifactTooLarge) as error:
         raise KelvinError(Reason.BOM_TOO_LARGE, str(error)) from error
+    except ArtifactError as error:
+        raise KelvinError(Reason.BOM_UNREADABLE, str(error)) from error
 
 
 def _ranked_inline(c: dict, best: bool) -> dict:

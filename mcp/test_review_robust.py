@@ -320,3 +320,98 @@ def test_a_null_options_is_no_options(client, monkeypatch):
     assert client.post("/api/v1/select/mosfet",
                        json={"requirements": {}, "options": None}).status_code == 200
     assert seen == [("mosfet", {}, None, 12, False)]
+
+
+# --- (4) the artifact token stays with the artifact host ---------------------------------------
+
+@pytest.fixture()
+def hosts():
+    """Two local web servers (A, the artifact store, and B): (base url, [(path, token seen)])."""
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    servers, out = [], []
+
+    def make():
+        seen = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen.append((self.path, self.headers.get("Authorization")))
+                to = self.path.partition("?to=")[2]
+                self.send_response(302 if to else 200)
+                if to:
+                    self.send_header("Location", to)
+                self.end_headers()
+                if not to:
+                    self.wfile.write(b"Reference,MPN\nR1,X\n")
+
+            def log_message(self, *_args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        servers.append(server)
+        out.append((f"http://127.0.0.1:{server.server_port}", seen))
+
+    make()
+    make()
+    yield out
+    for server in servers:
+        server.shutdown()
+        server.server_close()
+
+
+def fetch(ref):
+    import artifacts
+    with artifacts.resolved(ref, "KELVIN", "BOM") as path:
+        return path.read_bytes()
+
+
+def test_the_token_goes_to_the_artifact_host_only_and_never_across_a_redirect(hosts, monkeypatch):
+    (store, at_store), (other, at_other) = hosts
+    monkeypatch.setenv("KELVIN_ARTIFACT_TOKEN", "s3cret")
+    monkeypatch.setenv("KELVIN_ARTIFACT_BASE", store + "/files/")
+    assert fetch("artifact://a1/board.csv").startswith(b"Reference")
+    assert at_store == [("/files/a1/board.csv", "Bearer s3cret")]
+    fetch(store + "/files/b.csv")                                # the store by its address: also
+    assert at_store[-1][1] == "Bearer s3cret"
+    fetch(other + "/b.csv")
+    assert at_other == [("/b.csv", None)]
+    for target, seen in ((other, at_other), (store, at_store)):
+        fetch(f"{store}/go?to={target}/moved.csv")
+        assert at_store[-1 if target == other else -2][1] == "Bearer s3cret"
+        assert seen[-1] == ("/moved.csv", None)
+    monkeypatch.delenv("KELVIN_ARTIFACT_BASE")
+    fetch(store + "/c.csv")
+    assert at_store[-1] == ("/c.csv", None)                      # no store configured, no token
+
+
+def test_the_origin_is_scheme_host_and_port():
+    from artifacts import _origin
+    assert _origin("https://Host/x") == _origin("https://host:443/y")
+    assert len({_origin(u) for u in ("https://host", "http://host", "https://host:8443",
+                                     "https://host.evil.com", "https://host@evil.com")}) == 5
+
+
+@pytest.mark.parametrize("ref", [
+    "artifact://", "artifact:///a", "artifact://a/", "artifact://a//b", "artifact://.",
+    "artifact://..", "artifact://a/../b", "artifact://a/./b", "artifact://a\\..\\b",
+    "artifact://%2e%2e/b", "artifact://a?b=1", "artifact://a#b", "artifact://a\tb",
+    "artifact://a b", "artifact:a", "artifact://[a", "artifact://a:x/b"])
+def test_an_artifact_id_is_plain_names_or_refused(hosts, monkeypatch, ref):
+    import artifacts
+    (store, at_store), _ = hosts
+    monkeypatch.setenv("KELVIN_ARTIFACT_BASE", store)
+    with pytest.raises(artifacts.ArtifactError):
+        fetch(ref)
+    assert reason(S._read_bom, ref) is Reason.BOM_UNREADABLE
+    assert at_store == []
+
+
+def test_the_artifact_base_must_be_a_web_address(monkeypatch, tmp_path):
+    (tmp_path / "a.csv").write_text("Reference,MPN\nR1,X\n")
+    monkeypatch.setenv("KELVIN_ARTIFACT_BASE", tmp_path.as_uri())
+    assert reason(S._read_bom, "artifact://a.csv") is Reason.BOM_UNREADABLE
+
+
+def test_a_bom_that_is_not_there_has_a_reason(tmp_path):
+    assert reason(S._read_bom, str(tmp_path / "none.csv")) is Reason.BOM_UNREADABLE
