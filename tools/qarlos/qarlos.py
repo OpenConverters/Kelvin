@@ -32,6 +32,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -194,8 +195,36 @@ Reply with STRICT JSON, no prose outside it:
  "corrected_evidence": "<the evidence restated accurately, quoting real values>"}"""
 
 
+class JudgeError(RuntimeError):
+    """The model did not run, or did not answer in the agreed form. Never a verdict."""
+
+
+def ask(system, prompt, model, timeout):
+    """One model call -> the JSON object it replied with. Raises JudgeError otherwise."""
+    cmd = [CLAUDE, "-p", "--append-system-prompt", system]
+    if model:
+        cmd += ["--model", model]
+    try:
+        p = subprocess.run(cmd, input=prompt, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired as e:
+        raise JudgeError(f"claude timed out after {timeout}s") from e
+    if p.returncode != 0:
+        raise JudgeError((p.stderr or p.stdout)[-500:])
+    txt = (p.stdout or "").strip()
+    m = re.search(r"\{.*\}", txt, re.S)
+    if not m:
+        raise JudgeError(f"no JSON in reply: {txt[:300]}")
+    try:
+        return json.loads(m.group(0))
+    except json.JSONDecodeError as e:
+        raise JudgeError(f"bad JSON ({e}): {txt[:300]}") from e
+
+
 def verify(case, finding, model, timeout):
-    """Adversarial re-check against the RAW record. Only survivors get filed."""
+    """Adversarial re-check against the RAW record. Only survivors get filed.
+
+    A verifier that could not run answers "error", not "refuted": a timeout is no evidence
+    against the claim, and "refuted" dropped the finding without a trace (ABT #3946)."""
     payload = {
         "claim": finding,
         "case": compact(case, max_candidates=6),
@@ -203,22 +232,13 @@ def verify(case, finding, model, timeout):
     prompt = ("A reviewer claims the following defect. Try to refute it.\n\n```json\n"
               + json.dumps(payload, ensure_ascii=False, indent=1)
               + "\n```\n\nReply with the strict JSON described.")
-    cmd = [CLAUDE, "-p", "--append-system-prompt", VERIFY_SYSTEM]
-    if model:
-        cmd += ["--model", model]
     try:
-        p = subprocess.run(cmd, input=prompt, capture_output=True, text=True, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        return {"verdict": "refuted", "reason": f"verifier timed out after {timeout}s"}
-    if p.returncode != 0:
-        return {"verdict": "refuted", "reason": (p.stderr or p.stdout)[-300:]}
-    m = re.search(r"\{.*\}", (p.stdout or "").strip(), re.S)
-    if not m:
-        return {"verdict": "refuted", "reason": "verifier returned no JSON"}
-    try:
-        return json.loads(m.group(0))
-    except json.JSONDecodeError as e:
-        return {"verdict": "refuted", "reason": f"verifier JSON error: {e}"}
+        v = ask(VERIFY_SYSTEM, prompt, model, timeout)
+    except JudgeError as e:
+        return {"verdict": "error", "reason": str(e)}
+    if v.get("verdict") not in ("confirmed", "refuted"):
+        return {"verdict": "error", "reason": f"unknown verdict {v.get('verdict')!r}"}
+    return v
 
 
 # Where a confirmed defect belongs. A units error in the catalogue is TAS's to fix; a
@@ -280,6 +300,7 @@ def compact(case, max_candidates=6):
         row = c.get("_row") or {}
         out["candidates"].append({
             "mpn": c.get("mpn"),
+            **({"rank": c["rank"]} if "rank" in c else {}),
             "manufacturer": (c.get("_key") or "").split("␟")[0],
             "tool_status": c.get("status"), "tool_grade": c.get("grade"),
             "direction": c.get("direction"), "footprint": c.get("footprint"),
@@ -298,23 +319,10 @@ def judge(case, model, timeout):
     payload = json.dumps(compact(case), ensure_ascii=False, indent=1)
     prompt = ("Audit this cross-reference result.\n\n"
               "```json\n" + payload + "\n```\n\nReply with the strict JSON described.")
-    cmd = [CLAUDE, "-p", "--append-system-prompt", SYSTEM]
-    if model:
-        cmd += ["--model", model]
     try:
-        p = subprocess.run(cmd, input=prompt, capture_output=True, text=True, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        return {"_judge_error": f"claude timed out after {timeout}s"}
-    if p.returncode != 0:
-        return {"_judge_error": (p.stderr or p.stdout)[-500:]}
-    txt = (p.stdout or "").strip()
-    m = re.search(r"\{.*\}", txt, re.S)
-    if not m:
-        return {"_judge_error": f"no JSON in reply: {txt[:300]}"}
-    try:
-        return json.loads(m.group(0))
-    except json.JSONDecodeError as e:
-        return {"_judge_error": f"bad JSON ({e}): {txt[:300]}"}
+        return ask(SYSTEM, prompt, model, timeout)
+    except JudgeError as e:
+        return {"_judge_error": str(e)}
 
 
 def signature(case, f):
@@ -353,10 +361,27 @@ def population_of(f):
         return {"error": f"{type(e).__name__}: {e}"}
 
 
+def claim_of(case, f):
+    """What a re-test needs to put the SAME question again: the exact parts and the claim."""
+    return {"family": case["family"], "original": case["original"]["mpn"],
+            "manufacturer": case["original"]["manufacturer"], "targets": case["targets"],
+            "candidate": f.get("candidate"), "title": f.get("title"),
+            "defect_in": f.get("defect_in"), "what_is_wrong": f.get("what_is_wrong"),
+            "evidence": f.get("evidence"), "expected": f.get("expected"),
+            "population_query": f.get("population_query")}
+
+
+def pinned_args(claim):
+    """probe.mjs arguments that rerun exactly this case. A seed does not (see probe.mjs)."""
+    return ["--families", claim["family"], "--original-mpn", claim["original"],
+            "--original-mfr", claim["manufacturer"],
+            "--targets", json.dumps(claim["targets"], ensure_ascii=False)] + (
+                ["--candidate", claim["candidate"]] if claim["candidate"] else [])
+
+
 def file_abt(case, f, seed, dry, verdict):
     o = case["original"]
-    repro = (f"node tools/qarlos/probe.mjs --seed {seed} "
-             f"--families {case['family']} --per-family {os.environ.get('QARLOS_PF','2')}")
+    repro = "node tools/qarlos/probe.mjs " + shlex.join(pinned_args(claim_of(case, f)))
     where = f.get("defect_in", "ranking")
     route = DEFECT_ROUTE.get(where, "kelvin")
     pop = f.get("_population")
@@ -406,7 +431,7 @@ instructed to refute it. Verdict: {verdict.get('verdict')}.
 {verdict.get('reason','')}
 {('Corrected evidence: ' + verdict['corrected_evidence']) if verdict.get('corrected_evidence') else ''}
 
-REPRODUCE (the seed pins the part selection; the model pins the judgement)
+REPRODUCE (the exact original, target makers and candidate; drawn in a run with seed {seed})
   cd Kelvin && {repro}
   judged and verified by: {os.environ.get('QARLOS_MODEL_USED', DEFAULT_MODEL)} (Claude Code)
 
@@ -458,7 +483,6 @@ def main():
     ap.add_argument("--json", default="",
                     help="write the run result here so a caller can re-test exactly")
     a = ap.parse_args()
-    os.environ["QARLOS_PF"] = str(a.per_family)
     os.environ["QARLOS_MODEL_USED"] = a.model
 
     for tool, path in (("claude", CLAUDE), ("abt", ABT), ("node", NODE)):
@@ -510,7 +534,11 @@ def main():
             # Qarlos checks its own work: an independent pass, told to refute the
             # claim against the RAW record, decides whether it is worth a human's time.
             vv = verify(case, f, a.model, a.timeout)
-            if vv.get("verdict") != "confirmed":
+            if vv["verdict"] == "error":
+                print(f"    SELF-CHECK DID NOT RUN, finding not filed: {vv['reason'][:200]}")
+                n_err += 1
+                continue
+            if vv["verdict"] != "confirmed":
                 print(f"    REFUTED by self-check: {vv.get('reason','')[:200]}")
                 n_refuted += 1
                 continue
@@ -525,11 +553,9 @@ def main():
                 "family": case["family"], "original": o.get("mpn"),
                 "candidate": f.get("candidate"), "title": f.get("title"),
                 "severity": f.get("severity"), "defect_in": f.get("defect_in"),
-                "repro": {"seed": seed, "families": case["family"],
-                          "per_family": a.per_family},
-                # loop.py re-runs this after the fix. A catalogue ticket is not closed
-                # by the sampled part going clean — the population must go to zero.
-                "population_query": f.get("population_query"),
+                # What retest.py puts to the judge again after the fix. A catalogue ticket is
+                # not closed by the sampled part going clean: the population must go to zero.
+                "claim": claim_of(case, f),
                 "population_before": (f.get("_population") or {}).get("population"),
             })
             if tid:

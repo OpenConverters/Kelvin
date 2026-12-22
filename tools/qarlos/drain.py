@@ -4,14 +4,13 @@
 loop.py only runs Minion on the findings ITS round just filed; anything beyond
 --max-fixes, and anything filed by a manual or report-only run, stays 'reported'
 on the board forever. This walks the board instead. Same closing discipline as
-the loop: a ticket is resolved only when the auditor's own evidence is gone —
-the population query returns zero AND the seeded re-test no longer claims the
-candidate. "Minion says it fixed it" never closes a ticket.
+the loop (retest.py): a ticket is resolved only when its population query returns
+zero AND the judge, shown the ticket's own case again, says the defect is gone.
+"Minion says it fixed it" never closes a ticket.
 
 The round state JSONs are overwritten hourly, so the durable record is the
-ticket body itself: the REPRODUCE line pins the seed/families, the sweep query
-pins the population. Both are parsed from `abt view`. A ticket whose body has
-neither is left for a human, loudly.
+ticket body itself: the parts, the claim and the population query are parsed from
+`abt view`. A ticket that cannot be parsed is "not verified" and left for a human.
 
   drain.py                      # list what would run, touch nothing
   drain.py --go                 # run Minion WITHOUT commit (tree left for review)
@@ -30,16 +29,17 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from loop import ABT, MINION, STATE, log, qarlos, rebuild_kelvin_and_shards, sweep  # noqa: E402
+import retest  # noqa: E402
+from loop import MINION, STATE  # noqa: E402
+from retest import abt, log  # noqa: E402
 
 PRIORITY = {"critical": 0, "high": 1, "medium": 2, "low": 3}
 
 
 def board():
     """Reported tickets filed by the auditor: [(id, priority, to, title)]."""
-    p = subprocess.run([ABT, "list"], capture_output=True, text=True)
     rows = []
-    for line in p.stdout.splitlines():
+    for line in abt("list").splitlines():
         m = re.match(r"#\s*(\d+)\s+(\w+)\s+(\w+)\s+(\S+)\s+(\S+)\s+(.*)", line)
         if m and m.group(2) == "reported" and m.group(4) == "qarlos":
             rows.append((int(m.group(1)), m.group(3), m.group(5), m.group(6)))
@@ -47,60 +47,50 @@ def board():
 
 
 def ticket_body(tid):
-    return subprocess.run([ABT, "view", str(tid)], capture_output=True, text=True).stdout
+    return abt("view", str(tid))
 
 
-def parse_repro(body):
-    """seed/families/per-family from the REPRODUCE line (qarlos.py or probe.mjs form)."""
-    seed = re.search(r"--seed\s+(\d+)", body)
-    fam = re.search(r"--families\s+([\w,]+)", body)
-    per = re.search(r"--per-family\s+(\d+)", body)
-    if not (seed and fam):
-        return None
-    return {"seed": int(seed.group(1)), "families": fam.group(1),
-            "per_family": int(per.group(1)) if per else 1}
+def parse_claim(body):
+    """The claim retest.py needs, from the ticket body qarlos.file_abt wrote.
 
+    Raises ValueError naming what cannot be read: a re-test on half a claim is not one. That
+    includes a population query that does not parse, which used to skip the population gate."""
+    body = body.split("\n  Comments (", 1)[0]
 
-def parse_population_query(body):
-    """The sweep query the auditor filed as the defect's population, if any.
+    def one(pattern, what):
+        m = re.search(pattern, body, re.M | re.S)
+        if not m:
+            raise ValueError(f"the ticket body states no {what}")
+        return m.group(1).strip()
 
-    abt view wraps long bodies, so the JSON may span lines with leading
-    indentation; join and strip before parsing. A query that will not parse is
-    treated as absent — the seeded re-test still gates the close.
-    """
-    m = re.search(r"--query\s+'(.*?)'", body, re.DOTALL)
+    head = one(r"^\s*(ORIGINAL   [^\n]+)", "ORIGINAL")
+    m = re.fullmatch(r"ORIGINAL   (.+?) \((.+)\), family (\w+), category \w+", head)
     if not m:
-        return None
-    text = "".join(ln.strip() for ln in m.group(1).splitlines())
-    try:
-        return json.loads(text)
-    except json.JSONDecodeError:
-        log("   population query in ticket body did not parse — skipping the sweep gate")
-        return None
-
-
-def still_claimed(retest, body):
-    """Findings from the seeded re-test that involve a candidate the ticket names.
-
-    Conservative on the open side: ANY surviving claim on a candidate mentioned
-    in the ticket keeps it open, even if the wording changed. A claim on an
-    unrelated candidate does not (it is a new finding for a filing round, not
-    evidence this ticket's defect survived).
-    """
-    hits = []
-    for f in retest.get("findings", []):
-        if f.get("refuted"):
-            continue
-        cand = f.get("candidate")
-        if cand and cand in body:
-            hits.append(f)
-    return hits
+        raise ValueError(f"unreadable line: {head}")
+    q = re.search(r"--query\s+'(.*?)'\s*$", body, re.S | re.M)
+    if q:
+        # abt view may wrap a long body, so the JSON can span indented lines.
+        query = json.loads("".join(ln.strip() for ln in q.group(1).splitlines()))
+    elif "population query:" in body:
+        raise ValueError("the ticket names a population query that cannot be read")
+    else:
+        query = None
+    return {
+        "original": m.group(1), "manufacturer": m.group(2), "family": m.group(3),
+        "title": one(r"^\s*Issue #\d+: ([^\n]+)", "title"),
+        "defect_in": one(r"^\s*DEFECT IS IN: (\w+)", "DEFECT IS IN"),
+        "candidate": one(r"^\s*CANDIDATE  ([^\n]+)", "CANDIDATE"),
+        "targets": [t.strip() for t in one(r"^\s*TARGETS    ([^\n]+)", "TARGETS").split(", ")],
+        "what_is_wrong": one(r"^\s*WHAT THE TOOL SAID\n(.*?)^\s*EVIDENCE$", "WHAT THE TOOL SAID"),
+        "evidence": one(r"^\s*EVIDENCE\n(.*?)^\s*WHAT IT SHOULD HAVE SAID$", "EVIDENCE"),
+        "expected": one(r"^\s*WHAT IT SHOULD HAVE SAID\n(.*?)^\s*VERIFICATION$",
+                        "WHAT IT SHOULD HAVE SAID"),
+        "population_query": query,
+    }
 
 
 def drain_one(tid, to, title, do_commit):
     body = ticket_body(tid)
-    repro = parse_repro(body)
-    popq = parse_population_query(body)
     log(f"── Minion on ABT #{tid} [{to}]: {title[:90]}")
 
     cmd = [sys.executable, str(MINION), str(tid)]
@@ -125,60 +115,13 @@ def drain_one(tid, to, title, do_commit):
         log(f"   Minion could not close #{tid} (rc={rc}) — left open")
         return "minion_failed"
 
-    # A Kelvin fix only becomes visible to the auditor after a re-index.
-    if to == "kelvin":
-        if not rebuild_kelvin_and_shards():
-            subprocess.run([ABT, "comment", str(tid), "--body",
-                            "Re-test skipped: rebuilding Kelvin/shards failed, so the "
-                            "auditor would have re-read the OLD extraction."])
-            return "rebuild_failed"
-
-    # A catalogue fix is judged on the POPULATION, not on the sampled part.
-    if popq:
-        after = sweep(popq)
-        before = re.search(r"(\d[\d,]*)\s+of\s+[\d,]+\s+in\s", body)
-        log(f"   population {before.group(1) if before else '?'} -> {after}")
-        if after:
-            subprocess.run([ABT, "comment", str(tid), "--body",
-                            f"Backlog drain re-ran the population query after the fix: "
-                            f"{after} records still match. The ticket stays open until "
-                            f"the population is zero (repaired or quarantined).\n\n"
-                            f"  python3 tools/qarlos/sweep.py --query '{json.dumps(popq)}'"])
-            subprocess.run([ABT, "update", str(tid), "--status", "reported"])
-            return "population_survives"
-
-    if not repro:
-        subprocess.run([ABT, "comment", str(tid), "--body",
-                        "Backlog drain: Minion reports fixed"
-                        + (" and the population query returns zero" if popq else "")
-                        + ", but the ticket body carries no parseable REPRODUCE seed, so "
-                        "the seeded re-test cannot run. Left at 'fixed' for a manual "
-                        "confirmation — not resolved without the auditor's evidence."])
-        return "no_seed"
-
-    log(f"   re-testing seed {repro['seed']} / {repro['families']}")
-    retest = qarlos(["--per-family", str(repro["per_family"]),
-                     "--families", repro["families"], "--seed", str(repro["seed"])],
-                    STATE / f"drain_retest_{tid}.json")
-    hits = still_claimed(retest, body)
-    if hits:
-        log(f"   STILL PRESENT — reopening #{tid}")
-        subprocess.run([ABT, "comment", str(tid), "--body",
-                        "Backlog drain re-ran the original seeded case after the fix and "
-                        "a claim on this ticket's candidate is STILL present:\n\n"
-                        + "\n".join(f"  - {h.get('title')}" for h in hits[:3])
-                        + "\n\nReopening. The change did not address the cause."])
-        subprocess.run([ABT, "update", str(tid), "--status", "reported"])
-        return "still_present"
-
-    log(f"   CONFIRMED — resolving #{tid}")
-    subprocess.run([ABT, "comment", str(tid), "--body",
-                    f"Backlog drain: Qarlos re-ran the original seeded case (--seed "
-                    f"{repro['seed']} --families {repro['families']}) after the fix"
-                    + (", and the population query returns zero" if popq else "")
-                    + ". The finding is gone. Confirmed by the auditor's own evidence."])
-    subprocess.run([ABT, "resolve", str(tid)])
-    return "resolved"
+    try:
+        claim = parse_claim(body)
+    except ValueError as e:
+        claim, result = {}, retest.unverified(retest.Why.CLAIM_UNREADABLE, e)
+    else:
+        result = retest.retest(claim)
+    return retest.record(tid, claim, result).name.lower()
 
 
 def main():
@@ -197,8 +140,7 @@ def main():
         for tid in (int(x) for x in a.include.split(",") if x.strip()):
             if tid in have:
                 continue
-            p = subprocess.run([ABT, "list"], capture_output=True, text=True)
-            m = re.search(rf"#\s*{tid}\s+reported\s+(\w+)\s+\S+\s+(\S+)\s+(.*)", p.stdout)
+            m = re.search(rf"#\s*{tid}\s+reported\s+(\w+)\s+\S+\s+(\S+)\s+(.*)", abt("list"))
             if m:
                 rows.append((tid, m.group(1), m.group(2), m.group(3)))
             else:

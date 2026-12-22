@@ -3,16 +3,11 @@
 
     audit  ->  file  ->  fix  ->  RE-TEST THE SAME CASE  ->  resolve or reopen
 
-The re-test is what makes this a loop rather than two tools in a trenchcoat. Qarlos'
-part selection is seeded, so the case that produced a finding can be reproduced exactly;
-after Minion changes something, the identical seed and family are run again and the
-ticket is only resolved when the finding is GONE from that rerun. "Minion says it fixed
-it" never closes a ticket.
-
-A fix in Kelvin changes the code that builds the shards, so the shards are rebuilt
-between the fix and the re-test — otherwise the auditor re-reads the old extraction and
-reports the fix as a no-op. (That is ABT #426, and it is exactly the trap this loop
-would fall into.)
+The re-test is what makes this a loop rather than two tools in a trenchcoat. After Minion
+changes something, retest.py rebuilds the engine and the shards, runs the ticket's own case
+(the same original, target makers and candidate) and asks the judge about that one claim.
+The ticket is resolved only when the answer is "gone"; a re-test that could not look says
+"not verified" and leaves it open. "Minion says it fixed it" never closes a ticket.
 
 WHAT IT WILL NOT DO ON ITS OWN
   * commit — unless --commit is passed (Minion leaves the tree dirty for review by default)
@@ -28,58 +23,35 @@ import json
 import subprocess
 import sys
 import time
-from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-KELVIN = HERE.parent.parent
+sys.path.insert(0, str(HERE))
+import qarlos  # noqa: E402
+import retest  # noqa: E402
+from retest import log  # noqa: E402
+
 QARLOS = HERE / "qarlos.py"
 MINION = HERE / "minion.py"
-ABT = str(Path.home() / ".local/bin/abt")
 STATE = Path.home() / ".qarlos"
-SHARD_BUILD = KELVIN / "web" / "scripts" / "build-kelvin-shards.sh"
 
 
-def log(msg):
-    print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] {msg}", flush=True)
+class AuditFailed(RuntimeError):
+    """The audit did not run to its end. Not the same thing as an audit without findings."""
 
 
-def sweep(query):
-    """How many records still match the defect. None if the query cannot be run."""
-    sys.path.insert(0, str(HERE))
-    try:
-        from sweep import run as sweep_run
-        return sweep_run(query, limit=5)["population"]
-    except Exception as e:  # noqa: BLE001
-        log(f"   population query failed: {e}")
-        return None
-
-
-def qarlos(args, out_json):
-    cmd = [sys.executable, str(QARLOS), "--json", str(out_json)] + args
-    p = subprocess.run(cmd, text=True)
+def audit(args, out_json):
+    """Run qarlos.py and read ITS result. The file of an earlier run is removed first: a crash
+    used to hand Minion the previous round's findings, or read as "nothing found"."""
+    out_json = Path(out_json)
+    out_json.unlink(missing_ok=True)
+    p = subprocess.run([sys.executable, str(QARLOS), "--json", str(out_json)] + args, text=True)
     if p.returncode != 0:
-        log(f"qarlos exited {p.returncode}")
+        raise AuditFailed(f"qarlos exited {p.returncode}")
     try:
-        return json.loads(Path(out_json).read_text())
-    except Exception:  # noqa: BLE001
-        return {"findings": []}
-
-
-def rebuild_kelvin_and_shards():
-    """A code fix that nothing re-indexes is a fix the auditor cannot see."""
-    log("rebuilding Kelvin + shards so the re-test reads the FIXED extraction")
-    for cmd in (["cmake", "--build", "build", "-j8"],
-                ["bash", str(SHARD_BUILD)]):
-        p = subprocess.run(cmd, cwd=str(KELVIN), capture_output=True, text=True,
-                           timeout=7200)
-        if p.returncode != 0:
-            log(f"  FAILED: {' '.join(cmd)}\n{(p.stderr or p.stdout)[-1500:]}")
-            return False
-    # The browser engine must match the shard format the fix may have changed.
-    subprocess.run(["cp", str(KELVIN / "build-wasm" / "kelvin.js"),
-                    str(KELVIN / "web" / "public" / "kelvin.js")], check=False)
-    return True
+        return json.loads(out_json.read_text())
+    except (OSError, ValueError) as e:
+        raise AuditFailed(f"qarlos left no readable result: {e}") from e
 
 
 def main():
@@ -95,6 +67,7 @@ def main():
     a = ap.parse_args()
     STATE.mkdir(parents=True, exist_ok=True)
 
+    failed = 0
     for it in range(1, a.iterations + 1):
         log(f"═══ round {it}/{a.iterations} ═══")
         base = ["--per-family", str(a.per_family)]
@@ -105,10 +78,18 @@ def main():
         if a.file:
             base += ["--file"]
 
-        res = qarlos(base, STATE / f"round{it}.json")
+        try:
+            res = audit(base, STATE / f"round{it}.json")
+        except AuditFailed as e:
+            log(f"round {it}: AUDIT FAILED, no result: {e}")
+            failed += 1
+            if a.interval and it < a.iterations:
+                time.sleep(a.interval)
+            continue
         found = [f for f in res.get("findings", []) if f.get("abt")]
         log(f"round {it}: {res.get('clean',0)} clean, {res.get('claimed',0)} claimed, "
-            f"{res.get('refuted',0)} refuted by self-check, {len(found)} filed")
+            f"{res.get('refuted',0)} refuted by self-check, {res.get('errors',0)} errors, "
+            f"{len(found)} filed")
 
         if not found:
             if a.interval and it < a.iterations:
@@ -126,63 +107,14 @@ def main():
                 log(f"   Minion could not close #{tid} (rc={rc}) — left open")
                 continue
 
-            # A Kelvin fix only becomes visible to the auditor after a re-index.
-            if f.get("defect_in") in ("extraction", "ranking"):
-                if not rebuild_kelvin_and_shards():
-                    subprocess.run([ABT, "comment", str(tid), "--body",
-                                    "Re-test skipped: rebuilding Kelvin/shards failed, so "
-                                    "the auditor would have re-read the OLD extraction."])
-                    continue
-
-            # A catalogue fix is judged on the POPULATION, not on the sampled part.
-            # Repairing the one row Qarlos happened to draw would otherwise pass the
-            # seeded re-test and close a ticket covering thousands of siblings.
-            if f.get("population_query"):
-                after = sweep(f["population_query"])
-                before = f.get("population_before")
-                log(f"   population {before} -> {after}")
-                if after:
-                    log(f"   {after} records still match — NOT closing #{tid}")
-                    subprocess.run([ABT, "comment", str(tid), "--body",
-                                    f"Qarlos re-ran the population query after the fix: "
-                                    f"{before} -> {after} records still match.\n\n"
-                                    "The sampled part may be repaired, but this defect is "
-                                    "not one record. The ticket stays open until the "
-                                    "population is zero (repaired or quarantined).\n\n"
-                                    f"  python3 tools/qarlos/sweep.py --query "
-                                    f"'{json.dumps(f['population_query'])}'"])
-                    subprocess.run([ABT, "update", str(tid), "--status", "reported"])
-                    continue
-
-            log(f"   re-testing seed {f['repro']['seed']} / {f['repro']['families']}")
-            retest = qarlos(["--per-family", str(f["repro"]["per_family"]),
-                             "--families", f["repro"]["families"],
-                             "--seed", str(f["repro"]["seed"])]
-                            + (["--model", a.model] if a.model else []),
-                            STATE / f"retest_{tid}.json")
-            still = [x for x in retest.get("findings", [])
-                     if x.get("signature") == f["signature"]]
-            if still:
-                log(f"   STILL PRESENT — reopening #{tid}")
-                subprocess.run([ABT, "comment", str(tid), "--body",
-                                "Qarlos re-ran the original seeded case after the fix and "
-                                "the finding is STILL present:\n\n"
-                                f"{still[0].get('title')}\n\n"
-                                "Reopening. The change did not address the cause."])
-                subprocess.run([ABT, "update", str(tid), "--status", "reported"])
-            else:
-                log(f"   CONFIRMED FIXED — resolving #{tid}")
-                subprocess.run([ABT, "comment", str(tid), "--body",
-                                "Qarlos re-ran the original seeded case "
-                                f"(--seed {f['repro']['seed']} --families "
-                                f"{f['repro']['families']}) after the fix. The finding is "
-                                "gone. Confirmed by the auditor that raised it."])
-                subprocess.run([ABT, "resolve", str(tid)])
+            # Only Outcome.GONE resolves; retest.record is the one place that does it.
+            claim = f["claim"]
+            retest.record(tid, claim, retest.retest(claim, a.model or qarlos.DEFAULT_MODEL))
 
         if a.interval and it < a.iterations:
             log(f"sleeping {a.interval}s")
             time.sleep(a.interval)
-    return 0
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

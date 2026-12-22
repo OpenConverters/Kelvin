@@ -120,7 +120,9 @@ def main():
             continue
         f["candidate"] = first if f.get("candidate") == "<first>" else f.get("candidate")
         v = verify(case, f, a.model, a.timeout)
-        ok = v.get("verdict") == "refuted"
+        if v["verdict"] == "error":
+            sys.exit(f"the verifier did not run, nothing was calibrated: {v['reason']}")
+        ok = v["verdict"] == "refuted"
         print(f"  [{'PASS' if ok else 'FAIL'}] must refute — {b['why']}")
         print(f"         verdict={v.get('verdict')}: {v.get('reason','')[:180]}")
         if not ok:
