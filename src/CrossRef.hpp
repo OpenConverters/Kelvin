@@ -5333,7 +5333,10 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                   ? "an identity parameter differs from the original"
                                   : "a critical rating falls far below the original");
             demote();
-            penalty += opt.gate_weight * kVerdictFailPenalty;
+            // A primary rating's FAIL grows with log(shortfall) beyond the fail limit (ABT #3888,
+            // primary_fail_scale); every other FAIL keeps the flat penalty.
+            penalty += opt.gate_weight * kVerdictFailPenalty *
+                       (is_primary_rating(cat, spec.key) ? primary_fail_scale(spec, o, s) : 1.0);
             // A FAIL that is not a rejection must say so, with both values (ABT #3733: connector
             // rated current 0.5 A against 3 A per contact was a bare 'fail' row). Only when this
             // row has said nothing yet and no rule after the loop names it (fail_noted_later).
@@ -7566,8 +7569,12 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             params.push_back({{"name", key}, {"verdict", v}});
             if (v == FAIL || v == WARN) {
                 demote();
+                // A primary rating's FAIL grows with its shortfall (ABT #3888).
                 penalty += opt.gate_weight *
-                           (v == FAIL ? kVerdictFailPenalty : warn_penalty(cmp.warn_depth));
+                           (v == FAIL ? kVerdictFailPenalty *
+                                            (is_primary_rating(cat, key) ? primary_fail_scale(spec, o, s)
+                                                                         : 1.0)
+                                      : warn_penalty(cmp.warn_depth));
                 ++worse;
                 notes.push_back(std::string(label) + " " + fmt(*s, unit) + " against the original's " +
                                 fmt(*o, unit) + " " + at_wf(ow) + " (" +

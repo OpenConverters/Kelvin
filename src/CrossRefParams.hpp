@@ -55,6 +55,46 @@ struct ParamSpec {
 // WARNs (score_candidate). Both rated currents must be stated; otherwise the rule does nothing.
 constexpr double kRatedCurrentFarAboveRatio = 100.0;
 
+// A FAIL on a PRIMARY rating grows with the size of the shortfall (decision 2026-12-22, ABT
+// #3888; Qarlos r49 #33: AO3160E, a 500 ohm / 40 mA SOT23, ranked 4th for IPDQ60T017S7, a
+// 17 mOhm / 113 A part, above a part three times worse on power, because every FAIL cost the
+// same flat penalty whatever its size). The FAIL penalty is multiplied by
+//
+//     1 + kPrimaryFailLogWeight * max(0, ln(r / r_fail))
+//
+// where r is the shortfall as a ratio >= 1 (original / substitute for a higher-is-better
+// rating, substitute / original for a lower-is-better one) and r_fail the ratio at which the
+// table's fail limit sits (1 / tol_factor, or tol_factor). A FAIL at the fail limit therefore
+// costs the flat penalty exactly as before (and stays just above the deepest WARN), and each
+// e-fold beyond it adds one more flat penalty: a 1000x shortfall costs about 7.5x a FAIL just
+// past the limit. Verdicts and grade caps are unchanged: this only orders.
+// Applied by the caller to the ratings is_primary_rating lists (CrossRef.hpp); a spec with an
+// additive band, no finite fail limit, or an unstated / non-positive value keeps the flat
+// penalty (multiplier 1).
+constexpr double kPrimaryFailLogWeight = 1.0;
+inline double primary_fail_scale(const ParamSpec& spec, std::optional<double> o,
+                                 std::optional<double> s) {
+    if (!o || !s || spec.abs_tol) return 1.0;
+    double ov = *o, sv = *s;
+    if (spec.magnitude) {
+        ov = std::fabs(ov);
+        sv = std::fabs(sv);
+    }
+    if (!(ov > 0.0) || !(sv > 0.0)) return 1.0;
+    if (!(spec.tol_factor > 0.0) || !std::isfinite(spec.tol_factor)) return 1.0;
+    double r = 0.0, r_fail = 0.0;
+    if (spec.dir == Dir::Higher) {
+        r = ov / sv;
+        r_fail = 1.0 / spec.tol_factor;
+    } else if (spec.dir == Dir::Lower) {
+        r = sv / ov;
+        r_fail = spec.tol_factor;
+    } else {
+        return 1.0;
+    }
+    return 1.0 + kPrimaryFailLogWeight * std::max(0.0, std::log(r / r_fail));
+}
+
 // ── Class-rank maps (mirror param_check.py) ──────────────────────────────────
 // _DIELECTRIC_RANK — insertion order preserved (CLASS_MATCH: first SUBSTRING wins).
 inline const ClassRank& dielectric_rank() {
