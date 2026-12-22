@@ -15,12 +15,17 @@
 //   * every penalty is finite and non-negative — no NaN leaking from a bad ratio
 //   * an EXACT COPY of the original is always offered, is never rejected, reads
 //     as "equivalent" (nothing is better or worse than itself), and never needs
-//     a major review or redesign. It may be OUTRANKED by a genuinely better part
+//     a major review or redesign (one approved exception: surge_waveform_unstated). It may be OUTRANKED by a genuinely better part
 //     (a smaller footprint frees board space — the intended right-sizing
 //     tie-breaker), so "ranks first" is NOT asserted; "is a clean match" is.
 //   * the ranking is deterministic — same question, same answer
+#include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <fstream>
+#include <stdexcept>
 #include <string>
+#include <utility>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -36,143 +41,152 @@ using nlohmann::json;
 namespace {
 std::string fixtures() { return std::string(KELVIN_TEST_DIR) + "/fixtures"; }
 
-// Browse row -> flat spec, per family. This mirrors CrossRefView.vue's spec()
-// builders: same field names the engine reads, `_key` carrying identity so the
-// MOSFET-id-collision class of bug is exercised, not sidestepped.
-json spec_for(const std::string& cat, const json& row) {
-    auto num = [&](const char* k) -> json {
-        auto it = row.find(k);
-        if (it != row.end() && it->is_number() && it->get<double>() > 0) return *it;
-        return json(nullptr);
-    };
-    auto s = [&](const char* k) -> std::string {
-        auto it = row.find(k);
-        return (it != row.end() && it->is_string()) ? it->get<std::string>() : "";
-    };
-    auto raw = [&](const char* k) -> json {
-        auto it = row.find(k);
-        return (it != row.end() && it->is_number()) ? *it : json(nullptr);
-    };
-    json o{{"_key", s("manufacturer") + "|" + s("mpn")}, {"mpn", s("mpn")}};
-    // shared physical size + lifecycle, as base() does
-    for (const char* k : {"lengthM", "widthM", "heightM"}) {
-        auto it = row.find(k);
-        if (it != row.end() && !it->is_null()) o[std::string(k) == "lengthM"  ? "length_m"
-                                                : std::string(k) == "widthM" ? "width_m"
-                                                                             : "height_m"] = *it;
-    }
-    if (!s("caseCode").empty()) o["case_code"] = s("caseCode");
-    if (!s("mount").empty()) o["mount"] = s("mount");
-    o["lifecycle_status"] = row.at("lifecycleStatus");
-    // v26 (ABT #2608), as crossref.js base() projects it
-    o["provenance_inferred_only"] = row.value("provenanceInferredOnly", false);
+// Browse row -> flat spec, exactly as the web app builds it: tests/fixtures/crossref_spec_table.json
+// lists every field web/src/crossref.js sends, per model, with the row field it reads and the
+// projection it applies. The table is generated from crossref.js (tests/crossref_spec_table.mjs)
+// and the case "fuzz: the spec table is what crossref.js sends" fails when the two drift, so no
+// field list is kept by hand here (it used to be, and lacked 30 of 44 MOSFET fields: ABT #3947).
+const json& spec_table() {
+    static const json t = [] {
+        std::ifstream in(fixtures() + "/crossref_spec_table.json");
+        if (!in) throw std::runtime_error("crossref_spec_table.json is missing");
+        return json::parse(in);
+    }();
+    return t;
+}
 
-    if (cat == "mosfet") {
-        o["vds"] = num("vds_rated"); o["id"] = num("id_continuous");
-        o["rds_on"] = num("rds_on"); o["qg"] = num("qg_total");
-        o["vgs_threshold_max"] = num("vgs_threshold_max"); o["technology"] = s("technology");
-    } else if (cat == "diode") {
-        o["vrrm"] = num("vrrm_rated"); o["if_avg"] = num("if_avg_rated");
-        o["vf"] = num("vf_typ"); o["technology"] = s("technology");
-        // owner A11 (2026-11-21): synced with crossref.js — tonight's diode fields
-        o["tvs_polarity"] = s("tvs_polarity").empty() ? json(nullptr) : json(s("tvs_polarity"));
-        o["vz_test_current"] = num("vz_test_current");
-        // v26 (owner 2026-11-29, ABT #2609): synced with crossref.js — the surge current I_FSM
-        o["surge_current"] = num("surge_current");
-    } else if (cat == "capacitor") {
-        o["value_si"] = num("capacitance"); o["voltage"] = num("v_rated");
-        o["esr"] = num("esr"); o["technology"] = s("technology");
-        o["dielectric_code"] = s("dielectric_code");
-        // owner A11 (2026-11-21): synced with crossref.js — the stated maximum height (C8)
-        o["height_max"] = num("height_max");
-        // v26 (ABT #2676): synced with crossref.js — the rated endurance
-        o["endurance_h"] = num("lifetime_endurance");
-    } else if (cat == "resistor") {
-        o["value_si"] = num("resistance"); o["power_rating"] = num("power_rating");
-    } else if (cat == "magnetic") {
-        o["value_si"] = num("inductance"); o["saturation_current"] = num("saturation_current");
-        o["rated_current"] = num("rated_current"); o["dcr"] = num("dcr");
-    } else if (cat == "connector") {
-        o["family"] = s("family"); o["positions"] = num("positions");
-        o["rated_current_A"] = num("rated_current"); o["rated_voltage_V"] = num("rated_voltage");
-    } else if (cat == "analog") {
-        o["subtype"] = s("device_type"); o["channels"] = num("channels");
-        o["supply_max_V"] = num("vsupply_max"); o["gbw"] = num("gain_bandwidth");
-        o["slew_rate"] = num("slew_rate");
-        // owner A11 (2026-11-21): synced with crossref.js — tonight's analog fields (B4, B5,
-        // B7, B11, B12, the switch / mux configuration); counts and temperatures raw
-        o["configuration"] = s("configuration").empty() ? json(nullptr) : json(s("configuration"));
-        o["forward_channels"] = raw("forward_channels");
-        o["reverse_channels"] = raw("reverse_channels");
-        o["gain_min"] = num("minimum_gain"); o["gain_max"] = num("maximum_gain");
-        o["isolation_voltage_V"] = num("isolation_voltage_rms");
-        o["isolation_duration_s"] = num("isolation_duration_s");
-        o["temp_min_C"] = raw("temp_min_c"); o["temp_max_C"] = raw("temp_max_c");
-        o["fixed_gain"] = num("fixed_gain");
-        // v26 (ABT #2660): synced with crossref.js — the SNR and its input frequency (raw)
-        o["snr_db"] = num("snr"); o["snr_frequency"] = raw("snr_frequency");
-        // v27 (ABT #2933): synced with crossref.js — an isolator's maximum data rate
-        o["data_rate"] = num("data_rate");
-        // v27 (ABT #2977): synced with crossref.js — the -3 dB on-path bandwidth
-        o["bandwidth"] = num("bandwidth");
-        // v27 (ABT #2931): synced with crossref.js — the charge injection, raw (signed)
-        o["charge_injection"] = raw("charge_injection");
-        // v27 (ABT #2932): synced with crossref.js — an isolator's default output state
-        o["default_output_state"] =
-            s("default_output_state").empty() ? json(nullptr) : json(s("default_output_state"));
-        // v27 (ABT #2949): synced with crossref.js — the shutdown pins of a stated pinout, raw
-        o["shutdown_pins"] = raw("shutdown_pins");
-    } else if (cat == "igbt") {
-        // web/src/crossref.js XREF igbt (owner 2026-11-15)
-        o["vces"] = num("vces_rated"); o["ic"] = num("ic_continuous");
-        o["vce_sat"] = num("vce_sat"); o["vce_sat_ic"] = num("vce_sat_ic");
-        o["tj_max"] = num("tj_max"); o["technology"] = s("technology");
-        // owner A11 (2026-11-21): synced with crossref.js — Rth(j-c) is passed (A9)
-        o["rth_jc"] = num("rth_jc");
-    } else if (cat == "bjt") {
-        // web/src/crossref.js XREF bjt (owner 2026-11-15)
-        o["vceo"] = num("vceo_rated"); o["ic"] = num("ic_continuous");
-        o["hfe_min"] = num("hfe_min"); o["hfe_ic"] = num("hfe_ic"); o["transition_frequency"] = num("transition_frequency");
-        o["power_dissipation"] = num("power_dissipation");
-        o["vce_sat"] = num("vce_sat"); o["vce_sat_ic"] = num("vce_sat_ic");
-        o["tj_max"] = num("tj_max");
-        if (!s("polarity").empty()) o["polarity"] = s("polarity");
-        o["technology"] = s("technology");
-        // v25 bias resistors (ABT #2445), as crossref.js projects them
-        if (auto it = row.find("prebiased"); it != row.end() && it->is_boolean())
-            o["prebiased"] = *it;
-        o["bias_r1"] = num("bias_r1"); o["bias_r2"] = num("bias_r2");
-        o["bias_r2_open"] = row.value("bias_r2_open", false);
-    } else if (cat == "varistor") {
-        // web/src/crossref.js XREF varistor (owner 2026-11-15)
-        o["value_si"] = num("varistor_voltage"); o["clamping_voltage"] = num("clamping_voltage");
-        o["peak_surge_current"] = num("peak_surge_current");
-        o["max_continuous_dc_voltage"] = num("max_continuous_dc_voltage");
-        o["capacitance"] = num("capacitance"); o["technology"] = s("technology");
-        o["max_continuous_ac_voltage"] = num("max_continuous_ac_voltage");
-        o["energy_absorption"] = num("energy_absorption");
-        // owner A11 (2026-11-21): synced with crossref.js — the surge waveform, the clamping
-        // test current and the operating range, raw (0 degC is a stated value; absent -> null)
-        o["surge_waveform"] = s("surge_waveform"); o["clamping_current"] = num("clamping_current");
-        o["temp_min_C"] = raw("temp_min_c"); o["temp_max_C"] = raw("temp_max_c");
+// One field, projected as crossref.js does (KINDS / GATED in crossref_spec_table.mjs). `v` is
+// null for a field the row does not carry. A value of a type the projection was not made for
+// throws: it would be a different number in JavaScript than here.
+json project(const json& f, const json& v, bool gate) {
+    const std::string kind = f.at("kind");
+    auto number = [&] {
+        if (!v.is_number())
+            throw std::runtime_error("spec table: row field '" + f.at("row").get<std::string>() +
+                                     "' is not a number: " + v.dump());
+        return v.get<double>();
+    };
+    if (kind == "positive") return !v.is_null() && number() > 0 ? v : json(nullptr);
+    if (kind == "orNull") return v;
+    if (kind == "orEmpty") return v.is_null() ? json("") : v;
+    if (kind == "truthyOrNull") {
+        const bool falsy = v.is_null() || v == json("") || v == json(false) ||
+                           (v.is_number() && v.get<double>() == 0);
+        return falsy ? json(nullptr) : v;
     }
+    if (kind == "isTrue") return v == json(true);
+    if (kind == "booleanOrNull") return v.is_boolean() ? v : json(nullptr);
+    if (kind == "boolString")
+        return v == json("true") ? json(true) : v == json("false") ? json(false) : json(nullptr);
+    if (kind == "arrayOrEmpty") return v.is_array() ? v : json::array();
+    if (kind == "nonEmptyArrayOrNull") return v.is_array() && !v.empty() ? v : json(nullptr);
+    if (kind == "curveWithCurrentOrNull")
+        return v.is_object() && v.contains("current") && v.at("current").is_array() ? v
+                                                                                   : json(nullptr);
+    if (kind == "scaled")
+        return v.is_null() ? json(nullptr) : json(number() * f.at("scale").get<double>());
+    if (kind == "scaledPositive")
+        return !v.is_null() && number() > 0 ? json(number() * f.at("scale").get<double>())
+                                            : json(nullptr);
+    if (kind == "gatedOrNull") return gate ? v : json(nullptr);
+    if (kind == "gatedIsTrue") return gate ? json(v == json(true)) : json(nullptr);
+    throw std::runtime_error("spec table: unknown projection '" + kind + "'");
+}
+
+// The model crossref.js (famFor) puts in force for this original: its family, except that a
+// magnetic takes the impedance model of a bead / cable core by its device type and by which of
+// the deciding quantities its record states.
+std::string model_for(const std::string& family, const json& row) {
+    if (family != "magnetic") return family;
+    json stated = json::array();
+    for (const auto& d : spec_table().at("magneticDeciders")) {
+        const json v = row.value(d.get<std::string>(), json(nullptr));
+        if (v.is_number() ? v.get<double>() > 0
+                          : v.is_object() && v.contains("x") && v.at("x").is_array())
+            stated.push_back(d);
+    }
+    bool named = false;
+    for (const auto& m : spec_table().at("magneticModels")) {
+        if (m.at("device_type") != row.at("device_type")) continue;
+        named = true;
+        if (m.at("stated") == stated) return m.at("model");
+    }
+    if (named) throw std::runtime_error("spec table: no magnetic model for " + stated.dump());
+    return family;  // a device type famFor does not single out: the inductor model
+}
+
+const json& model_of(const std::string& name) { return spec_table().at("models").at(name); }
+
+// `_key` carries the identity, so the MOSFET-id-collision class of bug is exercised.
+json spec_for(const std::string& family, const json& row) {
+    json o = json::object();
+    const std::string model = model_for(family, row);
+    const json& fields = model_of(model).at("fields");
+    for (const auto& f : fields) {
+        const std::string key = f.at("key"), field = f.at("row");
+        const auto it = row.find(field);
+        if (f.at("kind") == "verbatim") {
+            if (it != row.end()) o[key] = *it;  // undefined in JavaScript: the key is not sent
+            continue;
+        }
+        const bool gate = f.contains("gate") &&
+                          row.value(f.at("gate").get<std::string>(), json(nullptr)) == json(true);
+        o[key] = project(f, it != row.end() ? *it : json(nullptr), gate);
+    }
+    o["_key"] = row.at("manufacturer").get<std::string>() + "|" + row.at("mpn").get<std::string>();
     return o;
 }
 
+// THE one approved exception to "an exact copy never needs a major review" (Alf 2026-12-22, ABT
+// #3947): a TVS or ESD diode whose record states a surge rating without its waveform. The rule of
+// 2026-10-25 leaves such a rating unverified and caps the grade, against the same part too.
+constexpr std::pair<const char*, const char*> kSurgeRatings[] = {
+    {"peak_pulse_power", "peak_pulse_power_waveform"},
+    {"peak_pulse_current", "peak_pulse_current_waveform"}};
+bool surge_waveform_unstated(const std::string& category, const json& orig) {
+    if (category != "diode") return false;
+    const std::string tech = orig.at("technology");
+    if (tech != "tvs" && tech != "esd") return false;
+    for (const auto& [rating, waveform] : kSurgeRatings)
+        if (!orig.at(rating).is_null() && orig.at(waveform) == "") return true;
+    return false;
+}
+
+json self_copy_result(const std::string& category, const json& orig) {
+    json copy = orig;
+    copy["_key"] = "SELF_COPY";
+    Options opt; opt.max_results = 2;
+    return cross_reference(category, orig, json::array({copy}), opt).at("candidates").at(0);
+}
+
+struct FuzzCount { size_t sampled = 0, waveform_exempt = 0; };
+
+// Every original is compared within its own model, as the app's pool is: a bead with beads.
+// `filters` narrows the rows (browse filters); `every` samples all of them instead of about 40.
 template <class Row>
-void fuzz_family(const std::string& cat, const Shard<Row>& shard) {
-    json all = browse::browse_rows(shard, json{{"limit", 400}, {"curves", true}});
+FuzzCount fuzz_family(const std::string& family, const Shard<Row>& shard,
+                      const json& filters = json::object(), bool every = false) {
+    json all = browse::browse_rows(shard,
+                                   json{{"limit", 400}, {"curves", true}, {"filters", filters}});
     const json& rows = all.at("rows");
     REQUIRE(rows.size() > 2);
+    FuzzCount count;
 
     // a fixed, spread-out sample of originals (deterministic — no RNG in tests)
-    for (size_t i = 0; i < rows.size(); i += std::max<size_t>(1, rows.size() / 40)) {
-        json orig = spec_for(cat, rows[i]);
+    const size_t step = every ? 1 : std::max<size_t>(1, rows.size() / 40);
+    for (size_t i = 0; i < rows.size(); i += step) {
+        const std::string model = model_for(family, rows[i]);
+        const std::string cat = model_of(model).at("category");
+        json orig = spec_for(family, rows[i]);
+        ++count.sampled;
+        INFO(family << " original " << orig.at("mpn") << ", line "
+                    << rows[i].at("lineno") << ", model " << model);
 
         // candidate pool: a slice of other rows, PLUS an exact copy of the original
         json pool = json::array();
         for (size_t j = 0; j < rows.size() && pool.size() < 30; ++j)
-            if (j != i) pool.push_back(spec_for(cat, rows[j]));
+            if (j != i && model_for(family, rows[j]) == model)
+                pool.push_back(spec_for(family, rows[j]));
         json self_copy = orig;
         self_copy["_key"] = "SELF_COPY";
         self_copy["mpn"] = orig.value("mpn", std::string());
@@ -204,6 +218,24 @@ void fuzz_family(const std::string& cat, const Shard<Row>& shard) {
         INFO(cat << " self-copy graded " << self->value("grade", std::string())
                  << " / " << self->value("direction", std::string()));
         CHECK(self->value("status", std::string()) != "no_substitute");
+        if (surge_waveform_unstated(cat, orig)) {
+            ++count.waveform_exempt;
+            CHECK(self->value("direction", std::string()) == "unknown");
+            CHECK(self->value("grade", std::string()) == "major_review");
+            // The missing waveform must be the ONLY reason: with one stated, the same copy is
+            // held to the invariant like every other part.
+            json stated = orig;
+            for (const char* w : {"peak_pulse_power_waveform", "peak_pulse_current_waveform",
+                                  "clamping_waveform"})
+                if (stated.at(w) == "") stated[w] = "10/1000";
+            const json c = self_copy_result(cat, stated);
+            INFO("with the waveform stated: " << c.dump());
+            CHECK(c.value("status", std::string()) != "no_substitute");
+            CHECK(c.value("direction", std::string()) == "equivalent");
+            CHECK(c.value("grade", std::string()) != "major_review");
+            CHECK(c.value("grade", std::string()) != "redesign");
+            continue;
+        }
         // A magnetic whose record states no saturation current reads 'unknown', not
         // 'equivalent': Isat stated by neither record (the copy is the original) leaves the axis
         // the match turns on uncompared (owner 2026-11-13, N1c, approved this exception).
@@ -217,14 +249,25 @@ void fuzz_family(const std::string& cat, const Shard<Row>& shard) {
         CHECK(self->value("grade", std::string()) != "major_review");
         CHECK(self->value("grade", std::string()) != "redesign");
     }
+    return count;
 }
 }  // namespace
+
+TEST_CASE("fuzz: the spec table is what crossref.js sends", "[crossref][fuzz][spec_table]") {
+    // Exit 0 = same, 1 = drift (it prints the fields); anything else = node could not run it.
+    const std::string cmd =
+        "node \"" + std::string(KELVIN_TEST_DIR) + "/crossref_spec_table.mjs\" --check";
+    INFO(cmd << "\nregenerate with: node tests/crossref_spec_table.mjs");
+    CHECK(std::system(cmd.c_str()) == 0);
+}
 
 TEST_CASE("fuzz: mosfet ranker holds its invariants over real rows", "[crossref][fuzz]") {
     fuzz_family("mosfet", build_mosfet_shard(fixtures() + "/mosfets.ndjson"));
 }
 TEST_CASE("fuzz: diode ranker holds its invariants over real rows", "[crossref][fuzz]") {
-    fuzz_family("diode", build_diode_shard(fixtures() + "/diodes.ndjson"));
+    const FuzzCount n = fuzz_family("diode", build_diode_shard(fixtures() + "/diodes.ndjson"));
+    CHECK(n.waveform_exempt > 0);          // premise: the approved exception is exercised...
+    CHECK(n.waveform_exempt < n.sampled);  // ...and is not the whole sample
 }
 TEST_CASE("fuzz: capacitor ranker holds its invariants over real rows", "[crossref][fuzz]") {
     fuzz_family("capacitor", build_capacitor_shard(fixtures() + "/capacitors.ndjson"));
@@ -234,6 +277,17 @@ TEST_CASE("fuzz: resistor ranker holds its invariants over real rows", "[crossre
 }
 TEST_CASE("fuzz: magnetic ranker holds its invariants over real rows", "[crossref][fuzz]") {
     fuzz_family("magnetic", build_magnetic_shard(fixtures() + "/magnetics.ndjson"));
+}
+TEST_CASE("fuzz: chip-bead ranker holds its invariants over real rows", "[crossref][fuzz]") {
+    fuzz_family("magnetic", build_magnetic_shard(fixtures() + "/magnetics.ndjson"),
+                json{{"device_type", json::array({"chipBead"})}}, true);
+}
+TEST_CASE("fuzz: cable-core ranker holds its invariants over real rows", "[crossref][fuzz]") {
+    fuzz_family("magnetic", build_magnetic_shard(fixtures() + "/magnetic_curves.ndjson"),
+                json{{"device_type", json::array({"cableCore"})}}, true);
+}
+TEST_CASE("fuzz: timing ranker holds its invariants over real rows", "[crossref][fuzz]") {
+    fuzz_family("timing", build_timing_shard(fixtures() + "/timing_devices.ndjson"));
 }
 TEST_CASE("fuzz: connector ranker holds its invariants over real rows", "[crossref][fuzz]") {
     fuzz_family("connector", build_connector_shard(fixtures() + "/connectors.ndjson"));
