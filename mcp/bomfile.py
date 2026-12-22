@@ -339,16 +339,52 @@ def expand_designators(cell: str, row_no: int) -> list[str]:
     return refs
 
 
-def _quantity(cell: str, row_no: int) -> int | None:
-    if not cell.strip():
+# How a Quantity cell is read. A count is a whole number, so a separator is either a thousands
+# separator or a decimal one followed by zeros only; which one is decided here, never guessed:
+#   1000                      a plain count
+#   1,000  12,500  1,000,000  comma before groups of three: thousands (said in `notes`)
+#   1.000.000                 two or more dot groups: thousands (said in `notes`)
+#   1 000  1'000              space or apostrophe before groups of three: thousands (said)
+#   1,000.00  1.000,00        both separators: the last one is the decimal one (said)
+#   5.0  5,0  5,00            a decimal part of zeros: 5
+#   1.000  10.000             one dot group is 1 or 1000 depending on the country: REFUSED
+#   1,5  1.5  0,500           not a whole count: REFUSED
+_QTY_PLAIN = re.compile(r"[0-9]+")
+_QTY_GROUPED = re.compile(
+    r"[1-9][0-9]{0,2}(?:(?:,[0-9]{3})+(?:\.0+)?|(?:\.[0-9]{3}){2,}(?:,0+)?|(?:\.[0-9]{3})+,0+"
+    r"|(?:[ \u00a0\u2009\u202f][0-9]{3})+(?:[.,]0+)?|(?:['\u2019][0-9]{3})+(?:[.,]0+)?)")
+_QTY_ONE_DOT_GROUP = re.compile(r"[1-9][0-9]{0,2}\.[0-9]{3}")
+_QTY_ZERO_DECIMALS = re.compile(r"([0-9]+)[.,]0+")
+_QTY_DECIMAL_TAIL = re.compile(r"[.,]0+$")
+QTY_MAX_DIGITS = 12
+
+
+def _quantity(cell: str, row_no: int, grouped: list[str] | None = None) -> int | None:
+    """The count a Quantity cell states, or None when it is blank. A cell read by its thousands
+    separators is appended to `grouped`, for the caller to say so."""
+    text = cell.strip()
+    if not text:
         return None
-    try:
-        q = float(cell.replace(",", "."))
-    except ValueError:
-        raise ValueError(f"row {row_no}: Quantity {cell!r} is not a number") from None
-    if not q.is_integer() or q < 0:
-        raise ValueError(f"row {row_no}: Quantity {cell!r} is not a whole count of parts")
-    return int(q)
+    if _QTY_ONE_DOT_GROUP.fullmatch(text):
+        raise ValueError(f"row {row_no}: Quantity {cell!r} is ambiguous: "
+                         f"{text.replace('.', '')} with a thousands separator, or "
+                         f"{text.split('.')[0]} with decimals. Write it without a separator")
+    if _QTY_PLAIN.fullmatch(text):
+        digits = text
+    elif _QTY_GROUPED.fullmatch(text):
+        # A zero tail is decimals unless it is itself a comma group ("1,000").
+        whole = text if re.fullmatch(r"[0-9]+(?:,[0-9]{3})+|[0-9]+(?:\.[0-9]{3})+", text) \
+            else _QTY_DECIMAL_TAIL.sub("", text)
+        digits = re.sub(r"[^0-9]", "", whole)
+        if grouped is not None:
+            grouped.append(f"{text!r} as {digits}")
+    elif m := _QTY_ZERO_DECIMALS.fullmatch(text):
+        digits = m.group(1)
+    else:
+        raise ValueError(f"row {row_no}: Quantity {cell[:60]!r} is not a whole count of parts")
+    if len(digits) > QTY_MAX_DIGITS:
+        raise ValueError(f"row {row_no}: Quantity {cell[:60]!r} is not a plausible count of parts")
+    return int(digits)
 
 
 # --- the whole file ---------------------------------------------------------
@@ -456,6 +492,7 @@ def read_bom_file(path: Path, name: str) -> dict:
     by_part: dict[str, dict] = {}
     merged = 0
     data_rows = 0
+    grouped: list[str] = []          # quantities read by their thousands separators
 
     def part_of(row: list[str]) -> dict:
         return {"partNumber": get(row, "mpn") or None,
@@ -492,7 +529,7 @@ def read_bom_file(path: Path, name: str) -> dict:
                     f"({', '.join(repr(c) for c in row if c.strip())[:160]}) but no designator — "
                     f"a BOM line without one cannot be placed")
             refs = expand_designators(ref_cell, row_no)
-            qty = _quantity(get(row, "quantity"), row_no) if "quantity" in columns else None
+            qty = _quantity(get(row, "quantity"), row_no, grouped) if "quantity" in columns else None
             if qty is not None and qty != len(refs):
                 raise ValueError(
                     f"{name}: row {row_no} names {len(refs)} designator(s) ({ref_cell!r}) but "
@@ -529,7 +566,7 @@ def read_bom_file(path: Path, name: str) -> dict:
                     f"{head_row[columns['lineid'][0]]!r} — its line cannot be named")
         else:
             ref = f"row {row_no}"
-        qty = _quantity(get(row, "quantity"), row_no) if "quantity" in columns else None
+        qty = _quantity(get(row, "quantity"), row_no, grouped) if "quantity" in columns else None
         data_rows += 1
         if ref in claimed and part_key(claimed[ref]["_part"]) != part_key(part):
             raise ValueError(f"{name}: {ref!r} names one part on row {claimed[ref]['row']} and "
@@ -562,6 +599,9 @@ def read_bom_file(path: Path, name: str) -> dict:
     if not out:
         raise ValueError(f"{name}: the header is row {header_no}, but no row below it names a "
                          f"part")
+    if grouped:
+        notes.append(f"{len(grouped)} Quantity cell(s) were read with a thousands separator, "
+                     f"e.g. {grouped[0]}")
     if merged:
         notes.append(f"{merged} of {data_rows} BOM rows were duplicates and were merged: "
                      + ("the same designator listed twice for the same part"
