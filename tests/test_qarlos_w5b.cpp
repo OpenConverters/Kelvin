@@ -257,3 +257,32 @@ TEST_CASE("ABT #3888: a primary-rating FAIL is penalised by the size of its shor
     CHECK(rank_of(r, "AO3160E") == r.at("candidates").size() - 1);
     CHECK(rank_of(r, "AO3160E") > rank_of(r, "IPT60R028G7"));
 }
+
+// ABT #3762 (Qarlos r49 #36): IPDQ60T017S7 states Coss 116 pF at no Vds. SiHG018N60E states
+// 336 pF at no Vds: compared as stated (the FAIL stands), now with the Qg rule's note. IPW60R019C7
+// states 167 pF at 400 V: one-sided basis -> UNVERIFIED with a coss_basis row and a note.
+TEST_CASE("ABT #3762: MOSFET Coss when the original states no Vds",
+          "[qarlos-3762][crossref][mosfet]") {
+    const json rows = rows_by_mpn(kelvin::deserialize_mosfet_shard(kelvin::serialize_shard(
+        kelvin::build_mosfet_shard(fixture("qarlos_3762_mosfet_coss_basis.ndjson")))),
+                                  false);
+    REQUIRE(rows.size() == 3);
+    REQUIRE(rows.at("IPDQ60T017S7").at("coss_vds").is_null());
+    REQUIRE(rows.at("SiHG018N60E").at("coss_vds").is_null());
+    REQUIRE(rows.at("IPW60R019C7").value("coss_vds", 0.0) == 400.0);
+    const json orig = mosfet_spec(rows.at("IPDQ60T017S7"));
+    {  // Neither states a Vds: compared as stated, with a note saying so.
+        const json c = rank_in("mosfet", orig, mosfet_spec(rows.at("SiHG018N60E")));
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "coss") == "fail");
+        CHECK(verdict_of(c, "coss_basis").empty());
+        CHECK(has_note(c, "neither record states the Vds"));
+    }
+    {  // Only the substitute states one: UNVERIFIED, a coss_basis row, a note with both values.
+        const json c = rank_in("mosfet", orig, mosfet_spec(rows.at("IPW60R019C7")));
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "coss") == "unverified");
+        CHECK(verdict_of(c, "coss_basis") == "unverified");
+        CHECK(has_note(c, "at no drain-source voltage"));
+    }
+}

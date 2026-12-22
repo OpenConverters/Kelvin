@@ -938,6 +938,18 @@ inline double warn_penalty(std::optional<double> depth) {
     const double d = std::clamp(*depth, 0.0, 1.0);
     return kVerdictWarnPenalty + d * kWarnDepthFailFraction * (kVerdictFailPenalty - kVerdictWarnPenalty);
 }
+// The note for two figures compared as stated because NEITHER record states the condition they
+// are specified at (ABT #3382 / #3459 for the MOSFET Qg; ABT #3762 for its Coss, which said
+// nothing). One wording for every such basis: `what` names the quantity ("total gate charge"),
+// `values` both figures, `cond` the condition ("Vgs"), `symbol` the quantity's symbol and
+// `moves` how it depends on the condition ("grows with").
+inline std::string compared_as_stated_note(const std::string& what, const std::string& values,
+                                           const std::string& cond, const std::string& symbol,
+                                           const std::string& moves) {
+    return what + " (" + values + ") is compared as stated: neither record states the " + cond +
+           " it is specified at, and " + symbol + " " + moves +
+           " that voltage; confirm from the datasheets that both are at the same " + cond;
+}
 // plain_pct prints a percentage to 0.01 %: the resolution a breakdown-grade note shows.
 inline constexpr double kVzGradePrintResolutionPct = 0.01;
 
@@ -3718,14 +3730,11 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                           *oq * 1e9, ob, *sq * 1e9, sb);
             notes.push_back(buf);
         } else if (oq && sq && !ov && !sv) {
-            char buf[400];
-            std::snprintf(buf, sizeof buf,
-                          "total gate charge (original %.3g nC, substitute %.3g nC) is compared as "
-                          "stated: neither record states the Vgs it is specified at, and Qg grows "
-                          "with that voltage; confirm from the datasheets that both are at the "
-                          "same Vgs",
-                          *oq * 1e9, *sq * 1e9);
-            notes.push_back(buf);
+            char vals[96];
+            std::snprintf(vals, sizeof vals, "original %.3g nC, substitute %.3g nC", *oq * 1e9,
+                          *sq * 1e9);
+            notes.push_back(
+                compared_as_stated_note("total gate charge", vals, "Vgs", "Qg", "grows with"));
         }
     }
 
@@ -3774,8 +3783,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     //    coss_basis row), a note giving both values and voltages, no direction, no penalty.
     //    Coss is a secondary electrical, so no demotion and no cap (owner's secondary-axis
     //    rule, 2026-11-09);
-    //  * the original states no Vds -> compared as stated, exactly as before (no basis exists
-    //    for any candidate, so none is skewed against another).
+    //  * the original states no Vds: see the ABT #3762 branch at the end of this block (the
+    //    Qg basis rule mirrored).
     // A stated Coss(Vds) curve resolves the mismatch (owner curve rule 2026-11-14): the
     // substitute's curve read at the original's Vds, else the original's curve read at the
     // substitute's stated Vds — inside the curve's measured range only, never extrapolated,
@@ -3834,6 +3843,45 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                               "its Coss at the original's Vds from the datasheet",
                               *oc * 1e12, *ov, *sc * 1e12);
             notes.push_back(buf);
+        }
+        // The original states no Vds (ABT #3762, the Qg basis rule mirrored; Qarlos r49 #36:
+        // IPDQ60T017S7 -> SiHG018N60E FAILed Coss +190 % with no word about its basis):
+        //  * only the substitute states one -> the original's Coss(Vds) curve read at it settles
+        //    the comparison (inside its measured range, as above); with no such curve,
+        //    UNVERIFIED (coss and a coss_basis row) and a note giving both values, no direction,
+        //    no penalty, no demotion, no cap (a secondary electrical);
+        //  * neither states one -> compared as stated, with the Qg rule's note saying so.
+        if (oc && sc && !ov && sv) {
+            const auto o_curve = curve_checks::view_curve(original, "coss_curve");
+            const auto o_at = o_curve ? curve_checks::read_at(*o_curve, *sv, Interp::Linear)
+                                      : std::nullopt;
+            char rb[400];
+            if (o_at) {
+                curve_override["coss"] = {compare_numeric(spec_for("coss"), o_at, sc), o_at, sc};
+                std::snprintf(rb, sizeof rb,
+                              "output capacitance compared at the substitute's %g V: the "
+                              "original's Coss(Vds) curve reads %.4g pF there (its record "
+                              "states %g pF at no stated Vds) against the substitute's %g pF",
+                              *sv, *o_at * 1e12, *oc * 1e12, *sc * 1e12);
+                notes.push_back(rb + curve_checks::inferred_units(original, "coss_curve",
+                                                                  "original's"));
+            } else {
+                coss_basis_unverified = true;
+                params.push_back({{"name", "coss_basis"}, {"verdict", UNVERIFIED}});
+                std::snprintf(rb, sizeof rb,
+                              "the substitute's output capacitance is %g pF at %g V; the "
+                              "original's record states %g pF at no drain-source voltage — "
+                              "not directly comparable, Coss falls steeply with Vds; confirm "
+                              "both at the same Vds from the datasheets",
+                              *sc * 1e12, *sv, *oc * 1e12);
+                notes.push_back(rb);
+            }
+        } else if (oc && sc && !ov && !sv) {
+            char vals[96];
+            std::snprintf(vals, sizeof vals, "original %g pF, substitute %g pF", *oc * 1e12,
+                          *sc * 1e12);
+            notes.push_back(compared_as_stated_note("output capacitance", vals, "Vds", "Coss",
+                                                    "falls steeply with"));
         }
     }
 
