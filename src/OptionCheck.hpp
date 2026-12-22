@@ -50,17 +50,19 @@ inline void check_keys(const json& o, const std::string& what,
     }
 }
 
-[[noreturn]] inline void wrong_type(const json& o, const char* key, const char* want) {
-    throw InvalidOptions(InvalidReason::InvalidValue, std::string("option '") + key +
+// `parent` names the object a nested key sits in ("lossOperatingPoint."), for the message.
+[[noreturn]] inline void wrong_type(const json& o, const char* key, const char* want,
+                                    const char* parent = "") {
+    throw InvalidOptions(InvalidReason::InvalidValue, std::string("option '") + parent + key +
                                                           "' must be " + want + ", got " +
                                                           o.at(key).dump());
 }
 
 // A NaN disables every comparison it reaches, so it is refused; an infinity is a stated value.
-inline std::optional<double> num(const json& o, const char* key) {
+inline std::optional<double> num(const json& o, const char* key, const char* parent = "") {
     if (!given(o, key)) return std::nullopt;
     if (!o.at(key).is_number() || std::isnan(o.at(key).get<double>()))
-        wrong_type(o, key, "a number");
+        wrong_type(o, key, "a number", parent);
     return o.at(key).get<double>();
 }
 inline std::optional<bool> boolean(const json& o, const char* key) {
@@ -68,11 +70,16 @@ inline std::optional<bool> boolean(const json& o, const char* key) {
     if (!o.at(key).is_boolean()) wrong_type(o, key, "true or false");
     return o.at(key).get<bool>();
 }
-inline std::optional<std::string> str(const json& o, const char* key) {
+inline std::optional<std::string> str(const json& o, const char* key, const char* parent = "") {
     if (!given(o, key)) return std::nullopt;
     if (!o.at(key).is_string() || o.at(key).get<std::string>().empty())
-        wrong_type(o, key, "a non-empty string");
+        wrong_type(o, key, "a non-empty string", parent);
     return o.at(key).get<std::string>();
+}
+inline std::optional<double> positive(const json& o, const char* key) {
+    auto v = num(o, key);
+    if (v && !(*v > 0)) wrong_type(o, key, "a positive number");
+    return v;
 }
 // A count: a non-negative integer (0 is a valid count).
 inline std::optional<std::size_t> count(const json& o, const char* key) {
@@ -106,12 +113,12 @@ inline void check_cross_reference(const json& options) {
     boolean(options, "check_footprint");
     boolean(options, "check_lifecycle");
     num(options, "operating_voltage");
-    if (!options.is_object() || !options.contains("requirements")) return;
+    if (!given(options, "requirements")) return;
     const json& req = options.at("requirements");
     if (!req.is_object()) wrong_type(options, "requirements", "an object {parameter: minimum}");
     for (const auto& [k, v] : req.items())
         if (!v.is_number() || std::isnan(v.get<double>()))
-            wrong_type(req, k.c_str(), "a number");
+            wrong_type(req, k.c_str(), "a number", "requirements.");
 }
 
 }  // namespace kelvin::option_check

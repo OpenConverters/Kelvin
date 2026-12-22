@@ -1,7 +1,6 @@
 #include "MfrPolicy.hpp"
 #include "KelvinApi.hpp"
 
-#include <set>
 
 #include <sys/stat.h>
 #include <chrono>
@@ -18,6 +17,7 @@
 
 #include "Browse.hpp"
 #include "Constraints.hpp"
+#include "OptionCheck.hpp"
 #include "Requirements.hpp"
 #include "Select.hpp"
 #include "Views.hpp"
@@ -31,37 +31,69 @@ bool file_exists(const std::string& p) {
     return ::stat(p.c_str(), &st) == 0 && (st.st_mode & S_IFREG);
 }
 
-std::optional<double> opt_num(const json& o, const char* key) {
-    if (o.is_object() && o.contains(key) && o.at(key).is_number()) return o.at(key).get<double>();
-    return std::nullopt;
-}
-bool opt_bool(const json& o, const char* key, bool dflt) {
-    if (o.is_object() && o.contains(key) && o.at(key).is_boolean()) return o.at(key).get<bool>();
-    return dflt;
-}
-std::optional<std::string> opt_str(const json& o, const char* key) {
-    if (o.is_object() && o.contains(key) && o.at(key).is_string())
-        return o.at(key).get<std::string>();
-    return std::nullopt;
-}
-size_t opt_size(const json& o, const char* key, size_t dflt) {
-    if (o.is_object() && o.contains(key) && o.at(key).is_number_unsigned())
-        return o.at(key).get<size_t>();
-    if (o.is_object() && o.contains(key) && o.at(key).is_number_integer()) {
-        auto v = o.at(key).get<long long>();
-        if (v > 0) return static_cast<size_t>(v);
-    }
-    return dflt;
+namespace oc = option_check;
+using Keys = std::initializer_list<const char*>;
+
+// Every option select reads for this family, checked before any of it is read (ABT #3938): an
+// option nobody reads, or one of the wrong type, is refused. topology, inputVoltage and
+// switchingFrequency describe the converter, so every family accepts them; only some use them.
+void check_select_options(const json& options, const char* family, Keys own) {
+    oc::check_keys(options, std::string(family) + " select option",
+                   {{"maxCandidates", "maxManufacturerFraction", "manufacturerAllowlist",
+                     "includeEnvelope", "excludeDiscontinued", "topology", "inputVoltage",
+                     "switchingFrequency"},
+                    own});
+    oc::str(options, "topology");
+    oc::num(options, "inputVoltage");
+    oc::num(options, "switchingFrequency");
 }
 
 // switching frequency (Hz) from options: opFsw | switchingFrequency | operatingPoint.fsw
 std::optional<double> op_fsw_of(const json& options) {
-    if (auto v = opt_num(options, "opFsw")) return v;
-    if (auto v = opt_num(options, "switchingFrequency")) return v;
-    if (options.is_object() && options.contains("operatingPoint"))
-        if (auto v = opt_num(options.at("operatingPoint"), "fsw")) return v;
+    if (auto v = oc::num(options, "opFsw")) return v;
+    if (auto v = oc::num(options, "switchingFrequency")) return v;
+    if (oc::given(options, "operatingPoint"))
+        return oc::num(options.at("operatingPoint"), "fsw", "operatingPoint.");
     return std::nullopt;
 }
+
+// Reads options.lossOperatingPoint. Every value is the caller's: nothing is defaulted. A key that
+// belongs to another family's operating point is refused, not ignored; null = not given.
+class LossPoint {
+   public:
+    static std::optional<LossPoint> of(const json& options, const char* family,
+                                       const char* positions, Keys own) {
+        if (!oc::given(options, "lossOperatingPoint")) return std::nullopt;
+        const json& op = options.at("lossOperatingPoint");
+        oc::check_keys(op, std::string(family) + " lossOperatingPoint",
+                       {{"position", "inputVoltage", "outputVoltage", "outputCurrent",
+                         "switchingFrequency"},
+                        own});
+        return LossPoint(op, positions);
+    }
+    std::string position() const { return text("position", positions_); }
+    std::string text(const char* key, const char* allowed) const {
+        auto v = oc::str(op_, key, kParent);
+        if (!v)
+            throw InvalidOptions(InvalidReason::MissingRequirement,
+                                 std::string(kParent) + key + " is required (" + allowed + ")");
+        return *v;
+    }
+    std::optional<double> num(const char* key) const { return oc::num(op_, key, kParent); }
+    double need(const char* key) const {
+        auto v = num(key);
+        if (!v)
+            throw InvalidOptions(InvalidReason::MissingRequirement,
+                                 std::string(kParent) + key + " is required");
+        return *v;
+    }
+
+   private:
+    LossPoint(const json& op, const char* positions) : op_(op), positions_(positions) {}
+    static constexpr const char* kParent = "lossOperatingPoint.";
+    const json& op_;
+    const char* positions_;
+};
 
 }  // namespace
 
@@ -79,7 +111,7 @@ Family family_from_string(const std::string& s) {
     if (s == "timing" || s == "timing_devices" || s == "timing_device" || s == "timebase")
         return Family::Timing;
     if (s == "connector" || s == "connectors") return Family::Connector;
-    throw InvalidOptions("unknown category: " + s);
+    throw InvalidOptions(InvalidReason::InvalidValue, "unknown category: " + s);
 }
 
 Engine::Engine(std::string data_dir, std::string cache_dir, bool quiet)
@@ -420,7 +452,7 @@ ShardMeta Engine::load_shard_bytes(const std::string& family, const std::string&
         case Family::Timing: timing_ = deserialize_timing_shard(bytes); return timing_->meta;
         case Family::Connector: connector_ = deserialize_connector_shard(bytes); return connector_->meta;
     }
-    throw InvalidOptions("unknown family");
+    throw InvalidOptions(InvalidReason::InvalidValue, "unknown family");
 }
 
 ShardMeta Engine::load_curve_shard_bytes(const std::string& family, const std::string& bytes) {
@@ -439,7 +471,8 @@ ShardMeta Engine::load_curve_shard_bytes(const std::string& family, const std::s
         case Family::Magnetic: return attach(magnetic_);
         case Family::Connector: return attach(connector_);
         default:
-            throw InvalidOptions(std::string(family_name(f)) + " has no curve shard");
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 std::string(family_name(f)) + " has no curve shard");
     }
 }
 
@@ -459,7 +492,7 @@ ShardMeta Engine::build_index(const std::string& family) {
         case Family::Timing: timing_.reset(); return timing_shard().meta;
         case Family::Connector: connector_.reset(); return connector_shard().meta;
     }
-    throw InvalidOptions("unknown family");
+    throw InvalidOptions(InvalidReason::InvalidValue, "unknown family");
 }
 
 namespace {
@@ -512,28 +545,38 @@ void Engine::seed_index_from_published(const std::string& family) {
 
 json Engine::select(const std::string& category, const json& req, const json& options) {
     Family f = family_from_string(category);
-    size_t max_cand = opt_size(options, "maxCandidates", kDefaultMaxCandidates);
+    oc::require_object(options, "select options");
+    const size_t max_cand = oc::count(options, "maxCandidates").value_or(kDefaultMaxCandidates);
     // Optional manufacturer controls (settings today, GUI-wired later; default
     // off = parity-locked to the Python selector). maxManufacturerFraction caps
     // any one vendor's share of the result; manufacturerAllowlist restricts to
     // named vendors (substring, case-insensitive).
     MfrPolicy mfr;
-    if (auto frac = opt_num(options, "maxManufacturerFraction")) mfr.max_frac = *frac;
-    if (options.contains("manufacturerAllowlist") && options.at("manufacturerAllowlist").is_array())
-        for (const auto& m : options.at("manufacturerAllowlist"))
-            if (m.is_string()) mfr.allowlist.push_back(norm_mfr(m.get<std::string>()));
+    if (auto frac = oc::positive(options, "maxManufacturerFraction")) mfr.max_frac = *frac;
+    if (auto names = oc::str_list(options, "manufacturerAllowlist"))
+        for (const std::string& m : *names) {
+            mfr.allowlist.push_back(norm_mfr(m));
+            if (mfr.allowlist.back().empty())
+                oc::wrong_type(options, "manufacturerAllowlist", "an array of non-blank names");
+        }
     // Envelopes require the source NDJSON (the record fetcher). With no data dir (the browser /
     // preloaded-shard path) candidates carry only shard data + the record's byte span; the caller
     // fetches the chosen record itself (HTTP Range).
-    bool include_env = opt_bool(options, "includeEnvelope", true) && !data_dir_.empty();
+    const bool include_env =
+        oc::boolean(options, "includeEnvelope").value_or(true) && !data_dir_.empty();
+
+    const bool exclude_discontinued =
+        oc::boolean(options, "excludeDiscontinued").value_or(true);
 
     // Timing and analog ICs (owner-approved 2026-11-15): requirement-gated, evidence-ranked.
     if (f == Family::Timing) {
         TimingConstraints c = timing_constraints(req);
-        c.exclude_discontinued = opt_bool(options, "excludeDiscontinued", true);
-        if (opt_str(options, "tiebreaker"))
-            throw InvalidOptions("timing has one order (fewest UNVERIFIED, nearest frequency, "
+        c.exclude_discontinued = exclude_discontinued;
+        if (oc::given(options, "tiebreaker"))
+            throw InvalidOptions(InvalidReason::UnknownOption,
+                                 "timing has one order (fewest UNVERIFIED, nearest frequency, "
                                  "tightest stability, smallest board area): no tiebreaker option");
+        check_select_options(options, "timing", {});
         const Shard<TimingRow>& sh = timing_shard();
         std::optional<FileRecordFetcher> fetch;
         if (include_env) fetch.emplace(ndjson_path(Family::Timing), sh.meta.source_size);
@@ -541,92 +584,86 @@ json Engine::select(const std::string& category, const json& req, const json& op
     }
     if (f == Family::Analog) {
         AnalogConstraints c = analog_constraints(req);
-        c.exclude_discontinued = opt_bool(options, "excludeDiscontinued", true);
-        if (opt_str(options, "tiebreaker"))
-            throw InvalidOptions("analog has one order (fewest UNVERIFIED, the type's key figure, "
+        c.exclude_discontinued = exclude_discontinued;
+        if (oc::given(options, "tiebreaker"))
+            throw InvalidOptions(InvalidReason::UnknownOption,
+                                 "analog has one order (fewest UNVERIFIED, the type's key figure, "
                                  "smallest board area): no tiebreaker option");
+        check_select_options(options, "analog", {});
         const Shard<AnalogRow>& sh = analog_shard();
         std::optional<FileRecordFetcher> fetch;
         if (include_env) fetch.emplace(ndjson_path(Family::Analog), sh.meta.source_size);
         return select_analog(sh, c, max_cand, include_env ? &*fetch : nullptr, mfr);
     }
     if (f == Family::Connector) {
+        check_select_options(options, "connector", {"tiebreaker"});
         ConnectorConstraints c = connector_constraints(req);
-        c.exclude_discontinued = opt_bool(options, "excludeDiscontinued", true);
+        c.exclude_discontinued = exclude_discontinued;
         ConnectorTiebreaker tb = ConnectorTiebreaker::HighestCurrentMargin;
-        if (auto s = opt_str(options, "tiebreaker")) tb = connector_tiebreaker_from_string(*s);
+        if (auto s = oc::str(options, "tiebreaker")) tb = connector_tiebreaker_from_string(*s);
         const Shard<ConnectorRow>& sh = connector_shard();
         std::optional<FileRecordFetcher> fetch;
         if (include_env) fetch.emplace(ndjson_path(Family::Connector), sh.meta.source_size);
         return select_connector(sh, c, tb, max_cand, include_env ? &*fetch : nullptr, mfr);
     }
     if (f == Family::Mosfet) {
+        check_select_options(options, "mosfet",
+                             {"tiebreaker", "opFsw", "qgMax", "technologyAllowed",
+                              "allowMultiDie", "operatingPoint", "lossOperatingPoint",
+                              "priceQuantity"});
+        if (oc::given(options, "operatingPoint"))
+            oc::check_keys(options.at("operatingPoint"), "mosfet operatingPoint",
+                           {{"iRms", "vds", "duty", "fsw"}});
         auto op_fsw = op_fsw_of(options);
         MosfetConstraints c = mosfet_constraints(req, op_fsw);
         // Optional gate-charge ceiling (Heaviside assemble.py's qg_max =
         // 0.02*pout/(10*fsw)); absent -> stays INFINITY (kirchhoff_fill's no-limit).
-        if (auto v = opt_num(options, "qgMax")) c.qg_max = *v;
-        if (options.contains("technologyAllowed") && options.at("technologyAllowed").is_array()) {
-            c.technology_allowed.clear();
-            for (const auto& t : options.at("technologyAllowed"))
-                if (t.is_string()) c.technology_allowed.insert(t.get<std::string>());
-        }
-        c.exclude_discontinued = opt_bool(options, "excludeDiscontinued", true);
+        if (auto v = oc::num(options, "qgMax")) c.qg_max = *v;
+        if (auto techs = oc::str_list(options, "technologyAllowed"))
+            c.technology_allowed = {techs->begin(), techs->end()};
+        c.exclude_discontinued = exclude_discontinued;
         // ABT #2508: a multi-die part is offered only when the request asks for one.
-        c.allow_multi_die = opt_bool(options, "allowMultiDie", false);
+        c.allow_multi_die = oc::boolean(options, "allowMultiDie").value_or(false);
         // Gross over-rating: flagged on every recommendation served, ranked as a tier except
         // under the operating-point loss and the Vds / Id margin rankings (owner 2026-11-14).
         c.over_rating_tier = true;
         // Optional real operating-point override (KH-mode loss ranking on measured stresses).
-        if (options.contains("operatingPoint")) {
+        // {fsw} alone is the switching frequency (op_fsw_of); any other subset is refused, since
+        // the ranking needs all four and would otherwise drop the ones given.
+        if (oc::given(options, "operatingPoint")) {
             const json& op = options.at("operatingPoint");
-            auto i = opt_num(op, "iRms"), v = opt_num(op, "vds"), d = opt_num(op, "duty"),
-                 fq = opt_num(op, "fsw");
+            const char* parent = "operatingPoint.";
+            auto i = oc::num(op, "iRms", parent), v = oc::num(op, "vds", parent),
+                 d = oc::num(op, "duty", parent), fq = oc::num(op, "fsw", parent);
             if (i && v && d && fq) { c.op_i_rms = i; c.op_vds = v; c.op_duty = d; c.op_fsw = fq; }
+            else if (i || v || d)
+                throw InvalidOptions(InvalidReason::MissingRequirement,
+                                     "operatingPoint needs all of iRms, vds, duty and fsw, or fsw "
+                                     "alone");
         }
         // The converter operating point for lowest_operating_point_loss (owner 2026-11-14).
         // Every value is the caller's: nothing is defaulted — an absent gate drive leaves the
         // switching / gate terms UNVERIFIED, an absent Tj leaves Rds(on) at its stated basis.
-        if (options.contains("lossOperatingPoint")) {
-            const json& op = options.at("lossOperatingPoint");
-            if (!op.is_object()) throw InvalidOptions("lossOperatingPoint must be an object");
+        if (auto op = LossPoint::of(options, "mosfet", "buckHighSide",
+                                    {"dutyCycle", "inductorRippleCurrent", "gateDriveVoltage",
+                                     "gateDriveCurrent", "junctionTemperature"})) {
             LossOperatingPoint lo;
-            auto pos = opt_str(op, "position");
-            if (!pos) throw InvalidOptions("lossOperatingPoint.position is required (buckHighSide)");
-            lo.position = switch_position_from_string(*pos);
-            // A key that is present must be a number (null = not given): a string "10" is
-            // refused, not silently read as absent.
-            auto num = [&](const char* k) -> std::optional<double> {
-                if (!op.contains(k) || op.at(k).is_null()) return std::nullopt;
-                if (!op.at(k).is_number())
-                    throw InvalidOptions(std::string("lossOperatingPoint.") + k + " must be a number");
-                return op.at(k).get<double>();
-            };
-            auto need = [&](const char* k) {
-                auto v = num(k);
-                if (!v) throw InvalidOptions(std::string("lossOperatingPoint.") + k + " is required");
-                return *v;
-            };
-            lo.vin = need("inputVoltage");
-            lo.iout = need("outputCurrent");
-            lo.fsw = need("switchingFrequency");
-            lo.duty = num("dutyCycle");
-            lo.vout = num("outputVoltage");
-            lo.ripple_pp = num("inductorRippleCurrent");
-            lo.vdrive = num("gateDriveVoltage");
-            lo.idrive = num("gateDriveCurrent");
-            lo.tj = num("junctionTemperature");
+            lo.position = switch_position_from_string(op->position());
+            lo.vin = op->need("inputVoltage");
+            lo.iout = op->need("outputCurrent");
+            lo.fsw = op->need("switchingFrequency");
+            lo.duty = op->num("dutyCycle");
+            lo.vout = op->num("outputVoltage");
+            lo.ripple_pp = op->num("inductorRippleCurrent");
+            lo.vdrive = op->num("gateDriveVoltage");
+            lo.idrive = op->num("gateDriveCurrent");
+            lo.tj = op->num("junctionTemperature");
             lo.validate();
             c.loss_op = lo;
         }
-        if (options.contains("priceQuantity") && !options.at("priceQuantity").is_null()) {
-            const json& q = options.at("priceQuantity");
-            if (!q.is_number() || !(q.get<double>() > 0))
-                throw InvalidOptions("priceQuantity must be a positive number");
-            c.price_quantity = q.get<double>();
-        }
+        c.price_quantity = oc::positive(options, "priceQuantity");
         MosfetTiebreaker tb;
-        if (auto s = opt_str(options, "tiebreaker")) tb = mosfet_tiebreaker_from_string(*s);
+        if (auto s = oc::str(options, "tiebreaker")) tb = mosfet_tiebreaker_from_string(*s);
         else if (c.loss_op) tb = MosfetTiebreaker::LowestOperatingPointLoss;
         else tb = c.op_fsw.has_value() ? MosfetTiebreaker::LowestTotalLoss
                                        : MosfetTiebreaker::LowestRdsOn;
@@ -636,231 +673,175 @@ json Engine::select(const std::string& category, const json& req, const json& op
         return select_mosfet(sh, c, tb, max_cand, include_env ? &*fetch : nullptr, mfr);
     }
     if (f == Family::Diode) {
+        check_select_options(options, "diode",
+                             {"tiebreaker", "qrrMax", "lossOperatingPoint", "priceQuantity"});
         DiodeConstraints c = diode_constraints(req);
-        c.exclude_discontinued = opt_bool(options, "excludeDiscontinued", true);
-        if (auto q = opt_num(options, "qrrMax")) c.qrr_max = q;
+        c.exclude_discontinued = exclude_discontinued;
+        if (auto q = oc::num(options, "qrrMax")) c.qrr_max = q;
         // Gross over-rating: flagged on every recommendation served, ranked as a tier except
         // under the operating-point loss and the Vrrm / If margin rankings (owner 2026-11-14).
         c.over_rating_tier = true;
         // The converter operating point for lowest_operating_point_loss (owner 2026-11-14).
         // Every value is the caller's, nothing defaulted. A key that belongs to another
         // family's operating point (gateDriveVoltage ...) is refused, not ignored.
-        if (options.contains("lossOperatingPoint")) {
-            const json& op = options.at("lossOperatingPoint");
-            if (!op.is_object()) throw InvalidOptions("lossOperatingPoint must be an object");
-            static const std::set<std::string> kKeys = {
-                "position",           "inputVoltage",          "outputVoltage", "dutyCycle",
-                "outputCurrent",      "switchingFrequency",    "inductorRippleCurrent",
-                "junctionTemperature"};
-            for (const auto& [k, v] : op.items())
-                if (!kKeys.count(k))
-                    throw InvalidOptions("lossOperatingPoint." + k + " does not apply to a diode");
+        if (auto op = LossPoint::of(options, "diode", "buckFreewheel",
+                                    {"dutyCycle", "inductorRippleCurrent",
+                                     "junctionTemperature"})) {
             DiodeLossOperatingPoint lo;
-            auto pos = opt_str(op, "position");
-            if (!pos) throw InvalidOptions("lossOperatingPoint.position is required (buckFreewheel)");
-            lo.position = diode_position_from_string(*pos);
-            auto num = [&](const char* k) -> std::optional<double> {
-                if (!op.contains(k) || op.at(k).is_null()) return std::nullopt;
-                if (!op.at(k).is_number())
-                    throw InvalidOptions(std::string("lossOperatingPoint.") + k + " must be a number");
-                return op.at(k).get<double>();
-            };
-            auto need = [&](const char* k) {
-                auto v = num(k);
-                if (!v) throw InvalidOptions(std::string("lossOperatingPoint.") + k + " is required");
-                return *v;
-            };
-            lo.vin = need("inputVoltage");
-            lo.iout = need("outputCurrent");
-            lo.fsw = need("switchingFrequency");
-            lo.duty = num("dutyCycle");
-            lo.vout = num("outputVoltage");
-            lo.ripple_pp = num("inductorRippleCurrent");
-            lo.tj = num("junctionTemperature");
+            lo.position = diode_position_from_string(op->position());
+            lo.vin = op->need("inputVoltage");
+            lo.iout = op->need("outputCurrent");
+            lo.fsw = op->need("switchingFrequency");
+            lo.duty = op->num("dutyCycle");
+            lo.vout = op->num("outputVoltage");
+            lo.ripple_pp = op->num("inductorRippleCurrent");
+            lo.tj = op->num("junctionTemperature");
             lo.validate();
             c.loss_op = lo;
         }
-        if (options.contains("priceQuantity") && !options.at("priceQuantity").is_null()) {
-            const json& q = options.at("priceQuantity");
-            if (!q.is_number() || !(q.get<double>() > 0))
-                throw InvalidOptions("priceQuantity must be a positive number");
-            c.price_quantity = q.get<double>();
-        }
+        c.price_quantity = oc::positive(options, "priceQuantity");
         DiodeTiebreaker tb = c.loss_op ? DiodeTiebreaker::LowestOperatingPointLoss
                                        : DiodeTiebreaker::LowestVf;
-        if (auto s = opt_str(options, "tiebreaker")) tb = diode_tiebreaker_from_string(*s);
+        if (auto s = oc::str(options, "tiebreaker")) tb = diode_tiebreaker_from_string(*s);
         const Shard<DiodeRow>& sh = diode_shard();
         std::optional<FileRecordFetcher> fetch;
         if (include_env) fetch.emplace(ndjson_path(Family::Diode), sh.meta.source_size);
         return select_diode(sh, c, tb, max_cand, include_env ? &*fetch : nullptr, mfr);
     }
     if (f == Family::Capacitor) {
+        check_select_options(options, "capacitor",
+                             {"tiebreaker", "capacitanceMin", "capacitanceMax",
+                              "technologyAllowed", "lossOperatingPoint", "priceQuantity"});
         CapacitorConstraints c = capacitor_constraints(req);
-        c.exclude_discontinued = opt_bool(options, "excludeDiscontinued", true);
+        c.exclude_discontinued = exclude_discontinued;
         // Optional absolute capacitance-window override (Heaviside assemble.py's
         // 0.8x..10x target); absent -> the req-derived cnom..kCapOversizeMax window.
-        if (auto v = opt_num(options, "capacitanceMin")) c.capacitance_min = *v;
-        if (auto v = opt_num(options, "capacitanceMax")) c.capacitance_max = *v;
-        if (options.contains("technologyAllowed") && options.at("technologyAllowed").is_array()) {
-            for (const auto& t : options.at("technologyAllowed"))
-                if (t.is_string()) c.technology_allowed.insert(t.get<std::string>());
-        }
+        if (auto v = oc::num(options, "capacitanceMin")) c.capacitance_min = *v;
+        if (auto v = oc::num(options, "capacitanceMax")) c.capacitance_max = *v;
+        if (auto techs = oc::str_list(options, "technologyAllowed"))
+            c.technology_allowed.insert(techs->begin(), techs->end());
         // Gross over-rating: flagged on every recommendation served, ranked as a tier except
         // under the operating-point loss and the voltage / ripple margin rankings (owner
         // 2026-11-14, as for MOSFETs).
         c.over_rating_tier = true;
         // The converter operating point for lowest_operating_point_loss (owner 2026-11-14).
         // Every value is the caller's: nothing is defaulted.
-        if (options.contains("lossOperatingPoint")) {
-            const json& op = options.at("lossOperatingPoint");
-            if (!op.is_object()) throw InvalidOptions("lossOperatingPoint must be an object");
+        if (auto op = LossPoint::of(options, "capacitor", "buckOutput or buckInput",
+                                    {"inductorRippleCurrent", "maxRippleVoltage",
+                                     "ambientTemperature"})) {
             CapacitorOperatingPoint lo;
-            auto pos = opt_str(op, "position");
-            if (!pos)
-                throw InvalidOptions("lossOperatingPoint.position is required (buckOutput or buckInput)");
-            lo.position = capacitor_position_from_string(*pos);
-            // A key that is present must be a number (null = not given).
-            auto num = [&](const char* k) -> std::optional<double> {
-                if (!op.contains(k) || op.at(k).is_null()) return std::nullopt;
-                if (!op.at(k).is_number())
-                    throw InvalidOptions(std::string("lossOperatingPoint.") + k + " must be a number");
-                return op.at(k).get<double>();
-            };
-            auto need = [&](const char* k) {
-                auto v = num(k);
-                if (!v) throw InvalidOptions(std::string("lossOperatingPoint.") + k + " is required");
-                return *v;
-            };
-            lo.vin = need("inputVoltage");
-            lo.vout = need("outputVoltage");
-            lo.iout = need("outputCurrent");
-            lo.fsw = need("switchingFrequency");
-            lo.ripple_pp = num("inductorRippleCurrent");
-            lo.max_ripple_v = num("maxRippleVoltage");
-            lo.ambient = num("ambientTemperature");
+            lo.position = capacitor_position_from_string(op->position());
+            lo.vin = op->need("inputVoltage");
+            lo.vout = op->need("outputVoltage");
+            lo.iout = op->need("outputCurrent");
+            lo.fsw = op->need("switchingFrequency");
+            lo.ripple_pp = op->num("inductorRippleCurrent");
+            lo.max_ripple_v = op->num("maxRippleVoltage");
+            lo.ambient = op->num("ambientTemperature");
             lo.validate();
             c.loss_op = lo;
         }
-        if (options.contains("priceQuantity") && !options.at("priceQuantity").is_null()) {
-            const json& q = options.at("priceQuantity");
-            if (!q.is_number() || !(q.get<double>() > 0))
-                throw InvalidOptions("priceQuantity must be a positive number");
-            c.price_quantity = q.get<double>();
-        }
+        c.price_quantity = oc::positive(options, "priceQuantity");
         CapacitorTiebreaker tb = c.loss_op ? CapacitorTiebreaker::LowestOperatingPointLoss
                                            : CapacitorTiebreaker::LowestEsr;
-        if (auto s = opt_str(options, "tiebreaker")) tb = capacitor_tiebreaker_from_string(*s);
+        if (auto s = oc::str(options, "tiebreaker")) tb = capacitor_tiebreaker_from_string(*s);
         const Shard<CapacitorRow>& sh = capacitor_shard();
         std::optional<FileRecordFetcher> fetch;
         if (include_env) fetch.emplace(ndjson_path(Family::Capacitor), sh.meta.source_size);
         return select_capacitor(sh, c, tb, max_cand, include_env ? &*fetch : nullptr, mfr);
     }
     if (f == Family::Resistor) {
+        check_select_options(options, "resistor", {"maxValueDeviation", "maxTolerance"});
         ResistorConstraints c = resistor_constraints(req);
         // Optional tighter value/tolerance windows (Heaviside assemble.py uses
         // max_value_deviation=0.05, max_tolerance=0.01); absent -> resistor_constraints' values
         // (the kirchhoff_fill 0.2 deviation; the requirement's tolerance, or no tolerance limit
         // when it states none, ABT #3693).
-        if (auto v = opt_num(options, "maxValueDeviation")) c.max_value_deviation = *v;
-        if (auto v = opt_num(options, "maxTolerance")) c.max_tolerance = *v;
-        c.exclude_discontinued = opt_bool(options, "excludeDiscontinued", true);
+        if (auto v = oc::num(options, "maxValueDeviation")) c.max_value_deviation = *v;
+        if (auto v = oc::num(options, "maxTolerance")) c.max_tolerance = *v;
+        c.exclude_discontinued = exclude_discontinued;
         const Shard<ResistorRow>& sh = resistor_shard();
         std::optional<FileRecordFetcher> fetch;
         if (include_env) fetch.emplace(ndjson_path(Family::Resistor), sh.meta.source_size);
         return select_resistor(sh, c, max_cand, include_env ? &*fetch : nullptr, mfr);
     }
     if (f == Family::Igbt) {
+        check_select_options(options, "igbt", {"tiebreaker"});
         IgbtConstraints c = igbt_constraints(req);
-        c.exclude_discontinued = opt_bool(options, "excludeDiscontinued", true);
+        c.exclude_discontinued = exclude_discontinued;
         IgbtTiebreaker tb = IgbtTiebreaker::LowestVceSat;
-        if (auto s = opt_str(options, "tiebreaker")) tb = igbt_tiebreaker_from_string(*s);
+        if (auto s = oc::str(options, "tiebreaker")) tb = igbt_tiebreaker_from_string(*s);
         const Shard<IgbtRow>& sh = igbt_shard();
         std::optional<FileRecordFetcher> fetch;
         if (include_env) fetch.emplace(ndjson_path(Family::Igbt), sh.meta.source_size);
         return select_igbt(sh, c, tb, max_cand, include_env ? &*fetch : nullptr, mfr);
     }
     if (f == Family::Bjt) {
+        check_select_options(options, "bjt", {"tiebreaker", "allowMultiDie"});
         BjtConstraints c = bjt_constraints(req);
-        c.exclude_discontinued = opt_bool(options, "excludeDiscontinued", true);
+        c.exclude_discontinued = exclude_discontinued;
         // A dual is offered only when the request asks for one (as the MOSFET, ABT #2508).
-        c.allow_multi_die = opt_bool(options, "allowMultiDie", false);
+        c.allow_multi_die = oc::boolean(options, "allowMultiDie").value_or(false);
         BjtTiebreaker tb = BjtTiebreaker::HighestHfe;
-        if (auto s = opt_str(options, "tiebreaker")) tb = bjt_tiebreaker_from_string(*s);
+        if (auto s = oc::str(options, "tiebreaker")) tb = bjt_tiebreaker_from_string(*s);
         const Shard<BjtRow>& sh = bjt_shard();
         std::optional<FileRecordFetcher> fetch;
         if (include_env) fetch.emplace(ndjson_path(Family::Bjt), sh.meta.source_size);
         return select_bjt(sh, c, tb, max_cand, include_env ? &*fetch : nullptr, mfr);
     }
     if (f == Family::Varistor) {
+        check_select_options(options, "varistor", {"tiebreaker"});
         VaristorConstraints c = varistor_constraints(req);
-        c.exclude_discontinued = opt_bool(options, "excludeDiscontinued", true);
+        c.exclude_discontinued = exclude_discontinued;
         VaristorTiebreaker tb = VaristorTiebreaker::LowestClampingVoltage;
-        if (auto s = opt_str(options, "tiebreaker")) tb = varistor_tiebreaker_from_string(*s);
+        if (auto s = oc::str(options, "tiebreaker")) tb = varistor_tiebreaker_from_string(*s);
         const Shard<VaristorRow>& sh = varistor_shard();
         std::optional<FileRecordFetcher> fetch;
         if (include_env) fetch.emplace(ndjson_path(Family::Varistor), sh.meta.source_size);
         return select_varistor(sh, c, tb, max_cand, include_env ? &*fetch : nullptr, mfr);
     }
     if (f == Family::Magnetic) {
+        check_select_options(options, "magnetic",
+                             {"tiebreaker", "operatingPoint", "peakCurrent", "rmsCurrent",
+                              "lossOperatingPoint", "priceQuantity"});
         MagneticConstraints c = magnetic_constraints(req);
         // Operating-point currents may be supplied out-of-band (they are not in the magnetic
         // designRequirements block): options.operatingPoint {peakCurrent, rmsCurrent}. Absent ->
         // those ranking terms stay neutral (the part is still ranked by inductance closeness).
-        if (options.contains("operatingPoint")) {
+        if (oc::given(options, "operatingPoint")) {
             const json& op = options.at("operatingPoint");
-            if (auto p = opt_num(op, "peakCurrent")) c.peak_current = p;
-            if (auto r = opt_num(op, "rmsCurrent")) c.rms_current = r;
+            oc::check_keys(op, "magnetic operatingPoint", {{"peakCurrent", "rmsCurrent"}});
+            if (auto p = oc::num(op, "peakCurrent", "operatingPoint.")) c.peak_current = p;
+            if (auto r = oc::num(op, "rmsCurrent", "operatingPoint.")) c.rms_current = r;
         }
-        if (auto p = opt_num(options, "peakCurrent")) c.peak_current = p;
-        if (auto r = opt_num(options, "rmsCurrent")) c.rms_current = r;
+        if (auto p = oc::num(options, "peakCurrent")) c.peak_current = p;
+        if (auto r = oc::num(options, "rmsCurrent")) c.rms_current = r;
         // The converter operating point for lowest_operating_point_loss (owner 2026-11-14).
         // Every value is the caller's; nothing is defaulted.
-        if (options.contains("lossOperatingPoint") && !options.at("lossOperatingPoint").is_null()) {
-            const json& op = options.at("lossOperatingPoint");
-            if (!op.is_object()) throw InvalidOptions("lossOperatingPoint must be an object");
+        if (auto op = LossPoint::of(options, "magnetic", "buckInductor",
+                                    {"conductionMode", "minimumInputVoltage",
+                                     "minimumInductance", "maximumInductance",
+                                     "ambientTemperature"})) {
             InductorOperatingPoint lo;
-            auto pos = opt_str(op, "position");
-            if (!pos) throw InvalidOptions("lossOperatingPoint.position is required (buckInductor)");
-            lo.position = inductor_position_from_string(*pos);
+            lo.position = inductor_position_from_string(op->position());
             // The conduction mode decides the inductance gate (owner 2026-11-14): required,
             // never defaulted.
-            auto mode = opt_str(op, "conductionMode");
-            if (!mode)
-                throw InvalidOptions("lossOperatingPoint.conductionMode is required (ccm, dcm or "
-                                     "crm)");
-            lo.mode = conduction_mode_from_string(*mode);
-            // A key that is present must be a number (null = not given).
-            auto num = [&](const char* k) -> std::optional<double> {
-                if (!op.contains(k) || op.at(k).is_null()) return std::nullopt;
-                if (!op.at(k).is_number())
-                    throw InvalidOptions(std::string("lossOperatingPoint.") + k + " must be a number");
-                return op.at(k).get<double>();
-            };
-            auto need = [&](const char* k) {
-                auto v = num(k);
-                if (!v) throw InvalidOptions(std::string("lossOperatingPoint.") + k + " is required");
-                return *v;
-            };
-            lo.vin = need("inputVoltage");
-            lo.vout = need("outputVoltage");
-            lo.iout = need("outputCurrent");
-            lo.fsw = num("switchingFrequency");
-            lo.vin_min = num("minimumInputVoltage");
-            lo.window_min_l = num("minimumInductance");
-            lo.window_max_l = num("maximumInductance");
-            lo.ambient = num("ambientTemperature");
+            lo.mode = conduction_mode_from_string(op->text("conductionMode", "ccm, dcm or crm"));
+            lo.vin = op->need("inputVoltage");
+            lo.vout = op->need("outputVoltage");
+            lo.iout = op->need("outputCurrent");
+            lo.fsw = op->num("switchingFrequency");
+            lo.vin_min = op->num("minimumInputVoltage");
+            lo.window_min_l = op->num("minimumInductance");
+            lo.window_max_l = op->num("maximumInductance");
+            lo.ambient = op->num("ambientTemperature");
             lo.validate();
             c.loss_op = lo;
         }
-        if (options.contains("priceQuantity") && !options.at("priceQuantity").is_null()) {
-            const json& q = options.at("priceQuantity");
-            if (!q.is_number() || !(q.get<double>() > 0))
-                throw InvalidOptions("priceQuantity must be a positive number");
-            c.price_quantity = q.get<double>();
-        }
-        c.exclude_discontinued = opt_bool(options, "excludeDiscontinued", true);
+        c.price_quantity = oc::positive(options, "priceQuantity");
+        c.exclude_discontinued = exclude_discontinued;
         MagneticTiebreaker tb = MagneticTiebreaker::BestFit;
-        if (auto s = opt_str(options, "tiebreaker")) tb = magnetic_tiebreaker_from_string(*s);
+        if (auto s = oc::str(options, "tiebreaker")) tb = magnetic_tiebreaker_from_string(*s);
         else if (c.loss_op) tb = MagneticTiebreaker::LowestOperatingPointLoss;
         const Shard<MagneticRow>& sh = magnetic_shard();
         std::optional<FileRecordFetcher> fetch;
@@ -869,19 +850,21 @@ json Engine::select(const std::string& category, const json& req, const json& op
             return select_magnetic_op_loss(sh, c, max_cand, include_env ? &*fetch : nullptr, mfr);
         return select_magnetic(sh, c, max_cand, include_env ? &*fetch : nullptr, mfr);
     }
-    // controller
-    auto topo = opt_str(options, "topology");
-    auto vin = opt_num(options, "inputVoltage");
+    check_select_options(options, "controller", {"opFsw", "operatingPoint", "integratedFet"});
+    if (oc::given(options, "operatingPoint"))
+        oc::check_keys(options.at("operatingPoint"), "controller operatingPoint", {{"fsw"}});
+    auto topo = oc::str(options, "topology");
+    auto vin = oc::num(options, "inputVoltage");
     auto fsw = op_fsw_of(options);
     if (!topo || !vin || !fsw)
         throw InvalidOptions(
+            InvalidReason::MissingRequirement,
             "controller select needs options.topology + inputVoltage + switchingFrequency");
     ControllerConstraints c = controller_constraints(req, *topo, *vin, *fsw);
     // Optional integrated-FET filter (Heaviside assemble.py passes integrated_fet=False
     // for discrete-switch designs); absent -> nullopt = don't-care (kirchhoff_fill).
-    if (options.contains("integratedFet") && options.at("integratedFet").is_boolean())
-        c.integrated_fet = options.at("integratedFet").get<bool>();
-    c.exclude_discontinued = opt_bool(options, "excludeDiscontinued", true);
+    c.integrated_fet = oc::boolean(options, "integratedFet");
+    c.exclude_discontinued = exclude_discontinued;
     const Shard<ControllerRow>& sh = controller_shard();
     std::optional<FileRecordFetcher> fetch;
     if (include_env) fetch.emplace(ndjson_path(Family::Controller), sh.meta.source_size);
@@ -918,7 +901,7 @@ json Engine::browse(const std::string& category, const json& query) {
         case Family::Timing: return browse::browse_rows(timing_shard(), query);
         case Family::Connector: return browse::browse_rows(connector_shard(), query);
     }
-    throw InvalidOptions("unknown family");
+    throw InvalidOptions(InvalidReason::InvalidValue, "unknown family");
 }
 
 // The loaded shard of a family, handed to `fn` (the cross-reference curve helpers). As browse:
@@ -952,7 +935,7 @@ auto Engine::with_shard(const std::string& family, Fn&& fn) {
         case Family::Timing: return fn(timing_shard());
         case Family::Connector: return fn(connector_shard());
     }
-    throw InvalidOptions("unknown family");
+    throw InvalidOptions(InvalidReason::InvalidValue, "unknown family");
 }
 
 void Engine::attach_candidate_curves(const std::string& family, json& candidates,
@@ -1000,7 +983,7 @@ json family_fields(const std::string& category) {
         case Family::Timing: return browse::field_names<TimingRow>();
         case Family::Connector: return browse::field_names<ConnectorRow>();
     }
-    throw InvalidOptions("unknown family");
+    throw InvalidOptions(InvalidReason::InvalidValue, "unknown family");
 }
 
 std::string select_string(const std::string& data_dir, const std::string& cache_dir,
