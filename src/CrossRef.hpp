@@ -5447,6 +5447,12 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         const auto isat_one = spec.key == "saturation_current" && numeric && !isat_curves.applies
                                   ? isat::compare_one_curve(original, cand, spec.tol_factor)
                                   : isat::OneCurveCompare{};
+        // The stated figures, read at a temperature both records state (ABT #3937), when no curve
+        // decided: the selection compare_saturation_current graded.
+        const auto isat_stated = spec.key == "saturation_current" && numeric &&
+                                         !isat_curves.applies && !isat_one.applies
+                                     ? isat::stated_pair(original, cand)
+                                     : isat::StatedPair{};
         std::optional<std::pair<std::optional<double>, std::optional<double>>> isat_common;
         if (spec.key == "saturation_current" && numeric) {
             if (isat_curves.applies) {
@@ -5457,12 +5463,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                 if (isat_one.decisive)
                     isat_common.emplace(isat_one.rows[*isat_one.decisive].orig_at,
                                         isat_one.rows[*isat_one.decisive].sub_at);
-            } else {
-                const auto op = isat::resolve_points(original), sp = isat::resolve_points(cand);
-                if (!op.empty() && !sp.empty() && (isat::has_basis(op) || isat::has_basis(sp)))
-                    if (auto t = isat::common_percent_drop(op, sp))
-                        isat_common.emplace(isat::isat_at_percent_drop(op, *t),
-                                            isat::isat_at_percent_drop(sp, *t));
+            } else if (isat_stated.like) {
+                isat_common.emplace(isat_stated.like->first, isat_stated.like->second);
             }
         }
 
@@ -5531,6 +5533,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                 missing_required_data = true;
             }
         } else if (verdict == FAIL) {
+            if (hard_gate && spec.key == "saturation_current")
+                if (auto n = isat::temperature_note(isat_stated); !n.empty()) notes.push_back(n);
             // A rejection read off one L(I) curve says which reading rejected it.
             if (hard_gate && spec.key == "saturation_current")
                 if (const auto one = isat::compare_one_curve(original, cand, spec.tol_factor);
@@ -5629,12 +5633,16 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                     basis_mismatch = true;
                 }
             } else if (spec.key == "saturation_current") {
-                const auto op = isat::resolve_points(original), sp = isat::resolve_points(cand);
-                if (!op.empty() && !sp.empty() && (isat::has_basis(op) || isat::has_basis(sp))) {
-                    if (auto t = isat::common_percent_drop(op, sp)) {
-                        od = isat::isat_at_percent_drop(op, *t);
-                        sd = isat::isat_at_percent_drop(sp, *t);
-                    } else if (verdict == FAIL) {
+                const auto &op = isat_stated.orig, &sp = isat_stated.sub;
+                if (auto n = isat::temperature_note(isat_stated); !n.empty()) notes.push_back(n);
+                if (isat_stated.basis == isat::TemperatureBasis::NoneShared) {
+                    basis_mismatch = true;  // not weighed at all
+                } else if (isat_stated.like) {
+                    od = isat_stated.like->first;
+                    sd = isat_stated.like->second;
+                } else if (!op.empty() && !sp.empty() &&
+                           (isat::has_basis(op) || isat::has_basis(sp))) {
+                    if (verdict == FAIL) {
                         // A proven shortfall across criteria (ABT #3648, isat::compare): the
                         // axis WAS weighed and came out behind, so it counts as worse below.
                         notes.push_back("saturation current quoted at different criteria (" +

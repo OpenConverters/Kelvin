@@ -155,3 +155,92 @@ TEST_CASE("ABT #3936: a manufacturer allowlist matches whole names or whole word
     MfrPolicy none;
     CHECK(mfr_allowed("Infineon", none));
 }
+
+// ── ABT #3937: Isat is compared at a temperature both records state ──────────────────────────
+namespace {
+using kelvin::crossref::isat::TemperatureBasis;
+
+json point(double current, json drop, json temperature) {
+    return {{"current", current}, {"percent_drop", drop}, {"temperature", temperature}};
+}
+json isat_spec(const char* mpn, json points) {
+    return {{"mpn", mpn}, {"lifecycle_status", "production"}, {"value_si", 1e-5},
+            {"saturation_current", points.at(0).at("current")}, {"saturation_points", points}};
+}
+std::string isat_verdict(const json& o, const json& s) {
+    for (const auto& spec : kelvin::crossref::params_for("magnetic"))
+        if (spec.key == "saturation_current")
+            return kelvin::crossref::compare_param(spec, o, s).verdict;
+    throw std::logic_error("no saturation_current row");
+}
+TemperatureBasis basis(const json& o, const json& s) {
+    return kelvin::crossref::isat::stated_pair(o, s).basis;
+}
+}  // namespace
+
+TEST_CASE("ABT #3937: Isat at a shared temperature does not depend on the table's order",
+          "[review-helpers][crossref][magnetic]") {
+    const json o = isat_spec("O", json::array({point(10, 20, 25)}));
+    const json cold_first = isat_spec("S", json::array({point(10, 20, 25), point(7, 20, 125)}));
+    const json hot_first = isat_spec("S", json::array({point(7, 20, 125), point(10, 20, 25)}));
+    CHECK(basis(o, hot_first) == TemperatureBasis::Shared);
+    CHECK(isat_verdict(o, cold_first) == "pass");
+    CHECK(isat_verdict(o, hot_first) == "pass");
+    // The verdict, the direction and the penalty read one pair.
+    const auto p = kelvin::crossref::isat::stated_pair(o, hot_first);
+    REQUIRE(p.like);
+    CHECK(p.like->first == 10.0);
+    CHECK(p.like->second == 10.0);
+    // Without a drop criterion the figures at the shared temperature decide.
+    CHECK(isat_verdict(isat_spec("O", json::array({point(10, nullptr, 25)})),
+                       isat_spec("S", json::array({point(20, nullptr, 125),
+                                                   point(5, nullptr, 25)}))) == "fail");
+}
+
+TEST_CASE("ABT #3937: no shared temperature is unverified, never a pass or a fail",
+          "[review-helpers][crossref][magnetic]") {
+    const json hot = isat_spec("O", json::array({point(7, 20, 125)}));
+    const json room = isat_spec("S", json::array({point(7, 20, 25)}));
+    const json low = isat_spec("S", json::array({point(1, 20, 25)}));
+    CHECK(basis(hot, room) == TemperatureBasis::NoneShared);
+    CHECK(isat_verdict(hot, room) == "unverified");
+    CHECK(isat_verdict(hot, low) == "unverified");
+    const json r = kelvin::crossref::cross_reference("magnetic", hot, json::array({room}));
+    const json& c = r.at("candidates").at(0);
+    INFO(c.dump(1));
+    CHECK(c.at("direction") == "unknown");
+    const std::string notes = c.at("notes").dump();
+    CHECK(notes.find("125 degC on the original and at 25 degC on the substitute") !=
+          std::string::npos);
+}
+
+TEST_CASE("ABT #3937: 20 and 25 degC are one temperature, 25 and 31 are not",
+          "[review-helpers][crossref][magnetic]") {
+    const json at20 = isat_spec("O", json::array({point(10, 30, 20)}));
+    const json at25 = isat_spec("S", json::array({point(10, 30, 25)}));
+    const json at31 = isat_spec("S", json::array({point(10, 30, 31)}));
+    CHECK(basis(at20, at25) == TemperatureBasis::Shared);
+    CHECK(isat_verdict(at20, at25) == "pass");
+    CHECK(basis(at25, at31) == TemperatureBasis::NoneShared);
+}
+
+TEST_CASE("ABT #3937: an unstated temperature is not guessed",
+          "[review-helpers][crossref][magnetic]") {
+    const json none = isat_spec("O", json::array({point(10, 20, nullptr)}));
+    const json none2 = isat_spec("S", json::array({point(5, 20, nullptr)}));
+    CHECK(basis(none, none2) == TemperatureBasis::BothUnstated);
+    CHECK(isat_verdict(none, none2) == "fail");
+    const json stated = isat_spec("S", json::array({point(7, 20, 125), point(10, 20, 25)}));
+    CHECK(basis(none, stated) == TemperatureBasis::OneStated);
+    CHECK(isat_verdict(none, stated) == "pass");
+    // CDRR126NP-150MC (4.6 A at 20 degC, 3.59 A at 125 degC, 10 % drop) against 744841414 (4 A,
+    // nothing else stated), TAS values: the verdict it had before, whatever the table's order.
+    const json bare = isat_spec("S", json::array({point(4.0, nullptr, nullptr)}));
+    CHECK(isat_verdict(isat_spec("O", json::array({point(4.6, 10, 20), point(3.59, 10, 125)})),
+                       bare) == "warn");
+    CHECK(isat_verdict(isat_spec("O", json::array({point(3.59, 10, 125), point(4.6, 10, 20)})),
+                       bare) == "warn");
+    const json r = kelvin::crossref::cross_reference("magnetic", none, json::array({stated}));
+    CHECK(r.at("candidates").at(0).at("notes").dump().find("at no temperature on the original") !=
+          std::string::npos);
+}

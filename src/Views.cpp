@@ -2678,7 +2678,10 @@ namespace {
 //   1. saturationCurrentPeak scalar (the datasheet headline), else
 //   2. the saturationCurrents [{percentInductanceDrop,current}] table — the current at the point
 //      nearest the 20 % inductance-drop industry convention (falls back to the largest current when
-//      no point states a basis). Returns NaN when neither is present.
+//      no point states a basis). A table stating temperatures is read at the one nearest 25 degC
+//      (the hotter on a tie), as magnetic_saturation_from_bias_curve reads its curves, so the
+//      figure does not depend on the record's order (ABT #3937). Returns NaN when neither is
+//      present.
 double magnetic_saturation_current(const json& elec, double& percent_drop) {
     percent_drop = kNaN();
     const json* tbl = obj_get(elec, "saturationCurrents");
@@ -2699,12 +2702,25 @@ double magnetic_saturation_current(const json& elec, double& percent_drop) {
         return *peak;
     }
     if (tbl && tbl->is_array()) {
+        double at = kNaN();  // the stated temperature nearest 25 degC; NaN = none stated
+        for (const auto& p : *tbl) {
+            if (!p.is_object()) continue;
+            auto cur = get_num(p, "current");
+            auto t = get_num(p, "temperature");
+            if (!cur || *cur <= 0 || !t) continue;
+            const double dt = std::fabs(*t - 25.0), da = std::fabs(at - 25.0);
+            if (!present(at) || dt < da || (dt == da && *t > at)) at = *t;
+        }
         const json* best = nullptr;
         double best_dist = 0.0, max_cur = kNaN();
         for (const auto& p : *tbl) {
             if (!p.is_object()) continue;
             auto cur = get_num(p, "current");
             if (!cur || *cur <= 0) continue;
+            if (present(at)) {
+                auto t = get_num(p, "temperature");
+                if (!t || *t != at) continue;
+            }
             if (!present(max_cur) || *cur > max_cur) max_cur = *cur;
             auto pd = get_num(p, "percentInductanceDrop");
             if (pd) {
