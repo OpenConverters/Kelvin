@@ -3,10 +3,12 @@
 // pagination, the unknown-field guard, and the Engine-level unloaded-shard guard.
 #include <algorithm>
 #include <cctype>
+#include <limits>
 #include <set>
 #include <string>
 #include <vector>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include "Browse.hpp"
@@ -106,6 +108,7 @@ TEST_CASE("browse: sort by numeric field, NaN last, desc", "[browse]") {
         shard, json{{"sort", {{"field", "inductance"}, {"dir", "desc"}}}, {"limit", 1000}});
     double prev = std::numeric_limits<double>::infinity();
     bool seen_null = false;
+    size_t numbers = 0;
     for (const auto& row : r.at("rows")) {
         if (row.at("inductance").is_null()) {
             seen_null = true;
@@ -115,7 +118,12 @@ TEST_CASE("browse: sort by numeric field, NaN last, desc", "[browse]") {
         double v = row.at("inductance").get<double>();
         REQUIRE(v <= prev);
         prev = v;
+        ++numbers;
     }
+    // Neither half of "sorted, NaN last" may go unexercised (ABT #3947).
+    REQUIRE(r.at("rows").size() == shard.meta.row_count);
+    REQUIRE(numbers >= 2);
+    REQUIRE(seen_null);
 }
 
 TEST_CASE("browse: facets are counted over all other filters, not their own", "[browse]") {
@@ -145,7 +153,24 @@ TEST_CASE("browse: mpn substring filter is case-insensitive", "[browse]") {
     std::string probe = mpn.substr(0, std::min<size_t>(4, mpn.size()));
     for (auto& c : probe) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     json r = browse::browse_rows(shard, json{{"filters", {{"mpn", probe}}}, {"limit", 1000}});
-    REQUIRE(r.at("total").get<uint64_t>() >= 1);
+    // Exactly the rows whose MPN or order code holds the substring: an ignored filter fails.
+    const auto holds = [&probe](std::string s) {
+        for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return s.find(probe) != std::string::npos;
+    };
+    const json every = browse::browse_rows(shard, json{{"limit", 1000}});
+    REQUIRE(every.at("rows").size() == shard.meta.row_count);
+    uint64_t expected = 0;
+    for (const auto& row : every.at("rows")) {
+        bool match = holds(row.at("mpn").get<std::string>());
+        if (row.contains("orderCodes"))
+            for (const auto& code : row.at("orderCodes")) match = match || holds(code.get<std::string>());
+        expected += match ? 1 : 0;
+    }
+    REQUIRE(expected >= 1);
+    REQUIRE(expected < shard.meta.row_count);
+    REQUIRE(r.at("total").get<uint64_t>() == expected);
+    REQUIRE(r.at("rows").size() == expected);
 }
 
 TEST_CASE("browse: pagination is stable and non-overlapping", "[browse]") {
@@ -157,6 +182,17 @@ TEST_CASE("browse: pagination is stable and non-overlapping", "[browse]") {
     REQUIRE(p2.at("rows").size() == 5);
     for (const auto& a : p1.at("rows"))
         for (const auto& b : p2.at("rows")) REQUIRE(a.at("lineno") != b.at("lineno"));
+    // The two pages are the first ten of one ascending order.
+    const json both = browse::browse_rows(shard, json{{"sort", sort}, {"offset", 0}, {"limit", 10}});
+    REQUIRE(both.at("rows").size() == 10);
+    double prev = 0;
+    for (size_t i = 0; i < 10; ++i) {
+        const json& row = i < 5 ? p1.at("rows")[i] : p2.at("rows")[i - 5];
+        REQUIRE(row.at("lineno") == both.at("rows")[i].at("lineno"));
+        const double v = row.at("capacitance").get<double>();
+        REQUIRE(v >= prev);
+        prev = v;
+    }
 }
 
 TEST_CASE("browse: numeric ranges report min/max/present", "[browse]") {
@@ -165,6 +201,21 @@ TEST_CASE("browse: numeric ranges report min/max/present", "[browse]") {
     const json& ind = r.at("ranges").at("inductance");
     REQUIRE(ind.at("present").get<uint64_t>() > 0);
     REQUIRE(ind.at("min").get<double>() <= ind.at("max").get<double>());
+    // The range is that of the rows themselves.
+    const json every = browse::browse_rows(shard, json{{"limit", 1000}});
+    REQUIRE(every.at("rows").size() == shard.meta.row_count);
+    uint64_t present = 0;
+    double lo = std::numeric_limits<double>::infinity(), hi = -lo;
+    for (const auto& row : every.at("rows")) {
+        if (row.at("inductance").is_null()) continue;
+        const double v = row.at("inductance").get<double>();
+        lo = std::min(lo, v);
+        hi = std::max(hi, v);
+        ++present;
+    }
+    REQUIRE(ind.at("present").get<uint64_t>() == present);
+    REQUIRE(ind.at("min").get<double>() == Catch::Approx(lo));
+    REQUIRE(ind.at("max").get<double>() == Catch::Approx(hi));
 }
 
 TEST_CASE("browse: unknown filter or sort field throws InvalidOptions", "[browse]") {

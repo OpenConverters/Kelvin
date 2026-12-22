@@ -173,10 +173,15 @@ test.describe('kelvin site', () => {
     await expect(dataRows.first().locator('td.num').first()).toBeVisible()
     // physical-fit verdict is now part of every row
     await expect(dataRows.first().locator('td[class^="fp-"]')).toBeVisible()
-    const firstMpn = await dataRows.first().locator('.mpn-link').textContent()
-    // deterministic engine: re-running the same question returns the same answer
+    const mpns = await dataRows.locator('.mpn-link').allTextContents()
+    // deterministic engine: re-running the same question returns the same answer. The first run's
+    // table is marked, so what is compared is a table the second run built, not the text already
+    // on screen (ABT #3947).
+    await table.evaluate((el) => el.setAttribute('data-first-run', ''))
     await page.getByRole('button', { name: 'Find cross references' }).click()
-    await expect(dataRows.first().locator('.mpn-link')).toHaveText(firstMpn, { timeout: 30_000 })
+    await expect(page.locator('[data-testid="xref-table"][data-first-run]')).toHaveCount(0)
+    await expect(dataRows.first()).toBeVisible({ timeout: 30_000 })
+    expect(await dataRows.locator('.mpn-link').allTextContents()).toEqual(mpns)
     expect(errors).toEqual([])
   })
 
