@@ -4008,7 +4008,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // are compared when both records state the same test current (electrical.dcCurrentGainIc)
     // or neither states one; otherwise the hfe_min row is UNVERIFIED, with an hfe_basis row and
     // a note, and no penalty (NSVPZTA92T1G -> CZTA92 failed a 1 mA figure against one at an
-    // unstated current, Qarlos seed 95939696).
+    // unstated current, Qarlos seed 95939696). Such a candidate is capped at minor_review
+    // (decision 2026-12-22, ABT #3889); two minimums at no stated current on either side are
+    // compared as stated, as before.
     //
     // A gap no test current explains (ABT #3323): FZTA14 (a Darlington, hFE >= 20000) took
     // NJT4031NT1G (hFE >= 200) as a drop_in 'upgrade', its gain row merely UNVERIFIED because
@@ -4452,8 +4454,11 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         params.push_back({{"name", spec.key}, {"verdict", verdict}});
         // A BJT's hFE(min) is a primary rating (owner 2026-12-05, ABT #2939): one the original
         // states and the substitute is not verified against (a different test current, or no
-        // figure) leaves the candidate 'partial', never 'recommended'. The grade is not capped;
-        // the #1945 tiers sort it below the candidates whose hFE passes.
+        // figure) leaves the candidate 'partial', never 'recommended'; the #1945 tiers sort it
+        // below the candidates whose hFE passes. Two stated minimums on a different or
+        // one-sided test-current basis also cap the grade at minor_review (decision 2026-12-22,
+        // ABT #3889: MJE18004G, hFE >= 14 at 0.3 A, stayed drop_in at rank 1 for BUL742C,
+        // hFE >= 25 at 0.8 A; hfe_basis_unverified in the grade table).
         if (cat == "bjt" && spec.key == "hfe_min" && verdict == UNVERIFIED &&
             detail::present(original, "hfe_min"))
             demote();
@@ -11460,6 +11465,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     //     (owner 2026-11-21, B1;
     //     analog_electricals_unverified)                      primary    note, cap minor_review
     //   resistor power at rating temp (power_basis_unverif.)  primary    cap minor_review
+    //   BJT hFE(min) both stated, test currents differ or one
+    //     side states none (ABT #3889; hfe_basis_unverified)  primary    note, cap minor_review
     //   TVS polarity unknown on either side (ABT #3738;
     //     tvs_polarity_unverified)                            primary    note, demoted, FAIL
     //                                                                    penalty, cap minor_review
@@ -11575,6 +11582,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                     analog_primary_one_sided || analog_electricals_unverified ||
                                     analog_gbw_unverified ||
                                     bjt_bias_unverified ||
+                                    // hFE(min) on a different / one-sided test-current basis
+                                    // (decision 2026-12-22, ABT #3889).
+                                    hfe_basis_unverified ||
                                     bjt_darlington_unverified || tvs_polarity_unverified ||
                                     timebase_prog_order || current_rating_one_sided ||
                                     hard_rating_unverified ||

@@ -327,3 +327,30 @@ TEST_CASE("ABT #3763: a bare die is not a substitute for a packaged part",
         CHECK(has_note(c, "unpackaged die"));
     }
 }
+
+// ABT #3889 (Qarlos r49 #48; decision 2026-12-22): BUL742C states hFE >= 25 at 0.8 A, MJE18004G
+// hFE >= 14 at 0.3 A: a different test-current basis -> UNVERIFIED, a note naming both, capped at
+// minor_review (it was drop_in at rank 1). FJP5555TU (hFE >= 20 at 0.8 A) is on the same basis
+// and keeps its table verdict.
+TEST_CASE("ABT #3889: BJT hFE on a different test-current basis caps the grade",
+          "[qarlos-3889][crossref][bjt]") {
+    const json rows = rows_by_mpn(kelvin::deserialize_bjt_shard(kelvin::serialize_shard(
+        kelvin::build_bjt_shard(fixture("qarlos_3889_bjt_hfe_basis.ndjson")))));
+    REQUIRE(rows.size() == 3);
+    const json orig = bjt_spec(rows.at("BUL742C"));
+    {
+        const json c = rank_in("bjt", orig, bjt_spec(rows.at("MJE18004G")));
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "hfe_min") == "unverified");
+        CHECK(verdict_of(c, "hfe_basis") == "unverified");
+        CHECK(has_note(c, "0.8 A"));
+        CHECK(has_note(c, "0.3 A"));
+        CHECK(c.at("grade") != "drop_in");
+    }
+    {  // Same basis: the hFE row is a real comparison and no basis row is added.
+        const json c = rank_in("bjt", orig, bjt_spec(rows.at("FJP5555TU")));
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "hfe_basis").empty());
+        CHECK(verdict_of(c, "hfe_min") != "unverified");
+    }
+}
