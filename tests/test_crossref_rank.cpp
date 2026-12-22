@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "../src/CrossRef.hpp"
+#include "RequireParam.hpp"
 
 using namespace kelvin::crossref;
 
@@ -133,8 +134,7 @@ TEST_CASE("a hard gate the substitute has no data for is rejected as unverified,
     const json& c = r["candidates"][0];
     REQUIRE(c["status"] == "no_substitute");
     CHECK(std::string(c["reason"]).find("falls far below") == std::string::npos);
-    for (const auto& p : c["params"])
-        if (p["name"] == "saturation_current") CHECK(p["verdict"] == "unverified");
+    CHECK(kelvin_test::require_param(c, "saturation_current")["verdict"] == "unverified");
     REQUIRE(c.contains("notes"));
     CHECK(std::string(c["notes"][0]).find("saturation current") != std::string::npos);
 }
@@ -255,8 +255,7 @@ TEST_CASE("a bead a few percent under the original's impedance is the same bead"
     json original = {{"mpn", "O"}, {"value_si", 618.0}, {"impedance_100mhz", 618.0}};
     json cands = json::array({{{"mpn", "B600"}, {"lifecycle_status", "production"}, {"value_si", 600.0}, {"impedance_100mhz", 600.0}}});
     auto r = cross_reference("chipBead", original, cands);
-    for (const auto& p : r["candidates"][0]["params"])
-        if (p["name"] == "impedance_100mhz") REQUIRE(p["verdict"] == "pass");
+    REQUIRE(kelvin_test::require_param(r["candidates"][0], "impedance_100mhz")["verdict"] == "pass");
 }
 
 TEST_CASE("a capacitor well above the original's value is not a drop-in", "[crossref][rank]") {

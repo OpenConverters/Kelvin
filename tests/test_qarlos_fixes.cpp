@@ -18,6 +18,7 @@
 #include "Select.hpp"
 #include "Views.hpp"
 #include "TempDir.hpp"
+#include "RequireParam.hpp"
 
 using nlohmann::json;
 using Catch::Approx;
@@ -7475,11 +7476,11 @@ TEST_CASE("owner 2026-11-13 S1: a comparison drawn from a retracted-only field i
     auto r2 = kelvin::crossref::cross_reference("diode", cand, json::array({orig}));
     REQUIRE(r2["candidates"].size() == 1);
     const json& c2 = r2["candidates"][0];
-    if (c2["status"] != "no_substitute") {
-        CHECK(verdict_of(c2, "if_avg") != "unverified");
-        CHECK(verdict_of(c2, "vrrm") == "unverified");
-        CHECK(has_note(c2, "the comparison against them is unverified"));
-    }
+    INFO(c2.dump(1));
+    CHECK(c2["status"] != "no_substitute");
+    CHECK(kelvin_test::require_param(c2, "if_avg")["verdict"] != "unverified");
+    CHECK(verdict_of(c2, "vrrm") == "unverified");
+    CHECK(has_note(c2, "the comparison against them is unverified"));
     // A record with no retracted-only fields is graded as before.
     json clean = cand;
     clean["retracted_fields"] = json::array();

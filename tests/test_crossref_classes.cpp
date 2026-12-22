@@ -10,6 +10,7 @@
 #include "../src/CrossRef.hpp"
 #include "../src/CrossRefDimensions.hpp"
 #include "../src/CrossRefClasses.hpp"
+#include "RequireParam.hpp"
 
 using namespace kelvin::crossref;
 
@@ -151,8 +152,7 @@ TEST_CASE("an equal or higher safety class passes without a caveat",
     auto r = cross_reference("capacitor", original, cands, Options{});
     const auto& c = r["candidates"][0];
     CHECK(c["status"] == "recommended");
-    for (const auto& p : c["params"])
-        if (p["name"] == "safety_class") CHECK(p["verdict"] == "pass");
+    CHECK(kelvin_test::require_param(c, "safety_class")["verdict"] == "pass");
 }
 
 TEST_CASE("the safety gate engages only when the ORIGINAL names a class",
@@ -644,8 +644,7 @@ TEST_CASE("a blank optional identity field is unknown, not a mismatch",
          {"interface_standard", ""}, {"rated_current_A", 18.0}}});
     auto r = cross_reference("connector", original, cands, Options{});
     const json& c = r["candidates"][0];
-    for (const auto& p : c["params"])
-        if (p["name"] == "interface_standard") CHECK(p["verdict"] == UNVERIFIED);
+    CHECK(kelvin_test::require_param(c, "interface_standard")["verdict"] == UNVERIFIED);
     CHECK(c["status"] != "no_substitute");
 }
 

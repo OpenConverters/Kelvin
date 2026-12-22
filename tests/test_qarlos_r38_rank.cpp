@@ -386,11 +386,9 @@ TEST_CASE("ABT #2939: an unverified hFE is a primary rating: not recommended, ra
     REQUIRE(verdict_of(*bss, "hfe_min") == "unverified");
     REQUIRE(verdict_of(*b, "hfe_min") == "pass");
     CHECK(bss->value("status", "") != "recommended");
-    if (bss->value("grade", "") == b->value("grade", "")) {
-        const json& cs = r.at("candidates");
-        CHECK(cs[0].value("mpn", "") == "BC846BLT1G");
-        CHECK(cs[1].value("mpn", "") == "BSS64LT1G");
-    }
+    const json& cs = r.at("candidates");
+    CHECK(cs[0].value("mpn", "") == "BC846BLT1G");
+    CHECK(cs[1].value("mpn", "") == "BSS64LT1G");
 }
 
 // ABT #2975 (owner 2026-12-05). YAGEO 821KD10J (10 mm disc) states a 1355 V clamping voltage,
