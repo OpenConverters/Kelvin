@@ -52,6 +52,7 @@ SSH="ssh -i $HOME/.ssh/om_scaleway -o StrictHostKeyChecking=no"
 REMOTE=/cache/kelvin
 STAGE="$REMOTE/.staging-$$"
 TAS_DATA="${TAS_DATA:-/home/alf/PSMA/TAS/data}"
+MAGNETICS_DATA="${MAGNETICS_DATA:-/home/alf/OpenConverters/Heaviside/TAS/data}"
 FAB_GUARD="${FAB_GUARD:-$(dirname "$TAS_DATA")/scripts/check_no_fabricated_parts.py}"
 
 # --check exits after the guards, before anything is staged or swapped. Added because the
@@ -68,8 +69,20 @@ if [[ ${#FAMILIES[@]} -eq 0 ]]; then
 fi
 
 # 1. Fabrication guard — fail closed.
+#    It must read the MASTER (a stripped copy hides the descriptions it needs, ABT #1631), and the
+#    magnetics come from their own directory (same default as build-kelvin-shards.sh).
 [[ -f "$FAB_GUARD" ]] || { echo "REFUSING: fabrication guard missing at $FAB_GUARD" >&2; exit 1; }
+STRIP="$HERE/scripts/strip-public-fields.py"
+python3 "$STRIP" --check-master "$TAS_DATA/mosfets.ndjson" "$MAGNETICS_DATA/magnetics.ndjson"
 python3 "$FAB_GUARD" --data "$TAS_DATA" || { echo "REFUSING to deploy fabricated parts." >&2; exit 1; }
+if [[ "$(realpath "$MAGNETICS_DATA")" != "$(realpath "$TAS_DATA")" ]]; then
+  python3 "$FAB_GUARD" --data "$MAGNETICS_DATA" || { echo "REFUSING to deploy fabricated parts." >&2; exit 1; }
+fi
+
+# 1b. What ships must be the public strip: no vendor description, no named source, at any depth.
+PUBLIC_FILES=()
+for family in "${FAMILIES[@]}"; do PUBLIC_FILES+=("$(realpath "$SRC/$family.ndjson")"); done
+python3 "$STRIP" --verify "${PUBLIC_FILES[@]}"
 
 # 2. Local set must be self-consistent: every shard's manifest.sourceSize must equal
 #    the NDJSON it will ship next to, or the client's version guard will reject reads.

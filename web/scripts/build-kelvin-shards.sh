@@ -19,6 +19,18 @@ if [[ ! -x "$KELVIN_INDEX" ]]; then
   exit 1
 fi
 
+# SOURCES: every family is required. A missing master used to be a WARN, after which the loop below
+# indexed whatever an earlier build had left in PUBLIC_DATA and shipped it as current.
+STRIP="$HERE/scripts/strip-public-fields.py"
+[[ -f "$STRIP" ]] || { echo "REFUSING: $STRIP missing — cannot build the public data set" >&2; exit 1; }
+CATALOGUES=(mosfets diodes capacitors resistors controllers igbts bjts varistors analog_ics timing_devices connectors)
+MASTERS=()
+for src_name in "${CATALOGUES[@]}"; do MASTERS+=("$TAS_DATA/${src_name}.ndjson"); done
+MASTERS+=("$MAGNETICS_DATA/magnetics.ndjson")
+# A stripped copy as input makes the fabrication guard flag real parts (it reads the descriptions,
+# ABT #1631) and would ship data nobody can trace. Refuse it, and any missing file, before the guard.
+python3 "$STRIP" --check-master "${MASTERS[@]}"
+
 # GUARD: refuse to index a catalogue containing fabricated (script-synthesized) parts.
 # A user found 177 invented Würth/Coilcraft/TDK magnetics on the live site in July 2026 —
 # they had been indexed and shipped because nothing stood between the data and the shard.
@@ -47,15 +59,22 @@ mkdir -p "$OUT"
 # 377k vendor marketing strings as one downloadable file is a takedown-class
 # exposure, and this build step is what stands between the master and the site.
 PUBLIC_DATA="${PUBLIC_DATA:-$HOME/kelvin-public-data}"
-STRIP="$HERE/scripts/strip-public-fields.py"
-[[ -f "$STRIP" ]] || { echo "REFUSING: $STRIP missing — cannot build the public data set" >&2; exit 1; }
 mkdir -p "$PUBLIC_DATA"
-for src_name in mosfets diodes capacitors resistors controllers igbts bjts varistors analog_ics timing_devices connectors; do
-  src="$TAS_DATA/${src_name}.ndjson"
-  [[ -f "$src" ]] || { echo "WARN: $src missing — skipped" >&2; continue; }
-  python3 "$STRIP" "$src" "$PUBLIC_DATA/${src_name}.ndjson"
+for a in "$TAS_DATA" "$MAGNETICS_DATA"; do
+  [[ "$(realpath "$a")" != "$(realpath "$PUBLIC_DATA")" ]] || {
+    echo "REFUSING: PUBLIC_DATA is the master directory $a — the strip would overwrite it" >&2; exit 1; }
 done
-python3 "$STRIP" "$MAGNETICS_DATA/magnetics.ndjson" "$PUBLIC_DATA/magnetics.ndjson"
+PUBLIC_FILES=()
+for src in "${MASTERS[@]}"; do
+  dst="$PUBLIC_DATA/$(basename "$src")"
+  python3 "$STRIP" "$src" "$dst"
+  PUBLIC_FILES+=("$dst")
+done
+
+# Post-strip guard, BEFORE anything is indexed: the about-to-be-served set must contain no verbatim
+# description and no named source endpoint at any depth. It walks the records (the old guard only
+# looked for sourceName / sourceUrl and reported "clean" over 34,145 descriptions, ABT #3943).
+python3 "$STRIP" --verify "${PUBLIC_FILES[@]}"
 
 # twelve families, ALL indexed from the stripped public copies (byte offsets in the
 # shards must match the file that will be served, never the master)
@@ -68,34 +87,12 @@ done
 # rsync -L resolves them into real files. Bytes MUST stay identical to what the
 # shard was indexed from (manifest.sourceSize guards this at fetch time).
 for fam in mosfet diode capacitor resistor controller igbt bjt varistor; do
-  src="$PUBLIC_DATA/${fam}s.ndjson"
-  if [[ -f "$src" ]]; then
-    ln -sfn "$src" "$OUT/${fam}.ndjson"
-  else
-    echo "WARN: public catalog $src missing — record fetch for '$fam' will 404 until hosted" >&2
-  fi
+  ln -sfn "$PUBLIC_DATA/${fam}s.ndjson" "$OUT/${fam}.ndjson"
 done
 ln -sfn "$PUBLIC_DATA/magnetics.ndjson" "$OUT/magnetic.ndjson"
 ln -sfn "$PUBLIC_DATA/analog_ics.ndjson" "$OUT/analog.ndjson"
 ln -sfn "$PUBLIC_DATA/timing_devices.ndjson" "$OUT/timing.ndjson"
 ln -sfn "$PUBLIC_DATA/connectors.ndjson" "$OUT/connector.ndjson"
-
-# Post-strip guard: the about-to-be-served set must contain no verbatim descriptions
-# and no named source endpoints. Fail closed.
-python3 - "$PUBLIC_DATA" <<'PY'
-import glob, sys
-bad = []
-for f in glob.glob(sys.argv[1] + "/*.ndjson"):
-    for token in ('"sourceName"', '"sourceUrl"'):
-        with open(f, 'rb') as fh:
-            for i, line in enumerate(fh, 1):
-                if token.encode() in line:
-                    bad.append(f"{f}:{i}: contains {token}")
-                    break
-if bad:
-    sys.exit("REFUSING: public data set is not stripped:\n  " + "\n  ".join(bad))
-print("public strip guard: clean")
-PY
 
 # v23: every family the manifest says has curves must have its curve shard beside the base.
 python3 - "$OUT" <<'PY'
