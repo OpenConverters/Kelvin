@@ -26,6 +26,7 @@ class Reason(str, enum.Enum):
     UNKNOWN_FAMILY = "UNKNOWN_FAMILY"        # not one of the engine's families
     UNKNOWN_FIELD = "UNKNOWN_FIELD"          # a filter / sort / histogram field the family lacks
     INVALID_VALUE = "INVALID_VALUE"          # a value of the wrong form (scalar for a range, "100V")
+    UNKNOWN_MANUFACTURER = "UNKNOWN_MANUFACTURER"  # no target maker named has parts in the family
     # The answer.
     NOT_FOUND = "NOT_FOUND"                  # no part with that MPN (or no such job / handle)
     AMBIGUOUS = "AMBIGUOUS"                  # the MPN names parts in several families / rows

@@ -221,9 +221,8 @@ async function findOriginal(family, mpnAsked, manufacturer) {
 const makersCache = new Map()
 async function makersOf(family) {
   if (!makersCache.has(family)) {
-    const facets = await engine.browse(family, { withFacets: true, facetTop: 500, limit: 0 })
-    makersCache.set(family, (facets.facets?.manufacturer?.values ?? [])
-      .map((x) => (Array.isArray(x) ? x[0] : x?.value)).filter(Boolean))
+    const page = await engine.browse(family, { withFacets: true, facetTop: ALL_FACETS, limit: 0 })
+    makersCache.set(family, makerNames(page, `the ${family} family`))
   }
   return makersCache.get(family)
 }
@@ -238,17 +237,30 @@ async function crossref(req) {
   const original = await findOriginal(family, mpn, req.manufacturer)
 
   // Target vendors: the caller's list, or every other vendor that actually has parts in this
-  // family (the facet), which is what "find me a second source" means.
-  let manufacturers = (req.manufacturers ?? []).filter(Boolean)
-  let targetsFromFacet = false
-  if (!manufacturers.length) {
-    manufacturers = (await makersOf(family)).filter((m) => m !== original.manufacturer)
-    targetsFromFacet = true
-    if (!manufacturers.length) {
-      throw fail('NO_CANDIDATES', `the ${family} catalogue has no vendor other than ${original.manufacturer}`)
+  // family (the facet), which is what "find me a second source" means. A name is matched to the
+  // catalogue's spelling as on the BOM path; the pool filter compares names exactly, so a name
+  // passed through as typed read as "that maker has nothing" (ABT #3928).
+  const wanted = (req.manufacturers ?? []).filter(Boolean)
+  if (wanted.length) {
+    const names = await makersOf(family)
+    const { used, unknown, read } = resolveTargets(wanted, names)
+    if (!used.length) {
+      const near = [...new Set(unknown.flatMap((w) => nearestMakers(w, names)))]
+      const err = fail('UNKNOWN_MANUFACTURER',
+        `no manufacturer of ${family} parts in the catalogue matches ` +
+        `${unknown.map((w) => `'${w}'`).join(', ')}` +
+        (near.length ? `. Nearest names: ${near.join(', ')}` : ''))
+      err.choices = near
+      throw err
     }
+    return { ...(await rank(family, original, used, false, req)),
+             unmatchedManufacturers: unknown, readManufacturers: read }
   }
-  return rank(family, original, manufacturers, targetsFromFacet, req)
+  const others = (await makersOf(family)).filter((m) => m !== original.manufacturer)
+  if (!others.length) {
+    throw fail('NO_CANDIDATES', `the ${family} catalogue has no vendor other than ${original.manufacturer}`)
+  }
+  return rank(family, original, others, true, req)
 }
 
 // The cross-reference proper, for an original already resolved to one catalogue row: the
@@ -566,17 +578,39 @@ const makerAgrees = (row, hint) => {
 
 // Target vendors named by a person ("Würth", "wurth elektronik") against the family's own
 // spelling ("Würth Elektronik"): case and accents ignored, exact first, otherwise every
-// catalogue name containing it. A name matching nothing is reported, never guessed.
+// catalogue name containing it. A name matching nothing is reported, never guessed. The
+// catalogue's own spelling is compared first, and a name fold() leaves empty (another script)
+// is never compared folded: every such name would equal every other.
+// `read` lists the names taken as another spelling, for the caller to be told.
 function resolveTargets(wanted, names) {
-  const used = [], unknown = []
+  const used = [], unknown = [], read = []
   for (const w of wanted) {
     const fw = fold(w)
-    const exact = names.filter((n) => fold(n) === fw)
-    const hits = exact.length ? exact : names.filter((n) => fw && fold(n).includes(fw))
-    if (hits.length) for (const h of hits) { if (!used.includes(h)) used.push(h) }
-    else unknown.push(w)
+    let hits = names.filter((n) => n === w.trim())
+    if (!hits.length && fw) hits = names.filter((n) => fold(n) === fw)
+    if (!hits.length && fw) hits = names.filter((n) => fold(n).includes(fw))
+    if (!hits.length) { unknown.push(w); continue }
+    for (const h of hits) if (!used.includes(h)) used.push(h)
+    if (hits.length > 1 || hits[0] !== w.trim()) read.push({ asked: w, names: hits })
   }
-  return { used, unknown }
+  return { used, unknown, read }
+}
+
+// The catalogue names most like one that matched nothing, for the message only: a suggestion is
+// never applied. A name scores by the share of the asked name's letter pairs it holds ("Vishey"
+// against "Vishay Semiconductors": 3 of 5), the shorter name first on a tie.
+const NEAREST_MAKERS = 5
+const NEAR_ENOUGH = 0.5
+function nearestMakers(wanted, names) {
+  const pairs = (s) => {
+    const t = foldMaker(s)
+    return new Set(Array.from({ length: Math.max(0, t.length - 1) }, (_, i) => t.slice(i, i + 2)))
+  }
+  const asked = [...pairs(wanted)]
+  if (!asked.length) return []
+  const score = (n) => { const has = pairs(n); return asked.filter((x) => has.has(x)).length / asked.length }
+  return names.map((n) => [score(n), n]).filter(([s]) => s >= NEAR_ENOUGH)
+    .sort((x, y) => y[0] - x[0] || x[1].length - y[1].length).slice(0, NEAREST_MAKERS).map(([, n]) => n)
 }
 
 function brief(row) {

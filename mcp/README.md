@@ -144,7 +144,7 @@ picking the wrong one).
 | `part_details` | one part by MPN, with the full TAS record behind it | — |
 | `recommend_parts` | "rank real parts for this requirement" — Kelvin's deterministic selector | picker |
 | `spec_distribution` | "what is actually available" — histogram of one spec over a filtered slice | — |
-| `cross_reference` | "what can replace this part" — scored substitutes with per-parameter verdicts | picker |
+| `cross_reference` | "what can replace this part" — scored substitutes with per-parameter verdicts. Target makers are matched to the catalogue's spelling; names that match nothing are listed in `original._unmatchedManufacturers` and the caveat, and it is an error (`UNKNOWN_MANUFACTURER`) when none matches | picker |
 | `crossref_bom` | "cross-reference this BOM file into Würth" — every designator of a .csv / .txt / .xlsx BOM identified and ranked; compact, one `bom` line per designator | — |
 | `crossref_bom_line` | one line of a `crossref_bom` run in full: every candidate's spec table, check and note | — |
 | `crossref_bom_lines` | a page of a `crossref_bom` run's compact lines (what the table widget loads for a long BOM) | — |

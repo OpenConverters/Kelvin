@@ -2736,8 +2736,9 @@ def cross_reference(family: str | None = None, mpn: str = "", manufacturer: str 
             out, it is found from the exact part number (and the result says so).
         mpn: the original part number (it must be in the catalogue — look it up with
             part_details first if unsure).
-        target_manufacturers: restrict substitutes to these vendors; omitted, every OTHER
-            vendor in the family is a target.
+        target_manufacturers: restrict substitutes to these vendors (matched to the catalogue's
+            spelling, case and accents ignored; a name that matches nothing is reported);
+            omitted, every OTHER vendor in the family is a target.
         same_type: keep candidates of the original's own type (technology / device type /
             connector family). False widens the search across types.
     """
@@ -2763,6 +2764,12 @@ def cross_reference(family: str | None = None, mpn: str = "", manufacturer: str 
                               + " part_details(family, mpn) shows what the catalogue holds under "
                                 "a partial number.") from error
         raise
+    unmatched = result.get("unmatchedManufacturers") or []
+    if unmatched:
+        notes.append(f"not a manufacturer of {key} parts in the catalogue, so not searched: "
+                     f"{', '.join(repr(m) for m in unmatched)}")
+    for r in result.get("readManufacturers") or []:
+        notes.append(f"read target {r['asked']!r} as {', '.join(repr(n) for n in r['names'])}")
     original = result["original"]
     ranked = result.pop("ranked")
     lines = []
@@ -2800,7 +2807,10 @@ def cross_reference(family: str | None = None, mpn: str = "", manufacturer: str 
         "mode": "crossref",
         "family": key,
         "candidates": [_candidate(c) for c in ranked],
-        "original": _row_candidate(original),
+        # The unmatched target names travel on the original: the contract is closed at the result
+        # level and reserves a leading underscore only on a candidate.
+        "original": {**_row_candidate(original),
+                     **({"_unmatchedManufacturers": unmatched} if unmatched else {})},
         "originalSpecs": _no_nulls(result.get("origSpec") or {}) or None,
         "total": result.get("poolTotal"),
         "shown": len(ranked),
