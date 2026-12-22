@@ -40,12 +40,10 @@ def get(path: str):
 def leaks(node, path="$"):
     """Yield the path of every key the public strip is supposed to have removed."""
     if isinstance(node, dict):
-        if "datasheetInfo" in node and "name" in node and "description" in node:
-            yield f"{path}.description (manufacturerInfo)"
-        if "partNumber" in node:
-            for key in ("description", "matchcodeDescription"):
-                if key in node:
-                    yield f"{path}.{key} (part)"
+        # At any depth, as strip-public-fields.py removes them (ABT #3943).
+        for key in ("description", "matchcodeDescription"):
+            if key in node:
+                yield f"{path}.{key}"
         prov = node.get("provenance")
         if isinstance(prov, list):
             for i, entry in enumerate(prov):

@@ -109,6 +109,7 @@ def _engine_refusal(error: BaseException, engine) -> Reason:
     table = {
         codes.MISSING_REQUIREMENT: Reason.MISSING_ARGUMENT,
         codes.UNKNOWN_REQUIREMENT: Reason.UNKNOWN_FIELD,
+        codes.UNKNOWN_OPTION: Reason.UNKNOWN_FIELD,
         codes.INVALID_VALUE: Reason.INVALID_VALUE,
         codes.UNCLASSIFIED: Reason.ENGINE_REJECTED,
     }
