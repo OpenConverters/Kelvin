@@ -190,3 +190,127 @@ TEST_CASE("ABT #3934: a substitute stating no primary value is missing required 
     CHECK(self.at("grade") != "major_review");
     CHECK_FALSE(has_note(self, "carries no resistance"));
 }
+
+// ── #3935 ────────────────────────────────────────────────────────────────────
+
+TEST_CASE("ABT #3935: isolation voltages tested for different durations set no direction",
+          "[review-3935][crossref][analog]") {
+    const json o = {{"mpn", "O"}, {"subtype", "digitalIsolator"}, {"channels", 4.0},
+                    {"forward_channels", 4.0}, {"reverse_channels", 0.0},
+                    {"supply_min_V", 3.0}, {"supply_max_V", 5.5}, {"temp_min_C", -40.0},
+                    {"temp_max_C", 125.0}, {"isolation_voltage_V", 3000.0},
+                    {"isolation_duration_s", 60.0}};
+    // Premise: at one duration the two voltages do decide.
+    CHECK(rank_one("analog", o, with(as_sub(o, "S"), {{"isolation_voltage_V", 3600.0}}))
+              .at("direction") == "upgrade");
+    for (double v : {3600.0, 2500.0}) {
+        const json c = rank_one("analog", o, with(as_sub(o, "S"), {{"isolation_voltage_V", v},
+                                                                   {"isolation_duration_s", 1.0}}));
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "isolation_voltage_V") == "unverified");
+        CHECK(c.at("direction") == "equivalent");
+        CHECK(c.at("status") == "partial");
+        CHECK(c.at("grade") == "minor_review");
+    }
+    // One duration unstated: compared as stated, noted, no cap.
+    const json one = rank_one("analog", o, with(as_sub(o, "S"), {{"isolation_duration_s", nullptr}}));
+    INFO(one.dump(1));
+    CHECK(verdict_of(one, "isolation_voltage_V") == "pass");
+    CHECK(has_note(one, "record states no test duration"));
+    CHECK(one.at("status") == "recommended");
+}
+
+TEST_CASE("ABT #3935: a power-limited working voltage gives no direction and no penalty",
+          "[review-3935][crossref][resistor]") {
+    // 12.4 ohm, 0.25 W: both limited to 1.76 V by the power, whatever the stated maximum.
+    const json o = with(resistor(), {{"value_si", 12.4}, {"max_voltage_V", 200.0}});
+    const double level = rank_one("resistor", o, as_sub(o, "S")).at("penalty").get<double>();
+    for (double v : {150.0, 400.0}) {
+        const json c = rank_one("resistor", o, with(as_sub(o, "S"), {{"max_voltage_V", v}}));
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "max_voltage_V") == "pass");
+        CHECK(c.at("direction") == "equivalent");
+        CHECK(c.at("penalty").get<double>() == level);
+    }
+}
+
+TEST_CASE("ABT #3935: a breakdown grade ruled the same is no regression; a tighter one is a gain",
+          "[review-3935][crossref][diode]") {
+    const json o = {{"mpn", "O"}, {"technology", "tvs"}, {"vrrm", 40.0},
+                    {"vz_tolerance_pct", 4.7}};
+    const json same = rank_one("diode", o, with(as_sub(o, "S"), {{"vz_tolerance_pct", 5.0}}));
+    INFO(same.dump(1));
+    CHECK(verdict_of(same, "vz_tolerance_pct") == "pass");
+    CHECK(same.at("direction") != "downgrade");
+    CHECK(same.at("direction") != "mixed");
+    // Outside the slack a tighter grade is still a gain: beside a lower Tj max the pair is
+    // 'mixed', where a grade ruled the same leaves the regression alone.
+    const json hot = with(o, {{"tj_max", 175.0}});
+    const json cooler = with(as_sub(o, "S"), {{"tj_max", 125.0}});
+    const json tight = rank_one("diode", hot, with(cooler, {{"vz_tolerance_pct", 2.0}}));
+    INFO(tight.dump(1));
+    CHECK(tight.at("direction") == "mixed");
+    CHECK(rank_one("diode", hot, with(cooler, {{"vz_tolerance_pct", 5.0}})).at("direction") ==
+          "downgrade");
+}
+
+TEST_CASE("ABT #3935: an established WARN or FAIL never stands beside 'upgrade'",
+          "[review-3935][crossref]") {
+    // Resistor technology: more power, a different construction class.
+    const json r = resistor();
+    const json tech = rank_one("resistor", r, with(as_sub(r, "S"), {{"power_rating", 0.5},
+                                                                    {"technology", "thinFilm"}}));
+    INFO(tech.dump(1));
+    REQUIRE(verdict_of(tech, "technology") == "warn");
+    CHECK(tech.at("direction") == "mixed");
+    const json level = rank_one("resistor", r, with(as_sub(r, "S"), {{"technology", "thinFilm"}}));
+    CHECK(level.at("direction") == "downgrade");
+
+    // Lifecycle is availability, not performance: exempt.
+    json nrnd = with(as_sub(r, "S"), {{"power_rating", 0.5}});
+    nrnd["lifecycle_status"] = "nrnd";
+    const json life = rank_one("resistor", r, nrnd);
+    REQUIRE(verdict_of(life, "lifecycle") == "warn");
+    CHECK(life.at("direction") == "upgrade");
+}
+
+TEST_CASE("ABT #3935: Rds(on) quoted at a higher gate drive is not a gain",
+          "[review-3935][crossref][mosfet]") {
+    const json o = {{"mpn", "O"}, {"vds", 60.0}, {"id", 10.0}, {"rds_on", 0.010},
+                    {"rds_on_vgs", 4.5}, {"vgs_max", 20.0}};
+    const json better = with(as_sub(o, "S"), {{"rds_on", 0.005}, {"rds_on_vgs", 10.0}});
+    const json c = rank_one("mosfet", o, better);
+    INFO(c.dump(1));
+    CHECK(verdict_of(c, "rds_on") == "pass");
+    CHECK(verdict_of(c, "rds_on_basis") == "warn");
+    CHECK(c.at("direction") == "downgrade");  // was 'upgrade': the only lead was the Rds(on)
+    // At the same drive it is one.
+    CHECK(rank_one("mosfet", o, with(as_sub(o, "S"), {{"rds_on", 0.005}})).at("direction") ==
+          "upgrade");
+
+    // The original states no test Vgs: unverified and noted, once, as the mirror already was.
+    const json m = rank_one("mosfet", with(o, {{"rds_on_vgs", nullptr}}),
+                            with(as_sub(o, "S"), {{"rds_on_vgs", 10.0}}));
+    INFO(m.dump(1));
+    CHECK(rows_named(m, "rds_on_basis") == 1);
+    CHECK(verdict_of(m, "rds_on_basis") == "unverified");
+    CHECK(has_note(m, "the original's record does not state the Vgs its Rds(on)"));
+}
+
+TEST_CASE("ABT #3935: a DC-bias capacitance on one record only is noted",
+          "[review-3935][crossref][capacitor]") {
+    const json o = {{"mpn", "O"}, {"value_si", 1e-6}, {"voltage", 50.0},
+                    {"technology", "ceramic-class-2"},
+                    {"capacitance_saturation_mlcc", 2e-7}, {"vth_mlcc", 10.0}};
+    auto opt = no_footprint();
+    opt.operating_voltage = 25.0;
+    const json both = rank_one("capacitor", o, as_sub(o, "S"), opt);
+    REQUIRE(verdict_of(both, "c_bias") == "pass");
+    CHECK_FALSE(has_note(both, "DC bias not compared"));
+    const json c = rank_one("capacitor", o,
+                            with(as_sub(o, "S"), {{"capacitance_saturation_mlcc", nullptr},
+                                                  {"vth_mlcc", nullptr}}), opt);
+    INFO(c.dump(1));
+    CHECK(verdict_of(c, "c_bias") == "unverified");
+    CHECK(has_note(c, "DC bias not compared: the substitute's record carries no bias data"));
+}

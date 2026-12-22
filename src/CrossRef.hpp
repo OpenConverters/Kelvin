@@ -605,6 +605,17 @@ inline bool is_feature_row(const std::string& name) {
     return k.count(name) > 0;
 }
 
+// Rows whose WARN / FAIL never counts toward the direction (ABT #3935, decision 2026-12-22: an
+// established WARN or FAIL on any OTHER axis counts as worse, so 'upgrade' never stands beside
+// it). How the part fits the board has its own output fields (footprint, height_fit) and its own
+// grade tiers, the mount is judged with it, and the lifecycle is availability, not performance.
+// required_<key> is the circuit's requirement, not the original: its WARN means "not stated".
+// The exemptions that depend on the pair are at the direction block of score_candidate.
+inline bool is_direction_exempt_row(const std::string& name) {
+    return name == "footprint" || name == "height" || name == "mounting" ||
+           name == "lifecycle" || name.rfind("required_", 0) == 0;
+}
+
 // Parameters inside PARAM_SPECS whose FAIL is fatal rather than a demotion:
 // a severe shortfall on a magnetic's current rating, or a mismatch on an
 // IDENTITY parameter (a 6-position connector is not a 4-position one; a dual
@@ -2664,8 +2675,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // as drop_in. Only what the RECORDS state is used (RAS part.technology; the function the
     // extractor read from technology/family/series/description), never the MPN.
     //   * Technology class differs (both stated): WARN + note — a different TCR, noise,
-    //     stability and pulse behaviour, never a drop-in; not counted as a direction (thick ->
-    //     thin is better on most axes and worse on pulse load, so neither word is honest).
+    //     stability and pulse behaviour, never a drop-in; the WARN counts as worse in the
+    //     direction like any other (decision 2026-12-22, ABT #3935).
     //     Two exceptions, both because the enum value does not name an element: melf is a
     //     package, so it is not compared; and currentSenseShunt against a record whose
     //     function is ALSO current sensing (ERJ6DQ "Current Sensing Resistors Thick Film
@@ -4449,6 +4460,13 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                 (cat == "capacitor" && spec.key == "dissipation_factor" &&
                                  (df_basis_unverified || df_kind_mismatch));
         const bool work_v_basis = spec.key == "max_voltage_V" && work_v.applies;
+        // An Rds(on) specified at a HIGHER gate drive than the original's is not shown to be
+        // lower at the original's (the rds_on_basis WARN below): it never counts as a gain
+        // (ABT #3935). A higher one is worse at either drive and still counts.
+        const auto rds_o_vgs = num(original, "rds_on_vgs"), rds_s_vgs = num(cand, "rds_on_vgs");
+        const bool rds_on_lead_unproven = cat == "mosfet" && spec.key == "rds_on" &&
+                                          curve_ov == curve_override.end() && rds_o_vgs &&
+                                          rds_s_vgs && *rds_s_vgs > *rds_o_vgs + 1e-9;
         // A diode's breakdown grade is DERIVED, (Vz max - Vz min) / (Vz max + Vz min), from two
         // window figures the datasheet states to 0.1 V. Two 5 % TVS grades therefore come out
         // 4.99419 % (43 V class, 40.9-45.2 V) and 4.99469 % (47 V class, 44.7-49.4 V), and the
@@ -4472,6 +4490,14 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             // A zener whose band edges differ from the original's by datasheet rounding
             // only (ABT #3023) carries the same grade.
             return zener_band_same_by_rounding(original, cand);
+        }();
+        // vz_grade_same also passes ANY tighter grade; only one inside the rounding slack is
+        // level with the original's, a clearly tighter one stays a gain (ABT #3935).
+        const bool vz_grade_level = [&] {
+            if (!vz_grade_same) return false;
+            const auto o = detail::jnum(original, spec.key), s = detail::jnum(cand, spec.key);
+            return (o && s && std::fabs(*s - *o) <= 100.0 * kZenerRoundingFracOfNominal) ||
+                   zener_band_same_by_rounding(original, cand);
         }();
         // Two withstand isolation voltages tested for different durations (a 60 s UL 1577
         // rating against a 1 s production test) are not the same figure (owner 2026-11-21, B7).
@@ -4986,6 +5012,10 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                 notes.push_back(std::string(b) +
                                 " — not the same rating; confirm the isolation from the "
                                 "datasheets");
+                // A primary axis not weighed: capped at minor_review as when one record states
+                // no isolation voltage (B10; decision 2026-12-22, ABT #3935).
+                demote();
+                analog_primary_one_sided = true;
             } else if (verdict == FAIL && o_v && s_v) {
                 std::snprintf(b, sizeof b,
                               "lower withstand isolation voltage: the substitute is rated %g "
@@ -4994,6 +5024,20 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                 notes.push_back(std::string(b) +
                                 " — a lower safety isolation rating, not a substitute where the "
                                 "original's rating is required");
+            }
+            // The test duration on one record only (decision 2026-12-22, ABT #3935): the
+            // voltages are compared as stated, with a note and no cap.
+            const auto o_d = num(original, "isolation_duration_s"),
+                       s_d = num(cand, "isolation_duration_s");
+            if (o_v && s_v && o_d.has_value() != s_d.has_value()) {
+                std::snprintf(b, sizeof b,
+                              "the %s withstand isolation voltage is tested for %g s; the %s "
+                              "record states no test duration",
+                              o_d ? "original's" : "substitute's", o_d ? *o_d : *s_d,
+                              o_d ? "substitute's" : "original's");
+                notes.push_back(std::string(b) +
+                                " — the two are compared as stated; confirm the duration from "
+                                "the datasheet");
             }
             // Stated by one record only: a primary axis (owner 2026-11-21, B10), noted and capped
             // by the analog primary-axis block below.
@@ -5375,6 +5419,18 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                 watts(*power_t.orig));
             }
         }
+        // The direction and the penalties read the values the verdict was decided on (ABT #3935):
+        // the working voltage as limited by the power rating, not the stated maximum.
+        if (work_v_basis) {
+            o = work_v.orig;
+            s = work_v.subst;
+        }
+        // Two isolation voltages tested for different durations, or two breakdown grades ruled
+        // the same, have no direction between them.
+        if (iso_duration_differs || vz_grade_level) {
+            o = std::nullopt;
+            s = std::nullopt;
+        }
         const bool hard_gate =
             is_hard_param(cat, spec.key) && (o || detail::present(original, spec.key));
         // Isat on a like-for-like basis (ABT #3761, Alf 2026-12-22): the two L(I) curves, one
@@ -5604,7 +5660,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                 if (is_hard_param(cat, spec.key)) isat_basis_blind = true;
             } else if (verdict == WARN || verdict == FAIL) {
                 ++worse;
-            } else {
+            } else if (!(rds_on_lead_unproven && od && sd && *sd < *od)) {
                 note_direction(spec.dir, od, sd);
             }
         }
@@ -5923,7 +5979,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // penalty, a note, and the grade capped at major_review, the cap of the other "different job"
     // WARNs (bead_impedance_far); applied after the grade is computed (end of score_candidate).
     // Magnetic and chipBead. Both rated currents must be stated (and positive); either one
-    // unstated: no row, the rated_current row's own rules apply. Not counted as a direction.
+    // unstated: no row, the rated_current row's own rules apply. The WARN counts as worse in the
+    // direction like any other (decision 2026-12-22, ABT #3935).
     bool magnetic_rated_current_far = false;
     if (cat == "magnetic" || cat == "chipBead") {
         const auto o_ir = num(original, "rated_current"), s_ir = num(cand, "rated_current");
@@ -10737,6 +10794,16 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                             " V), so the Rds(on) comparison may not hold at the original's "
                             "drive — confirm it from the datasheet");
         }
+        // The mirror (rule R1; ABT #3935, as #3637 did for Vgs max): the ORIGINAL states no test
+        // Vgs. Not repeated when rds_on_over_gate_rating already put the row and its note.
+        if (!o_rv && s_rv && num(original, "rds_on") && num(cand, "rds_on") &&
+            !rds_on_over_gate_rating) {
+            params.push_back({{"name", "rds_on_basis"}, {"verdict", UNVERIFIED}});
+            notes.push_back("the original's record does not state the Vgs its Rds(on) is "
+                            "specified at (the substitute's is at " + volts(*s_rv) +
+                            " V), so the Rds(on) comparison may not hold at the existing gate "
+                            "drive — confirm it from the original's datasheet");
+        }
         // Vgs(max) is the gate's absolute rating: a lower one can be exceeded by
         // the existing driver and destroy the part.
         // A lower rating is a measured regression and counts toward the direction: SiSS60DN
@@ -11142,6 +11209,11 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                 penalty += opt.gate_weight * v.penalty;
                 notes.push_back("effective capacitance under DC bias falls short of the original");
             }
+            // Asked for by the caller (operating_voltage) and not answerable: said (ABT #3935).
+            if (oc.has_value() != sc.has_value())
+                notes.push_back(std::string("effective capacitance under DC bias not compared: ") +
+                                (oc ? "the substitute's" : "the original's") +
+                                " record carries no bias data; confirm it from the datasheet");
         }
     }
 
@@ -11544,7 +11616,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     //   analog supply range, op-amp rail-to-rail input,
     //     switch / mux on-resistance, one side only (owner
     //     2026-11-21, B2; analog_primary_one_sided), in-amp
-    //     gain range (B5), isolator isolation voltage (B10),
+    //     gain range (B5), isolator isolation voltage (B10;
+    //     also tested for different durations, ABT #3935),
     //     difference-amp fixed gain (B12)                     primary    note, cap minor_review
     //     (the supply range also: direction 'unknown', ABT #3347)
     //   analog gain-bandwidth product the original states
@@ -11705,6 +11778,31 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // measured ratios rather than asserted. "equivalent" when neither side
     // clearly leads — including when there was nothing comparable to judge on,
     // which is honest rather than flattering.
+    // An established WARN / FAIL is behind on its axis (decision 2026-12-22, ABT #3935): rows
+    // whose own block never counted it (mated height, tail length, default output state,
+    // rds_on_basis, c_bias, technology, ...) are counted here, from the verdict itself. A
+    // failed FEATURE row keeps its own rule just below ('mixed').
+    if (worse == 0) {
+        auto pair_exempt = [&](const std::string& name) {
+            // A TCXO for a quartz XO is the more accurate class (one-way cross).
+            if (cat == "timeBase" && name == "technology")
+                return timebase_tech_cross == TimingTechCross::TcxoUpgrade;
+            // Quoted at criteria that cannot be compared: 'unknown', not behind.
+            if (name == "saturation_current") return isat_basis_blind;
+            if (cat == "capacitor" && name == "dielectric_code") return dielectric_order_unknown;
+            // A different resistance forces its own direction below.
+            if (name == "value") return value_differs;
+            return false;
+        };
+        for (const auto& p : params) {
+            const std::string v = p.value("verdict", ""), name = p.value("name", "");
+            if (v != WARN && v != FAIL) continue;
+            if (is_direction_exempt_row(name) || pair_exempt(name)) continue;
+            if (v == FAIL && is_feature_row(name)) continue;
+            ++worse;
+            break;
+        }
+    }
     std::string dir = (worse > 0 && better == 0)   ? "downgrade"
                       : (better > 0 && worse == 0) ? "upgrade"
                       : (better > 0 && worse > 0)  ? "mixed"
