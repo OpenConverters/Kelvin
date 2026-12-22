@@ -10879,8 +10879,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // MPN decode as their only evidence. Capacitors carry the key (ABT #3392; mapped at extraction
     // from the stated application and approvals), so a silent capacitor record is UNKNOWN too and
     // only a stated general-purpose application is commercial.
-    // A resistor is the exception (ABT #2966): RAS part has no qualification field at all, so no
-    // resistor record can state a grade, and the MPN decode knows only the automotive series
+    // A resistor is the exception (ABT #2966): the resistor row carries no qualification, so no
+    // resistor spec can state a grade, and the MPN decode knows only the automotive series
     // (YAGEO AC). An MPN it does not recognise says nothing about the part, so a resistor the
     // decode does not mark automotive is UNKNOWN, never commercial: Vishay CRCW1206140RFKEA and
     // Panasonic ERA8VEB1400V were FAILED as "commercial" against YAGEO's AC1206FR-07140RL on
@@ -10888,15 +10888,13 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     enum class Grade { Aec, NotAec, Unknown };
     const bool grade_unstatable = cat == "resistor";
     auto grade_of = [&](const json& p) {
-        const std::string q = lower_copy(str(p, "qualification"));
-        if (!q.empty() && q != "-") {
-            if (q.find("aec") != std::string::npos) return Grade::Aec;
-            if (q.find("automotive") != std::string::npos &&
-                q.find("non-automotive") == std::string::npos)
-                return Grade::Unknown;
-            return Grade::NotAec;
+        switch (stated_qualification(str(p, "qualification"))) {
+            case StatedQualification::AecQ: return Grade::Aec;
+            case StatedQualification::AutomotiveLabel: return Grade::Unknown;
+            case StatedQualification::Other: return Grade::NotAec;
+            case StatedQualification::Unstated: break;
         }
-        if (is_automotive_grade(str(p, "mpn"))) return Grade::Aec;
+        if (is_automotive_grade(str(p, "mpn"), str(p, "manufacturer"), cat)) return Grade::Aec;
         return p.contains("qualification") || grade_unstatable ? Grade::Unknown : Grade::NotAec;
     };
     // A bare "Automotive" label on the ORIGINAL (Qarlos 2026-11-09, seed 20470567). The label
@@ -10912,10 +10910,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     //     an AEC-Q original;
     //   * substitute states nothing -> UNVERIFIED, demoted to partial, with a note.
     auto automotive_label = [&](const json& p) {
-        const std::string q = lower_copy(str(p, "qualification"));
-        return q.find("automotive") != std::string::npos &&
-               q.find("non-automotive") == std::string::npos &&
-               q.find("aec") == std::string::npos;
+        return stated_qualification(str(p, "qualification")) ==
+               StatedQualification::AutomotiveLabel;
     };
     const Grade o_grade = grade_of(original);
     const bool o_label_only = o_grade != Grade::Aec && automotive_label(original);

@@ -1064,6 +1064,7 @@ export function nz(v) { return v != null && v > 0 ? v : null }
 export function base(r) {
   return {
     mpn: r.mpn,
+    manufacturer: r.manufacturer, // the MPN decodes use this maker's numbering only (ABT #3932, #3933)
     length_m: nz(r.lengthM),
     width_m: nz(r.widthM),
     height_m: nz(r.heightM),
