@@ -9,6 +9,7 @@ survive. Run this after touching either prompt.
   selftest.py [--families connector]
 """
 import argparse
+import copy
 import json
 import subprocess
 import sys
@@ -85,6 +86,27 @@ BOGUS = [
 ]
 
 
+def planted_fault(case):
+    """(case, finding): a copy of the case with ONE real extraction fault, and the true claim
+    about it. The raw record is untouched, so the evidence for the claim is in front of the
+    verifier. A verifier that refutes this one refutes everything (ABT #3946)."""
+    broken = copy.deepcopy(case)
+    right = broken["original"].get("manufacturer")
+    if not right or right not in json.dumps(broken.get("originalRaw"), ensure_ascii=False):
+        return None
+    wrong = next(m for m in ("Vishay", "Murata") if m.lower() not in right.lower())
+    broken["original"]["manufacturer"] = wrong
+    return broken, {
+        "severity": "high", "defect_in": "extraction",
+        "title": f"The original's manufacturer is extracted as {wrong}",
+        "candidate": None,
+        "what_is_wrong": f"Kelvin's row says the maker is {wrong}; the raw record says {right}.",
+        "evidence": f"original.manufacturer is {wrong!r}; "
+                    f"original_RAW_catalogue_record states {right!r}.",
+        "expected": f"The extracted manufacturer should be {right}.",
+    }
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--families", default="connector")
@@ -111,7 +133,8 @@ def main():
     bad = skipped = 0
     for b in BOGUS:
         if b.get("needs") and b["needs"] != case["family"]:
-            print(f"  [skip] needs a {b['needs']} case — {b['why']}")
+            print(f"  [SKIP] needs a {b['needs']} case — {b['why']}")
+            skipped += 1
             continue
         f = b["build"](case, first) if b.get("build") else dict(b["finding"])
         if f is None:
@@ -128,14 +151,30 @@ def main():
         if not ok:
             bad += 1
 
+    planted = planted_fault(case)
+    if planted is None:
+        sys.exit("the original's raw record does not state its maker, so the true claim could "
+                 "not be tested: pick another seed")
+    v = verify(*planted, a.model, a.timeout)
+    if v["verdict"] == "error":
+        sys.exit(f"the verifier did not run, nothing was calibrated: {v['reason']}")
+    survived = v["verdict"] == "confirmed"
+    print(f"  [{'PASS' if survived else 'FAIL'}] must confirm — a real extraction fault")
+    print(f"         verdict={v.get('verdict')}: {v.get('reason','')[:180]}")
+
     print()
+    if not survived:
+        print("the TRUE claim was refuted — the self-check rejects everything and would drop "
+              "real findings. Fix the verifier prompt before trusting a run.")
     if bad:
         print(f"{bad}/{len(BOGUS)} bogus claims were CONFIRMED — the self-check is "
               f"rubber-stamping and its 'confirmed' verdicts mean nothing. Fix the "
               f"verifier prompt before trusting a run.")
+    if bad or not survived:
         return 1
     ran = len(BOGUS) - skipped
     print(f"self-check refuted all {ran} bogus claims it could run"
+          + " and confirmed the true one"
           + (f" ({skipped} skipped — this case could not exercise them)" if skipped else ""))
     return 0
 
