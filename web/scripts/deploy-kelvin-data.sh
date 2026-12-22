@@ -49,6 +49,8 @@ HERE="$(cd "$(dirname "$0")/.." && pwd)"          # web/
 SRC="$HERE/public/kelvin"
 HOST=root@51.15.253.66
 SSH="ssh -i $HOME/.ssh/om_scaleway -o StrictHostKeyChecking=no"
+# shellcheck source=web/scripts/services-active.sh
+source "$HERE/scripts/services-active.sh"
 REMOTE=/cache/kelvin
 STAGE="$REMOTE/.staging-$$"
 TAS_DATA="${TAS_DATA:-/home/alf/PSMA/TAS/data}"
@@ -467,7 +469,8 @@ $SSH "$HOST" "systemctl start ${WINDOW_SERVICES}; systemctl start kelvin-mcp-hea
   echo 'kelvin-mcp-public did not answer /health within 120 s' >&2; exit 1"
 T1=$(date +%s.%N)
 WINDOW_OPEN=""
-$SSH "$HOST" "systemctl is-active ${WINDOW_SERVICES}" | grep -vx active && { echo "a service is not active" >&2; exit 1; } || true
+# shellcheck disable=SC2086  # a space-separated list of units
+require_active $WINDOW_SERVICES || { echo "a service is not active after the window" >&2; exit 1; }
 DOWN="$(python3 -c "print(f'{$T1 - $T0:.0f}')")"
 echo "=== WINDOW CLOSED: MCP DOWNTIME ${DOWN} s (systemctl stop -> /health 200) ==="
 

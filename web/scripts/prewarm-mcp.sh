@@ -12,6 +12,8 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 HOST=root@51.15.253.66
 SSH="ssh -i $HOME/.ssh/om_scaleway -o StrictHostKeyChecking=no"
+# shellcheck source=web/scripts/services-active.sh
+source "$HERE/services-active.sh"
 FAMILIES=("$@")
 if [[ ${#FAMILIES[@]} -eq 0 ]]; then
   FAMILIES=(mosfet diode capacitor resistor controller igbt bjt varistor analog timing connector magnetic)
@@ -24,6 +26,6 @@ for fam in "${FAMILIES[@]}"; do
   done
   echo "  warm $fam $(( $(date +%s) - t0 )) s"
 done
-$SSH "$HOST" "systemctl is-active kelvin-mcp-public moebius-kelvin" | grep -vx active \
-  && { echo "an MCP is not active after the pre-warm" >&2; exit 1; } || true
+require_active kelvin-mcp-public moebius-kelvin \
+  || { echo "an MCP is not active after the pre-warm" >&2; exit 1; }
 echo "pre-warm done: ${FAMILIES[*]}"
