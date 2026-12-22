@@ -1485,6 +1485,49 @@ def _xref_source_fingerprint() -> str:
     return digest.hexdigest()[:16]
 
 
+# How long a caller may be kept by a cross-reference worker. A worker that hangs used to hold its
+# queue, and every caller in it, for ever: readline() has no timeout of its own (ABT #3931).
+XREF_START_SECONDS = 90.0          # a new process's handshake
+XREF_REPLY_SECONDS = 90.0          # one part, cold shard load included
+XREF_QUEUE_SECONDS = 30.0          # waiting for the interactive worker; then NOT_READY
+XREF_BATCH_REPLY_SECONDS = 600.0   # one chunk of BOM lines, every family cold
+XREF_BATCH_QUEUE_SECONDS = 600.0   # a BOM answered in its call: at most one chunk of a job ahead
+
+
+class _Deadline:
+    """Kills `proc` unless the block ends within `seconds`. A read blocked on the process's output
+    then returns, and `expired` says why."""
+
+    def __init__(self, proc: subprocess.Popen, seconds: float):
+        self.expired = False
+        self._proc = proc
+        self._over = False
+        self._lock = threading.Lock()
+        self._timer = threading.Timer(seconds, self._fire)
+        self._timer.daemon = True
+
+    def _fire(self) -> None:
+        with self._lock:
+            if not self._over:
+                self.expired = True
+                self._proc.kill()
+
+    def __enter__(self) -> "_Deadline":
+        self._timer.start()
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        with self._lock:                # from here on the timer can no longer kill the process
+            self._over = True
+        self._timer.cancel()
+
+
+def _xref_kill(proc: subprocess.Popen) -> None:
+    proc.kill()
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        proc.wait(timeout=10)
+
+
 def _xref_start() -> subprocess.Popen:
     shard_dir = (os.environ.get("KELVIN_SHARD_DIR", "").strip()
                  or str(_REPO / "web" / "public" / "kelvin"))
@@ -1498,10 +1541,18 @@ def _xref_start() -> subprocess.Popen:
         ["node", str(Path(__file__).parent / "xref.mjs"), "--shards", shard_dir],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=None,
         text=True, bufsize=1)
-    hello = proc.stdout.readline()
-    handshake = json.loads(hello) if hello else {}
-    if not handshake.get("ready"):
-        proc.kill()
+    with _Deadline(proc, XREF_START_SECONDS) as deadline:
+        hello = proc.stdout.readline()
+    try:
+        handshake = json.loads(hello) if hello else {}
+    except ValueError:
+        handshake = {}
+    if deadline.expired or not handshake.get("ready"):
+        _xref_kill(proc)
+        if deadline.expired:
+            raise KelvinRuntimeError(Reason.WORKER_TIMEOUT,
+                                     f"the cross-reference worker did not start within "
+                                     f"{XREF_START_SECONDS:g} s and was stopped")
         raise KelvinRuntimeError(Reason.WORKER_ERROR,
                                  "the cross-reference worker did not start (see its stderr above)")
     # The worker hashes its own source; we hash what is on disk. A disagreement means the
@@ -1509,7 +1560,7 @@ def _xref_start() -> subprocess.Popen:
     # think we started.
     expected = _xref_source_fingerprint()
     if handshake.get("fingerprint") != expected:
-        proc.kill()
+        _xref_kill(proc)
         raise KelvinRuntimeError(
             Reason.WORKER_ERROR,
             f"the cross-reference worker reports source {handshake.get('fingerprint')!r} but "
@@ -1569,9 +1620,13 @@ _ALL_FAMILIES = "*"
 class _XrefWorker:
     """One Node worker and the queue in front of it."""
 
-    def __init__(self, name: str, max_families: int | None = None):
+    def __init__(self, name: str, max_families: int | None = None, *,
+                 reply_seconds: float = XREF_REPLY_SECONDS,
+                 queue_seconds: float = XREF_QUEUE_SECONDS):
         self.name = name
         self.max_families = max_families
+        self.reply_seconds = reply_seconds    # a request unanswered this long ends the process
+        self.queue_seconds = queue_seconds    # an urgent caller waits this long for its turn
         self.families: set[str] = set()   # what the running process has loaded
         self.proc: subprocess.Popen | None = None
         self.fingerprint: str | None = None
@@ -1582,12 +1637,21 @@ class _XrefWorker:
         self._last_used = time.monotonic()
 
     def _acquire(self, urgent: bool) -> None:
+        """Wait for the worker: an urgent caller up to queue_seconds, a background one (nobody is
+        waiting for that call to return) for as long as it takes."""
+        until = time.monotonic() + self.queue_seconds
         with self._cv:
             if urgent:
                 self._urgent += 1
             try:
                 while self._busy or (not urgent and self._urgent):
-                    self._cv.wait()
+                    remaining = until - time.monotonic() if urgent else None
+                    if remaining is not None and remaining <= 0:
+                        raise KelvinError(
+                            Reason.NOT_READY,
+                            f"the {self.name} cross-reference worker has been busy with other "
+                            f"requests for {self.queue_seconds:g} s; retry in a few seconds.")
+                    self._cv.wait(remaining)
             finally:
                 if urgent:
                     self._urgent -= 1
@@ -1622,8 +1686,14 @@ class _XrefWorker:
               f"unused for {idle_seconds:g} s); the next request starts a new one", file=sys.stderr)
         return True
 
+    def _discard(self) -> None:
+        proc, self.proc = self.proc, None
+        self.families = set()
+        _xref_kill(proc)
+
     def call(self, request: dict, *, urgent: bool = True) -> dict:
-        """One request/response round-trip, restarting the worker if it died.
+        """One request/response round-trip, restarting the worker if it died. A request not
+        answered within reply_seconds ends the process and fails with WORKER_TIMEOUT.
 
         The worker is also restarted when its SOURCE changes. Without that, a fix to xref.mjs
         or to the crossref pipeline it imports only lands whenever the worker next happens to
@@ -1654,21 +1724,34 @@ class _XrefWorker:
             self.families.add(family)
             self._next_id += 1
             request = {**request, "id": self._next_id}
+            line, broken = "", None
+            deadline = _Deadline(self.proc, self.reply_seconds)
             try:
-                self.proc.stdin.write(json.dumps(request) + "\n")
-                self.proc.stdin.flush()
-                line = self.proc.stdout.readline()
-            except (BrokenPipeError, ValueError) as error:
-                self.proc = None
+                with deadline:
+                    self.proc.stdin.write(json.dumps(request) + "\n")
+                    self.proc.stdin.flush()
+                    line = self.proc.stdout.readline()
+            except (OSError, ValueError) as error:
+                broken = error
+            whole = line.endswith("\n")            # a process that dies mid-write leaves a part
+            if deadline.expired or not whole:
+                self._discard()
+            if not whole and deadline.expired:
+                raise KelvinRuntimeError(Reason.WORKER_TIMEOUT,
+                                         f"the {self.name} cross-reference worker did not answer "
+                                         f"within {self.reply_seconds:g} s and was stopped; the "
+                                         f"next request starts a new one") from broken
+            if not whole:
                 raise KelvinRuntimeError(Reason.WORKER_ERROR,
                                          f"the {self.name} cross-reference worker died "
-                                         f"mid-request: {error}") from error
-            if not line:
-                self.proc = None
+                                         f"mid-request") from broken
+            try:
+                reply = json.loads(line)
+            except ValueError as error:
+                self._discard()                   # what else it has written is unknown
                 raise KelvinRuntimeError(Reason.WORKER_ERROR,
-                                         f"the {self.name} cross-reference worker closed its "
-                                         f"output (it died)")
-            reply = json.loads(line)
+                                         f"the {self.name} cross-reference worker's answer is not "
+                                         f"JSON") from error
         finally:
             self._release()
         if not reply.get("ok"):
@@ -1683,7 +1766,8 @@ class _XrefWorker:
 
 
 XREF_INTERACTIVE = _XrefWorker("interactive", XREF_MAX_FAMILIES)
-XREF_BATCH = _XrefWorker("batch", XREF_MAX_FAMILIES)
+XREF_BATCH = _XrefWorker("batch", XREF_MAX_FAMILIES, reply_seconds=XREF_BATCH_REPLY_SECONDS,
+                         queue_seconds=XREF_BATCH_QUEUE_SECONDS)
 XREF_WORKERS = (XREF_INTERACTIVE, XREF_BATCH)
 _xref_reaper_lock = threading.Lock()
 _xref_reaper_thread: threading.Thread | None = None

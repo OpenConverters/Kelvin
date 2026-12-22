@@ -42,6 +42,7 @@ class Reason(str, enum.Enum):
     DATA_ERROR = "DATA_ERROR"                # the engine could not read the catalogue (DataError)
     INDEX_UNAVAILABLE = "INDEX_UNAVAILABLE"  # the exact-MPN part index is missing or stale
     WORKER_ERROR = "WORKER_ERROR"            # the cross-reference worker died or failed unclassified
+    WORKER_TIMEOUT = "WORKER_TIMEOUT"        # the worker did not answer in time and was stopped
     STORAGE_ERROR = "STORAGE_ERROR"          # a result could not be written to or read from disk
     CONFIGURATION = "CONFIGURATION"          # the server is set up wrong (no catalogue dir, ...)
     UNCLASSIFIED = "UNCLASSIFIED"            # a raise site with no code yet
