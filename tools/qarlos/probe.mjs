@@ -13,7 +13,15 @@
 //    score, params:[{name, verdict}], ...}]}
 //
 //   node probe.mjs --per-family 2 [--seed 12345] [--families mosfet,capacitor]
-//                  [--max-results 10] [--shards <dir>]
+//                  [--max-results 10] [--shards <dir>] [--engine <kelvin.js>]
+//
+// ONE PINNED CASE, for a re-test (ABT #3946):
+//   node probe.mjs --families resistor --original-mpn EXBV8V510JV --original-mfr Panasonic
+//                  --targets '["YAGEO","Vishay"]' [--candidate CR1206-JW-510ELF]
+// A seed does NOT pin a part: the draw depends on how many families ran before it and on the
+// row count of the shard, so "--seed N --families resistor" picked another original than the
+// full run with the same seed had. --candidate keeps the named candidates in the output at
+// whatever rank they hold; pinned.candidatesFound says which ones the ranker returned.
 
 import { readFileSync, existsSync, openSync, readSync, closeSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -30,6 +38,11 @@ function arg(name, dflt) {
 const SHARDS = resolve(arg('shards', join(KELVIN, 'web', 'public', 'kelvin')))
 const PER_FAMILY = Number(arg('per-family', 2))
 const MAX_RESULTS = Number(arg('max-results', 10))
+const ENGINE = resolve(arg('engine', join(KELVIN, 'web', 'public', 'kelvin.js')))
+const PIN_MPN = arg('original-mpn', null)
+const PIN_MFR = arg('original-mfr', null)
+const PIN_TARGETS = arg('targets', null)
+const PIN_CANDIDATE = arg('candidate', null)
 const SEED = Number(arg('seed', 0)) || (Date.now() & 0x7fffffff)
 
 // Deterministic PRNG so a reported finding can be reproduced exactly by rerunning
@@ -44,7 +57,7 @@ function rnd() {
 const pick = (a) => a[Math.floor(rnd() * a.length)]
 
 // ── the engine, wired for Node ───────────────────────────────────────────────
-const wasm = await import(pathToFileURL(join(KELVIN, 'web', 'public', 'kelvin.js')).href)
+const wasm = await import(pathToFileURL(ENGINE).href)
 const M = await wasm.default()
 
 const loaded = new Map() // family -> load_shard meta
@@ -132,9 +145,64 @@ const { XREF, famFor, runCrossRef } = await import(
 const only = (arg('families', '') || '').split(',').filter(Boolean)
 const families = XREF.filter((f) => !only.length || only.includes(f.key))
 
+const emit = (o) => process.stdout.write(JSON.stringify(o) + '\n')
+
+function caseOf(family, original, targets, r, ranked, extra = {}) {
+  const fam = famFor(family, original)
+  return {
+    seed: SEED, family, category: fam.category, caveat: fam.caveat ?? null,
+    original, targets, poolTotal: r.poolTotal, poolScored: r.poolScored,
+    origVerified: r.origVerified, missing: r.missing, originalRetracted: r.originalRetracted,
+    origSpec: r.origSpec,
+    originalRaw: rawRecord(family, original),
+    ranked: ranked.map((c) => {
+      const row = r.rowByKey.get(c._key) ?? null
+      return { ...c, _row: row, _raw: row ? rawRecord(family, row) : null }
+    }),
+    ...extra,
+  }
+}
+
+// Is this exact part number named in the text? "DCP4L053507ID2JSC9 (on all six)" names it;
+// a longer number that merely contains it does not.
+function names(text, mpn) {
+  const word = /[A-Za-z0-9\-/.+_#]/
+  for (let i = text.indexOf(mpn); i >= 0; i = text.indexOf(mpn, i + 1)) {
+    if (!word.test(text[i - 1] ?? ' ') && !word.test(text[i + mpn.length] ?? ' ')) return true
+  }
+  return false
+}
+
+const PINNED = Boolean(PIN_MPN || PIN_MFR || PIN_TARGETS || PIN_CANDIDATE)
+if (PINNED) {
+  if (!PIN_MPN || !PIN_MFR || !PIN_TARGETS || only.length !== 1 || families.length !== 1) {
+    throw new Error('a pinned case needs --original-mpn, --original-mfr, --targets and exactly one known family')
+  }
+  const targets = JSON.parse(PIN_TARGETS)
+  const family = families[0].key
+  const page = await engine.browse(family, { filters: { mpn: PIN_MPN, manufacturer: [PIN_MFR] },
+    sort: { field: 'lineno', dir: 'asc' }, limit: 1000 })
+  const hits = page.rows.filter((r) => r.mpn === PIN_MPN && r.manufacturer === PIN_MFR)
+  if (hits.length !== 1) throw new Error(`${hits.length} rows are ${PIN_MPN} (${PIN_MFR}) in ${family}, expected 1`)
+  const facets = await engine.browse(family, { withFacets: true, facetTop: 100000, limit: 0 })
+  const makers = new Set(facets.facets.manufacturer.values.map((x) => x[0]))
+  const unknown = targets.filter((t) => !makers.has(t))
+  if (!targets.length || unknown.length) throw new Error(`target makers not in ${family}: ${JSON.stringify(unknown)}`)
+  // The whole scored pool comes back, so a pinned candidate is seen at its real rank.
+  const r = await runCrossRef({ family, original: hits[0], manufacturers: targets,
+    sameType: true, maxResults: 100000, engine })
+  const all = r.ranked.map((c, i) => ({ ...c, rank: i + 1 }))
+  const isOriginal = PIN_CANDIDATE !== null && names(PIN_CANDIDATE, PIN_MPN)
+  const pinned = PIN_CANDIDATE === null ? [] : all.filter((c) => names(PIN_CANDIDATE, c.mpn))
+  emit(caseOf(family, hits[0], targets, r,
+    all.filter((c) => c.rank <= MAX_RESULTS || pinned.includes(c)),
+    { pinned: { candidate: PIN_CANDIDATE, candidateIsOriginal: isOriginal,
+                candidatesFound: pinned.map((c) => c._key), rankedTotal: all.length } }))
+}
+
 process.stderr.write(`qarlos probe: seed=${SEED} families=${families.map((f) => f.key).join(',')}\n`)
 
-for (const f of families) {
+for (const f of PINNED ? [] : families) {
   for (let n = 0; n < PER_FAMILY; n++) {
     try {
       // A random ORIGINAL, drawn from the whole shard so the audit is not biased
@@ -163,22 +231,11 @@ for (const f of families) {
       // question is whether the parts it DOES return are defensible.
       const targets = mfrs.slice(0, 5)
 
-      const fam = famFor(f.key, original)
       const r = await runCrossRef({
         family: f.key, original, manufacturers: targets,
         sameType: true, maxResults: MAX_RESULTS, engine,
       })
-      process.stdout.write(JSON.stringify({
-        seed: SEED, family: f.key, category: fam.category, caveat: fam.caveat ?? null,
-        original, targets, poolTotal: r.poolTotal, poolScored: r.poolScored,
-        origVerified: r.origVerified, missing: r.missing, originalRetracted: r.originalRetracted,
-        origSpec: r.origSpec,
-        originalRaw: rawRecord(f.key, original),
-        ranked: r.ranked.map((c) => {
-          const row = r.rowByKey.get(c._key) ?? null
-          return { ...c, _row: row, _raw: row ? rawRecord(f.key, row) : null }
-        }),
-      }) + '\n')
+      emit(caseOf(f.key, original, targets, r, r.ranked))
     } catch (e) {
       process.stdout.write(JSON.stringify({
         seed: SEED, family: f.key, error: String(e.message || e),
