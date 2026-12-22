@@ -15,6 +15,7 @@ raise site still to be given its code, worth a look in the log.
 from __future__ import annotations
 
 import enum
+from collections.abc import Iterable
 
 
 class Reason(str, enum.Enum):
@@ -50,11 +51,13 @@ class Reason(str, enum.Enum):
 
 class KelvinError(ValueError):
     """A caller-facing failure with its reason. A ValueError, so code that already catches
-    ValueError (the HTTP API, the tests) keeps working."""
+    ValueError (the HTTP API, the tests) keeps working. `choices` are the values that would have
+    been accepted in place of the refused one, nearest first, where the raiser knows them."""
 
-    def __init__(self, reason: Reason, message: str):
+    def __init__(self, reason: Reason, message: str, choices: Iterable[str] = ()):
         super().__init__(message)
         self.reason = Reason(reason)
+        self.choices: tuple[str, ...] = tuple(choices)
 
 
 class KelvinRuntimeError(RuntimeError):

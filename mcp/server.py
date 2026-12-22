@@ -32,6 +32,7 @@ import contextlib
 import functools
 import hashlib
 import json
+import math
 import os
 import re
 import stat
@@ -1324,9 +1325,9 @@ def _catalogue_drift(family: str, rows: int) -> str | None:
     if theirs == rows:
         return None
     message = (f"catalogue mismatch for {family}: search/lookup see {rows:,} parts but the "
-               f"cross-reference shards in {shard_dir} describe {theirs:,} — point "
-               f"KELVIN_TAS_DATA_DIR and KELVIN_SHARD_DIR at the same catalogue.")
-    print("kelvin: " + message, file=sys.stderr)
+               f"cross-reference shards describe {theirs:,} — point KELVIN_TAS_DATA_DIR and "
+               f"KELVIN_SHARD_DIR at the same catalogue.")
+    print(f"kelvin: {message} (shards: {shard_dir})", file=sys.stderr)
     return message
 
 
@@ -1393,7 +1394,13 @@ def _resolve_field(family: str, name, allowed: list[str], role: str, notes: list
 
 
 def _is_number(v) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool)
+    """A finite number: JSON lets a caller send NaN, 1e999 and integers no double holds."""
+    if not isinstance(v, (int, float)) or isinstance(v, bool):
+        return False
+    try:
+        return math.isfinite(v)
+    except OverflowError:
+        return False
 
 
 def _checked_filters(family: str, filters, notes: list[str]) -> dict | None:
@@ -1860,7 +1867,8 @@ class _XrefWorker:
                 reason = Reason(reply.get("reason"))
             except ValueError:
                 reason = Reason.WORKER_ERROR
-            raise KelvinError(reason, reply.get("error") or "cross-reference failed")
+            raise KelvinError(reason, reply.get("error") or "cross-reference failed",
+                              reply.get("choices") or ())
         return reply["result"]
 
 
@@ -2107,13 +2115,17 @@ def search_parts(family: str, filters: dict | None = None, sort: dict | None = N
             values = facet.get("values") or []
             if not values:
                 continue
+            unstated = sum(n for v, n in values if v in (None, ""))
+            stated = [(v, n) for v, n in values if v not in (None, "")]
+            shown_values = 7 if unstated else 8
             summary += (f"\n{name}: "
-                        # A null value is "the record does not state this field", and it is
-                        # frequently the LARGEST bucket — printing it as `None` reads as a
-                        # value one could filter on.
-                        + ", ".join(f"{'not stated' if v is None else v} ({n:,})"
-                                    for v, n in values[:8])
-                        + (f", +{len(values) - 8} more" if len(values) > 8 else "")
+                        # An empty value is "the record does not state this field", and it is
+                        # frequently the LARGEST bucket — printed as it is, it reads as a value
+                        # one could filter on.
+                        + ", ".join(([f"not stated ({unstated:,})"] if unstated else [])
+                                    + [f"{v} ({n:,})" for v, n in stated[:shown_values]])
+                        + (f", +{len(stated) - shown_values} more"
+                           if len(stated) > shown_values else "")
                         + (f" [{facet['omitted']:,} rarer values omitted]"
                            if facet.get("omitted") else ""))
     return _with_notes(_result(summary, _no_nulls({

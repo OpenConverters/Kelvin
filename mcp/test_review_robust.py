@@ -546,3 +546,59 @@ def test_telemetry_carries_no_part_number(client, index_of, monkeypatch, tmp_pat
         ("mcp_describe_family", None, "/mcp"), ("mcp_search_parts", "magnetic", "/mcp")]
     logged = [json.loads(x)["tool"] for x in (tmp_path / "usage.jsonl").read_text().splitlines()]
     assert logged[0].startswith("SECRET-1") and len(logged[0]) == 64
+
+
+# --- (8) small items ---------------------------------------------------------------------------
+
+def test_the_worker_s_choices_reach_the_caller_as_a_field(make_worker):
+    w, _ = make_worker()
+    with pytest.raises(KelvinError) as caught:
+        w.call({"do": "refuse", "choices": ["Vishay", "Würth Elektronik"]})
+    assert caught.value.reason is Reason.UNKNOWN_MANUFACTURER
+    assert caught.value.choices == ("Vishay", "Würth Elektronik")
+    with pytest.raises(KelvinError) as caught:
+        w.call({"do": "refuse", "choices": None})
+    assert caught.value.choices == ()
+
+
+def test_the_real_worker_names_the_nearest_makers(tmp_path, monkeypatch):
+    from review_fakes import XrefWorker, part
+    fake = XrefWorker(tmp_path, "mosfet", [part("A1", "Vishay"), part("B1", "Infineon")])
+    try:
+        monkeypatch.setattr(S, "_xref_source_fingerprint", lambda: "fixed")
+        w = S._XrefWorker("test")
+        w.proc, w.fingerprint = fake.proc, "fixed"
+        with pytest.raises(KelvinError) as caught:
+            w.call({"op": "crossref", "family": "mosfet", "mpn": "A1",
+                    "manufacturers": ["Infinion"]})
+        assert caught.value.reason is Reason.UNKNOWN_MANUFACTURER
+        assert "Infineon" in caught.value.choices
+    finally:
+        fake.proc.kill()
+        fake.proc.wait()
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf"), 10**400])
+def test_a_filter_bound_is_a_finite_number(value):
+    assert not S._is_number(value)
+    assert reason(S.search_parts, "mosfet", {"vds_rated": {"min": value}}) is Reason.INVALID_VALUE
+
+
+def test_the_facet_digest_says_not_stated_for_an_empty_value(monkeypatch):
+    values = [["", 90], ["SMD", 12], [None, 10]] + [[f"v{i}", 1] for i in range(9)]
+    monkeypatch.setattr(S, "_browse", lambda *_a: {
+        "total": 111, "rowCount": 111, "rows": [{"mpn": "A", "manufacturer": "M"}],
+        "facets": {"case_code": {"values": values}}})
+    monkeypatch.setattr(S, "_cite", lambda summary, payload: summary)
+    text = S.search_parts("mosfet", with_facets=True).content[0].text
+    line = next(x for x in text.splitlines() if x.startswith("case_code"))
+    assert line == ("case_code: not stated (100), SMD (12), "
+                    + ", ".join(f"v{i} (1)" for i in range(6)) + ", +3 more")
+
+
+def test_the_catalogue_mismatch_names_no_directory(monkeypatch, data_dir, capsys):
+    (data_dir / "manifest.json").write_text('{"families": {"mosfet": {"rows": 5}}}')
+    said = S._catalogue_drift("mosfet", 7)
+    assert "7 parts" in said and "describe 5" in said and str(data_dir) not in said
+    assert str(data_dir) in capsys.readouterr().err                   # the operator needs it
+    assert S._catalogue_drift("mosfet", 5) is None
