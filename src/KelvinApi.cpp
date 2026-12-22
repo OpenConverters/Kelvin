@@ -1199,11 +1199,13 @@ json select_components(Engine& engine, const json& tas, const json& options) {
 
 json bind_part(const json& tas, const std::string& ref, const json& envelope) {
     if (!envelope.is_object() || envelope.empty())
-        throw InvalidOptions("bind_part: envelope is not a non-empty object");
+        throw InvalidOptions(InvalidReason::InvalidValue,
+                             "bind_part: envelope is not a non-empty object");
     std::string fam = envelope.begin().key();  // family slot key (semiconductor|capacitor|...)
     json t = tas;
     if (!t.contains("topology") || !t.at("topology").contains("stages"))
-        throw InvalidOptions("bind_part: TAS has no topology.stages[]");
+        throw InvalidOptions(InvalidReason::MissingRequirement,
+                             "bind_part: TAS has no topology.stages[]");
     for (auto& stage : t.at("topology").at("stages")) {
         if (!stage.contains("circuit") || !stage.at("circuit").contains("components")) continue;
         for (auto& comp : stage.at("circuit").at("components")) {
@@ -1214,7 +1216,8 @@ json bind_part(const json& tas, const std::string& ref, const json& envelope) {
             return t;
         }
     }
-    throw InvalidOptions("bind_part: no component named '" + ref + "'");
+    throw InvalidOptions(InvalidReason::InvalidValue,
+                         "bind_part: no component named '" + ref + "'");
 }
 
 ShardMeta build_and_write_index(const std::string& data_dir, const std::string& out_dir,

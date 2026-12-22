@@ -104,25 +104,33 @@ struct LossOperatingPoint {
     std::optional<double> duty, vout, ripple_pp, vdrive, idrive, tj;
     void validate() const {
         auto pos = [](double v, const char* n) {
-            if (!(v > 0)) throw InvalidOptions(std::string("lossOperatingPoint.") + n +
-                                               " must be a positive number");
+            if (!(v > 0))
+                throw InvalidOptions(InvalidReason::InvalidValue,
+                                     std::string("lossOperatingPoint.") + n +
+                                     " must be a positive number");
         };
         pos(vin, "inputVoltage");
         pos(iout, "outputCurrent");
         pos(fsw, "switchingFrequency");
         if (!duty && !vout)
-            throw InvalidOptions("lossOperatingPoint needs dutyCycle or outputVoltage");
+            throw InvalidOptions(InvalidReason::MissingRequirement,
+                                 "lossOperatingPoint needs dutyCycle or outputVoltage");
         if (duty && !(*duty > 0 && *duty < 1))
-            throw InvalidOptions("lossOperatingPoint.dutyCycle must be in (0, 1)");
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "lossOperatingPoint.dutyCycle must be in (0, 1)");
         if (!duty && !(*vout > 0 && *vout < vin))
-            throw InvalidOptions("lossOperatingPoint.outputVoltage must be in (0, inputVoltage) "
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "lossOperatingPoint.outputVoltage must be in (0, inputVoltage) "
                                  "for a buck");
         if (ripple_pp && !(*ripple_pp >= 0))
-            throw InvalidOptions("lossOperatingPoint.inductorRippleCurrent must be >= 0");
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "lossOperatingPoint.inductorRippleCurrent must be >= 0");
         if (vdrive && !(*vdrive > 0))
-            throw InvalidOptions("lossOperatingPoint.gateDriveVoltage must be positive");
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "lossOperatingPoint.gateDriveVoltage must be positive");
         if (idrive && !(*idrive > 0))
-            throw InvalidOptions("lossOperatingPoint.gateDriveCurrent must be positive");
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "lossOperatingPoint.gateDriveCurrent must be positive");
     }
     // The duty used, and where it came from.
     double duty_value() const { return duty ? *duty : *vout / vin; }
@@ -159,8 +167,10 @@ struct MosfetConstraints {
     std::optional<double> tj_required;
     void validate() const {
         auto pos = [](double v, const char* n) {
-            if (!(v > 0)) throw InvalidOptions(std::string("MosfetConstraints.") + n +
-                                               " must be a positive number");
+            if (!(v > 0))
+                throw InvalidOptions(InvalidReason::InvalidValue,
+                                     std::string("MosfetConstraints.") + n +
+                                     " must be a positive number");
         };
         if (tj_required && !std::isfinite(*tj_required))
             throw InvalidOptions(InvalidReason::InvalidValue,
@@ -171,9 +181,11 @@ struct MosfetConstraints {
         pos(rds_on_max, "rds_on_max");
         pos(qg_max, "qg_max");
         if (technology_allowed.empty())
-            throw InvalidOptions("MosfetConstraints.technology_allowed cannot be empty");
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "MosfetConstraints.technology_allowed cannot be empty");
         if (channel && *channel != "nChannel" && *channel != "pChannel")
-            throw InvalidOptions("MosfetConstraints.channel must be nChannel or pChannel, got '" +
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "MosfetConstraints.channel must be nChannel or pChannel, got '" +
                                  *channel + "'");
     }
 };
@@ -197,25 +209,32 @@ struct DiodeLossOperatingPoint {
     std::optional<double> duty, vout, ripple_pp, tj;
     void validate() const {
         auto pos = [](double v, const char* n) {
-            if (!(v > 0)) throw InvalidOptions(std::string("lossOperatingPoint.") + n +
-                                               " must be a positive number");
+            if (!(v > 0))
+                throw InvalidOptions(InvalidReason::InvalidValue,
+                                     std::string("lossOperatingPoint.") + n +
+                                     " must be a positive number");
         };
         pos(vin, "inputVoltage");
         pos(iout, "outputCurrent");
         pos(fsw, "switchingFrequency");
         if (!duty && !vout)
-            throw InvalidOptions("lossOperatingPoint needs dutyCycle or outputVoltage");
+            throw InvalidOptions(InvalidReason::MissingRequirement,
+                                 "lossOperatingPoint needs dutyCycle or outputVoltage");
         if (duty && !(*duty > 0 && *duty < 1))
-            throw InvalidOptions("lossOperatingPoint.dutyCycle must be in (0, 1)");
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "lossOperatingPoint.dutyCycle must be in (0, 1)");
         if (!duty && !(*vout > 0 && *vout < vin))
-            throw InvalidOptions("lossOperatingPoint.outputVoltage must be in (0, inputVoltage) "
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "lossOperatingPoint.outputVoltage must be in (0, inputVoltage) "
                                  "for a buck");
         if (ripple_pp && !(*ripple_pp >= 0))
-            throw InvalidOptions("lossOperatingPoint.inductorRippleCurrent must be >= 0");
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "lossOperatingPoint.inductorRippleCurrent must be >= 0");
         // The freewheel current ramps from Iout + dIpp/2 down to Iout - dIpp/2; below zero
         // the converter is in DCM, which this model does not describe.
         if (ripple_pp && *ripple_pp > 2 * iout)
-            throw InvalidOptions("lossOperatingPoint.inductorRippleCurrent above 2 x outputCurrent "
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "lossOperatingPoint.inductorRippleCurrent above 2 x outputCurrent "
                                  "is discontinuous conduction, which is not modelled");
     }
     double duty_value() const { return duty ? *duty : *vout / vin; }
@@ -247,10 +266,15 @@ struct DiodeConstraints {
     bool over_rating_tier = false;
     std::optional<double> price_quantity;  // options.priceQuantity, echoed per candidate
     void validate() const {
-        if (!(vrrm_min > 0)) throw InvalidOptions("DiodeConstraints.vrrm_min must be positive");
-        if (!(if_avg_min > 0)) throw InvalidOptions("DiodeConstraints.if_avg_min must be positive");
+        if (!(vrrm_min > 0))
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "DiodeConstraints.vrrm_min must be positive");
+        if (!(if_avg_min > 0))
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "DiodeConstraints.if_avg_min must be positive");
         if (qrr_max && *qrr_max < 0)
-            throw InvalidOptions("DiodeConstraints.qrr_max must be non-negative");
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "DiodeConstraints.qrr_max must be non-negative");
         if (vf_max && !(*vf_max > 0))
             throw InvalidOptions(InvalidReason::InvalidValue,
                                  "DiodeConstraints.vf_max (maximumForwardVoltage) must be positive (V)");
@@ -278,25 +302,32 @@ struct CapacitorOperatingPoint {
     std::optional<double> ripple_pp, max_ripple_v, ambient;
     void validate() const {
         auto pos = [](double v, const char* n) {
-            if (!(v > 0)) throw InvalidOptions(std::string("lossOperatingPoint.") + n +
-                                               " must be a positive number");
+            if (!(v > 0))
+                throw InvalidOptions(InvalidReason::InvalidValue,
+                                     std::string("lossOperatingPoint.") + n +
+                                     " must be a positive number");
         };
         pos(vin, "inputVoltage");
         pos(vout, "outputVoltage");
         pos(iout, "outputCurrent");
         pos(fsw, "switchingFrequency");
         if (!(vout < vin))
-            throw InvalidOptions("lossOperatingPoint.outputVoltage must be below inputVoltage "
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "lossOperatingPoint.outputVoltage must be below inputVoltage "
                                  "for a buck");
         if (position == CapacitorPosition::BuckOutput && !ripple_pp)
-            throw InvalidOptions("lossOperatingPoint.inductorRippleCurrent is required for "
+            throw InvalidOptions(InvalidReason::MissingRequirement,
+                                 "lossOperatingPoint.inductorRippleCurrent is required for "
                                  "position buckOutput");
         if (ripple_pp && !(*ripple_pp > 0))
-            throw InvalidOptions("lossOperatingPoint.inductorRippleCurrent must be positive");
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "lossOperatingPoint.inductorRippleCurrent must be positive");
         if (max_ripple_v && !(*max_ripple_v > 0))
-            throw InvalidOptions("lossOperatingPoint.maxRippleVoltage must be positive");
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "lossOperatingPoint.maxRippleVoltage must be positive");
         if (ambient && !std::isfinite(*ambient))
-            throw InvalidOptions("lossOperatingPoint.ambientTemperature must be a number");
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "lossOperatingPoint.ambientTemperature must be a number");
     }
     double duty() const { return vout / vin; }
 };
@@ -322,18 +353,23 @@ struct CapacitorConstraints {
     bool over_rating_tier = false;
     void validate() const {
         if (!(capacitance_min > 0))
-            throw InvalidOptions("CapacitorConstraints.capacitance_min must be positive");
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "CapacitorConstraints.capacitance_min must be positive");
         if (!(capacitance_max > 0))
-            throw InvalidOptions("CapacitorConstraints.capacitance_max must be positive");
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "CapacitorConstraints.capacitance_max must be positive");
         if (!(v_rated_min > 0))
-            throw InvalidOptions("CapacitorConstraints.v_rated_min must be positive");
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "CapacitorConstraints.v_rated_min must be positive");
         if (ripple_current_min && *ripple_current_min < 0)
-            throw InvalidOptions("CapacitorConstraints.ripple_current_min must be non-negative");
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "CapacitorConstraints.ripple_current_min must be non-negative");
         if (esr_max && !(*esr_max > 0))
             throw InvalidOptions(InvalidReason::InvalidValue,
                                  "CapacitorConstraints.esr_max (maximumEsr) must be positive (ohm)");
         if (capacitance_min > capacitance_max)
-            throw InvalidOptions("CapacitorConstraints.capacitance_min > capacitance_max");
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "CapacitorConstraints.capacitance_min > capacitance_max");
     }
 };
 
@@ -391,8 +427,12 @@ struct IgbtConstraints {
     std::optional<double> vce_sat_max;  // maximumSaturationVoltage
     bool exclude_discontinued = true;
     void validate() const {
-        if (!(vces_min > 0)) throw InvalidOptions("IgbtConstraints.vces_min must be positive");
-        if (!(ic_min > 0)) throw InvalidOptions("IgbtConstraints.ic_min must be positive");
+        if (!(vces_min > 0))
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "IgbtConstraints.vces_min must be positive");
+        if (!(ic_min > 0))
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "IgbtConstraints.ic_min must be positive");
     }
 };
 
@@ -405,10 +445,15 @@ struct BjtConstraints {
     bool allow_multi_die = false;
     bool exclude_discontinued = true;
     void validate() const {
-        if (!(vceo_min > 0)) throw InvalidOptions("BjtConstraints.vceo_min must be positive");
-        if (!(ic_min > 0)) throw InvalidOptions("BjtConstraints.ic_min must be positive");
+        if (!(vceo_min > 0))
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "BjtConstraints.vceo_min must be positive");
+        if (!(ic_min > 0))
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "BjtConstraints.ic_min must be positive");
         if (polarity && *polarity != "npn" && *polarity != "pnp")
-            throw InvalidOptions("BjtConstraints.polarity must be npn or pnp, got '" + *polarity +
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "BjtConstraints.polarity must be npn or pnp, got '" + *polarity +
                                  "'");
     }
 };
@@ -419,7 +464,8 @@ struct VaristorConstraints {
     bool exclude_discontinued = true;
     void validate() const {
         if (!(rated_continuous_voltage > 0))
-            throw InvalidOptions("VaristorConstraints.rated_continuous_voltage must be positive");
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "VaristorConstraints.rated_continuous_voltage must be positive");
     }
 };
 
@@ -440,15 +486,18 @@ struct ConnectorConstraints {
     bool exclude_discontinued = true;
     void validate() const {
         if (!positions && !current_min && !voltage_min && !family)
-            throw InvalidOptions(
-                "ConnectorConstraints: need at least one of positions / current_min / "
-                "voltage_min / family");
+            throw InvalidOptions(InvalidReason::MissingRequirement,
+                                 "ConnectorConstraints: need at least one of positions / current_min / "
+                                 "voltage_min / family");
         if (positions && !(*positions > 0))
-            throw InvalidOptions("ConnectorConstraints.positions must be positive");
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "ConnectorConstraints.positions must be positive");
         if (current_min && !(*current_min > 0))
-            throw InvalidOptions("ConnectorConstraints.current_min must be positive");
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "ConnectorConstraints.current_min must be positive");
         if (voltage_min && !(*voltage_min > 0))
-            throw InvalidOptions("ConnectorConstraints.voltage_min must be positive");
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "ConnectorConstraints.voltage_min must be positive");
     }
 };
 
@@ -494,20 +543,26 @@ struct InductorOperatingPoint {
     void validate() const {
         auto pos = [&](std::optional<double> v, const char* n) {
             if (!v)
-                throw InvalidOptions(std::string("lossOperatingPoint.") + n +
+                throw InvalidOptions(InvalidReason::MissingRequirement,
+                                     std::string("lossOperatingPoint.") + n +
                                      " is required in conductionMode " + to_string(mode));
-            if (!(*v > 0)) throw InvalidOptions(std::string("lossOperatingPoint.") + n +
-                                                " must be a positive number");
+            if (!(*v > 0))
+                throw InvalidOptions(InvalidReason::InvalidValue,
+                                     std::string("lossOperatingPoint.") + n +
+                                     " must be a positive number");
         };
         auto none = [&](const std::optional<double>& v, const char* n) {
-            if (v) throw InvalidOptions(std::string("lossOperatingPoint.") + n +
-                                        " is not an input in conductionMode " + to_string(mode));
+            if (v)
+                throw InvalidOptions(InvalidReason::UnknownOption,
+                                     std::string("lossOperatingPoint.") + n +
+                                     " is not an input in conductionMode " + to_string(mode));
         };
         pos(vin, "inputVoltage");
         pos(vout, "outputVoltage");
         pos(iout, "outputCurrent");
         if (!(vout < vin))
-            throw InvalidOptions("lossOperatingPoint.outputVoltage must be below inputVoltage "
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "lossOperatingPoint.outputVoltage must be below inputVoltage "
                                  "for a buck");
         switch (mode) {
             case ConductionMode::Ccm:
@@ -520,7 +575,8 @@ struct InductorOperatingPoint {
                 pos(fsw, "switchingFrequency");
                 pos(vin_min, "minimumInputVoltage");
                 if (!(*vin_min <= vin && *vin_min > vout))
-                    throw InvalidOptions("lossOperatingPoint.minimumInputVoltage must lie above "
+                    throw InvalidOptions(InvalidReason::InvalidValue,
+                                         "lossOperatingPoint.minimumInputVoltage must lie above "
                                          "outputVoltage and at or below inputVoltage");
                 none(window_min_l, "minimumInductance");
                 none(window_max_l, "maximumInductance");
@@ -531,7 +587,8 @@ struct InductorOperatingPoint {
                 pos(window_min_l, "minimumInductance");
                 pos(window_max_l, "maximumInductance");
                 if (!(*window_min_l < *window_max_l))
-                    throw InvalidOptions("lossOperatingPoint.minimumInductance must be below "
+                    throw InvalidOptions(InvalidReason::InvalidValue,
+                                         "lossOperatingPoint.minimumInductance must be below "
                                          "maximumInductance");
                 break;
         }
@@ -580,9 +637,13 @@ struct TimingConstraints {
     bool exclude_discontinued = true;
     void validate() const {
         if (!frequency || !(*frequency > 0))
-            throw InvalidOptions("TimingConstraints.frequency is required and must be positive");
+            throw InvalidOptions(frequency ? InvalidReason::InvalidValue
+                                         : InvalidReason::MissingRequirement,
+                                 "TimingConstraints.frequency is required and must be positive");
         if (!max_frequency_deviation || !(*max_frequency_deviation >= 0))
-            throw InvalidOptions("TimingConstraints.max_frequency_deviation is required and must "
+            throw InvalidOptions(max_frequency_deviation ? InvalidReason::InvalidValue
+                                         : InvalidReason::MissingRequirement,
+                                 "TimingConstraints.max_frequency_deviation is required and must "
                                  "be >= 0 (a fraction: 0 = the exact frequency)");
         for (auto [v, name] : {std::pair{&max_tolerance, "max_tolerance"},
                                std::pair{&max_stability, "max_stability"},
@@ -592,12 +653,15 @@ struct TimingConstraints {
                                std::pair{&max_width, "max_width"},
                                std::pair{&max_height, "max_height"}})
             if (*v && !(**v > 0))
-                throw InvalidOptions(std::string("TimingConstraints.") + name + " must be positive");
+                throw InvalidOptions(InvalidReason::InvalidValue,
+                                     std::string("TimingConstraints.") + name + " must be positive");
         if (max_length.has_value() != max_width.has_value())
-            throw InvalidOptions("TimingConstraints: maximumLength and maximumWidth go together "
+            throw InvalidOptions(InvalidReason::MissingRequirement,
+                                 "TimingConstraints: maximumLength and maximumWidth go together "
                                  "(a footprint is judged on both sides)");
         if (temp_min_c && temp_max_c && !(*temp_min_c < *temp_max_c))
-            throw InvalidOptions("TimingConstraints: minimumOperatingTemperature must be below "
+            throw InvalidOptions(InvalidReason::InvalidValue,
+                                 "TimingConstraints: minimumOperatingTemperature must be below "
                                  "maximumOperatingTemperature");
     }
 };
@@ -624,7 +688,8 @@ struct AnalogConstraints {
     bool exclude_discontinued = true;
     void validate() const {
         if (device_type.empty())
-            throw InvalidOptions("AnalogConstraints.device_type is required");
+            throw InvalidOptions(InvalidReason::MissingRequirement,
+                                 "AnalogConstraints.device_type is required");
         for (auto [v, name] : {std::pair{&channels, "channels"},
                                std::pair{&supply_voltage, "supply_voltage"},
                                std::pair{&max_input_offset_voltage, "max_input_offset_voltage"},
@@ -635,7 +700,8 @@ struct AnalogConstraints {
                                std::pair{&min_sample_rate, "min_sample_rate"},
                                std::pair{&max_on_resistance, "max_on_resistance"}})
             if (*v && !(**v > 0))
-                throw InvalidOptions(std::string("AnalogConstraints.") + name + " must be positive");
+                throw InvalidOptions(InvalidReason::InvalidValue,
+                                     std::string("AnalogConstraints.") + name + " must be positive");
     }
 };
 

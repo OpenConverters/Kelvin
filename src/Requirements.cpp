@@ -295,7 +295,8 @@ const std::set<std::string>& analog_requirement_keys(const std::string& device_t
     auto it = m.find(device_type);
     if (it != m.end()) return it->second;
     if (device_type == "digitalIsolator")
-        throw InvalidOptions("analog deviceType 'digitalIsolator' has no selector: its populated "
+        throw InvalidOptions(R::InvalidValue,
+                             "analog deviceType 'digitalIsolator' has no selector: its populated "
                              "data (channel directions, isolation rating, data rate) is not in "
                              "the analog index — browse it");
     std::string known;
@@ -467,10 +468,12 @@ ConnectorTiebreaker connector_tiebreaker_from_string(const std::string& s) {
 SwitchPosition switch_position_from_string(const std::string& s) {
     if (s == "buckHighSide") return SwitchPosition::BuckHighSide;
     if (s == "buckLowSide" || s == "synchronousRectifier")
-        throw InvalidOptions("lossOperatingPoint.position '" + s +
+        throw InvalidOptions(R::InvalidValue,
+                             "lossOperatingPoint.position '" + s +
                              "' is not modelled yet (only buckHighSide): its conduction over 1-D, "
                              "dead-time body-diode and Qrr terms are not implemented");
-    throw InvalidOptions("unknown lossOperatingPoint.position: " + s);
+    throw InvalidOptions(R::InvalidValue,
+                         "unknown lossOperatingPoint.position: " + s);
 }
 const char* to_string(SwitchPosition p) {
     switch (p) {
@@ -494,7 +497,8 @@ MagneticTiebreaker magnetic_tiebreaker_from_string(const std::string& s) {
 }
 InductorPosition inductor_position_from_string(const std::string& s) {
     if (s == "buckInductor") return InductorPosition::BuckInductor;
-    throw InvalidOptions("unknown magnetic lossOperatingPoint.position: " + s +
+    throw InvalidOptions(R::InvalidValue,
+                         "unknown magnetic lossOperatingPoint.position: " + s +
                          " (only buckInductor is modelled)");
 }
 const char* to_string(InductorPosition p) {
@@ -507,7 +511,8 @@ ConductionMode conduction_mode_from_string(const std::string& s) {
     if (s == "ccm") return ConductionMode::Ccm;
     if (s == "dcm") return ConductionMode::Dcm;
     if (s == "crm") return ConductionMode::Crm;
-    throw InvalidOptions("unknown magnetic lossOperatingPoint.conductionMode: " + s +
+    throw InvalidOptions(R::InvalidValue,
+                         "unknown magnetic lossOperatingPoint.conductionMode: " + s +
                          " (ccm, dcm or crm)");
 }
 const char* to_string(ConductionMode m) {
@@ -524,9 +529,11 @@ DiodePosition diode_position_from_string(const std::string& s) {
     if (s == "boostOutput" || s == "flybackRectifier" || s == "forwardRectifier" ||
         s == "forwardFreewheel" || s == "buckHighSide" || s == "buckLowSide" ||
         s == "synchronousRectifier")
-        throw InvalidOptions("lossOperatingPoint.position '" + s +
+        throw InvalidOptions(R::InvalidValue,
+                             "lossOperatingPoint.position '" + s +
                              "' is not modelled for a diode (only buckFreewheel)");
-    throw InvalidOptions("unknown diode lossOperatingPoint.position: " + s);
+    throw InvalidOptions(R::InvalidValue,
+                         "unknown diode lossOperatingPoint.position: " + s);
 }
 const char* to_string(DiodePosition p) {
     switch (p) {
@@ -597,7 +604,8 @@ CapacitorTiebreaker capacitor_tiebreaker_from_string(const std::string& s) {
 CapacitorPosition capacitor_position_from_string(const std::string& s) {
     if (s == "buckOutput") return CapacitorPosition::BuckOutput;
     if (s == "buckInput") return CapacitorPosition::BuckInput;
-    throw InvalidOptions("unknown capacitor lossOperatingPoint.position: " + s +
+    throw InvalidOptions(R::InvalidValue,
+                         "unknown capacitor lossOperatingPoint.position: " + s +
                          " (buckOutput or buckInput)");
 }
 const char* to_string(CapacitorPosition p) {
