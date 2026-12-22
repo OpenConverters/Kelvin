@@ -712,8 +712,8 @@ struct CapacitorRow : RowBase {
     // ABT #3392: the automotive qualification the record states, one of the fixed values
     // "AEC-Q200", "Automotive" (a market label naming no AEC-Q qualification) and
     // "Non-automotive" (a stated general / mobile application), or "" = not stated, never
-    // "commercial". CAS has no part.qualification: it is mapped once, at extraction, from
-    // datasheetInfo.application and the exact "AEC-Q200" entry of part.safetyClass.approvals.
+    // "commercial". It is mapped once, at extraction, from datasheetInfo.application, the exact
+    // "AEC-Q200" entry of part.safetyClass.approvals and part.qualification (ABT #3760).
     // Samsung CL31E155KOH6PNE ("Automotive, AEC-Q200") took KEMET C1206C155K3NAC7800 as a
     // drop_in with no automotive-grade word.
     std::string qualification;

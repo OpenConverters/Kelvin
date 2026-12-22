@@ -320,7 +320,8 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "safety_class") return {"part.safetyClass"};
         if (name == "qualified_reliability") return {"part.qualifiedReliability"};
         if (name == "lead_form" || name == "terminal_form") return {"mechanical.shape"};
-        if (name == "automotive_grade") return {"application", "part.safetyClass"};
+        if (name == "automotive_grade")
+            return {"application", "part.safetyClass", "part.qualification"};
         if (name == "temp_max_C") return {"thermal.operatingTemperature", "thermal.temperature"};
         if (name == "endurance_h")
             return {"lifetime.lifetimeEndurance", "thermal.operatingTemperature",

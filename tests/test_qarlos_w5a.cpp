@@ -1,0 +1,222 @@
+// Wave 5 (Qarlos r49) fixes, agent w5a: capacitor part.qualification (ABT #3760), the
+// capacitor ripple-current cap when the original states none (ABT #3890) and the crystal
+// load-capacitance row (ABT #3764). Every case runs on REAL catalogue records copied verbatim from
+// TAS main bb10d5a into tests/fixtures/qarlos_<ticket>_*.ndjson, extracted into a shard, written
+// and read back, browsed with curves and turned into the ranker spec the way web/src/crossref.js
+// builds it (helpers as in test_qarlos_w2_passives.cpp). Any in-test variant says so.
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <string>
+
+#include <unistd.h>
+
+#include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+
+#include "Browse.hpp"
+#include "CrossRef.hpp"
+#include "Index.hpp"
+#include "Views.hpp"
+
+using nlohmann::json;
+
+namespace {
+std::string fixture_path(const std::string& f) {
+    return std::string(KELVIN_TEST_DIR) + "/fixtures/" + f;
+}
+std::string tmp_path(const std::string& f) {
+    return (std::filesystem::temp_directory_path() /
+            (std::to_string(static_cast<long>(::getpid())) + "_" + f))
+        .string();
+}
+
+json nz(const json& v) { return v.is_number() && v.get<double>() > 0 ? v : json(nullptr); }
+json raw(const json& r, const char* k) {
+    return r.contains(k) && !r[k].is_null() ? r[k] : json(nullptr);
+}
+json num_at(const json& r, const char* k) { return r.contains(k) ? nz(r[k]) : json(nullptr); }
+json str_or_null(const json& r, const char* k) {
+    const std::string v = r.contains(k) && r[k].is_string() ? r[k].get<std::string>() : "";
+    return v.empty() ? json(nullptr) : json(v);
+}
+
+// web/src/crossref.js base().
+json base(const json& r) {
+    json s;
+    s["mpn"] = r.at("mpn");
+    s["length_m"] = num_at(r, "lengthM");
+    s["width_m"] = num_at(r, "widthM");
+    s["height_m"] = num_at(r, "heightM");
+    s["case_code"] = r.value("caseCode", "");
+    s["mount"] = r.value("mount", "");
+    s["lead_pitch_m"] = num_at(r, "leadPitchM");
+    s["is_production"] = raw(r, "is_production");
+    s["lifecycle_status"] = raw(r, "lifecycleStatus");
+    s["provenance_retracted"] = r.value("provenanceRetracted", false);
+    s["provenance_inferred_only"] = r.value("provenanceInferredOnly", false);
+    s["retracted_fields"] = r.contains("provenanceRetractedFields") &&
+                                    r["provenanceRetractedFields"].is_array()
+                                ? r["provenanceRetractedFields"]
+                                : json::array();
+    s["retraction_reason"] = r.value("provenanceRetractionReason", "");
+    s["box_axes_ambiguous"] = r.value("boxAxesAmbiguous", false);
+    return s;
+}
+
+// web/src/crossref.js XREF capacitor spec().
+json capacitor_spec(const json& r) {
+    json s = base(r);
+    s["value_si"] = num_at(r, "capacitance");
+    s["voltage"] = num_at(r, "v_rated");
+    s["esr"] = num_at(r, "esr");
+    s["ripple_current"] = num_at(r, "ripple_current_rms");
+    s["technology"] = r.value("technology", "");
+    s["dielectric_code"] = r.value("dielectric_code", "");
+    s["family"] = r.value("family", "");
+    s["voltage_ac"] = num_at(r, "v_rated_ac");
+    s["esr_frequency"] = num_at(r, "esr_frequency");
+    s["temp_min_C"] = raw(r, "temp_min_c");
+    s["temp_max_C"] = raw(r, "temp_max_c");
+    s["ripple_current_frequency"] = num_at(r, "ripple_current_frequency");
+    s["ripple_current_temperature"] = raw(r, "ripple_current_temperature");
+    s["safety_class"] = str_or_null(r, "safety_class");
+    for (const char* k : {"esr_curve", "impedance_curve", "capacitance_frequency_curve",
+                          "esl_curve", "capacitance_bias_curve", "ripple_f_curve",
+                          "ripple_t_curve"})
+        s[k] = raw(r, k);
+    s["esr_from_curve"] = r.value("esr_from_curve", false);
+    s["capacitance_min"] = num_at(r, "capacitance_min");
+    s["capacitance_max"] = num_at(r, "capacitance_max");
+    s["lead_form"] = str_or_null(r, "lead_form");
+    s["terminal_form"] = str_or_null(r, "terminal_form");
+    s["qualification"] = r.value("qualification", "");
+    s["qualified_spec"] = str_or_null(r, "qualified_spec");
+    s["qualified_grade"] = str_or_null(r, "qualified_grade");
+    s["qualified_failure_rate"] = raw(r, "qualified_failure_rate");
+    s["height_max"] = num_at(r, "height_max");
+    s["endurance_h"] = num_at(r, "lifetime_endurance");
+    s["dissipation_factor"] = num_at(r, "dissipation_factor");
+    s["dissipation_factor_frequency"] = num_at(r, "dissipation_factor_frequency");
+    s["dissipation_factor_is_maximum"] = r.at("dissipation_factor_is_maximum");
+    return s;
+}
+
+// web/src/crossref.js XREF resistor spec().
+json resistor_spec(const json& r) {
+    json s = base(r);
+    s["value_si"] = num_at(r, "resistance");
+    s["power_rating"] = num_at(r, "power_rating");
+    s["tolerance_pct"] = r.contains("tolerance") && r["tolerance"].is_number() &&
+                                 r["tolerance"].get<double>() > 0
+                             ? json(r["tolerance"].get<double>() * 100)
+                             : json(nullptr);
+    s["family"] = r.value("family", "");
+    s["power_rating_temperature"] = raw(r, "power_rating_temperature");
+    s["derating_temperature"] = raw(r, "derating_temperature");
+    s["derating_amplitude"] = raw(r, "derating_amplitude");
+    s["technology"] = r.value("technology", "");
+    s["tcr"] = raw(r, "tcr");
+    s["temp_min_C"] = raw(r, "temp_min_c");
+    s["temp_max_C"] = raw(r, "temp_max_c");
+    s["current_sense"] = r.value("current_sense", false) == true;
+    s["pulse_withstanding"] = r.value("pulse_withstanding", false) == true;
+    s["max_voltage_V"] = num_at(r, "max_voltage");
+    s["number_of_elements"] = num_at(r, "number_of_elements");
+    s["internal_connection"] = str_or_null(r, "internal_connection");
+    return s;
+}
+
+// mpn -> browse row (with curves), from a shard written to disk and read back.
+template <class Row, class Read>
+std::map<std::string, json> rows_of(const kelvin::Shard<Row>& built, const std::string& fixture,
+                                    Read read) {
+    const std::string out = tmp_path("kelvin_test_w5a_" + fixture + ".kidx");
+    kelvin::write_shard(out, built);
+    const auto sh = read(out);
+    std::map<std::string, json> m;
+    const json b = kelvin::browse::browse_rows(sh, json{{"limit", 200}, {"curves", true}});
+    for (const auto& r : b.at("rows")) m[r.at("mpn").get<std::string>()] = r;
+    std::filesystem::remove(out);
+    return m;
+}
+std::map<std::string, json> capacitor_rows(const std::string& fixture) {
+    return rows_of(kelvin::build_capacitor_shard(fixture_path(fixture)), fixture,
+                   [](const std::string& p) { return kelvin::read_capacitor_shard(p); });
+}
+std::map<std::string, json> resistor_rows(const std::string& fixture) {
+    return rows_of(kelvin::build_resistor_shard(fixture_path(fixture)), fixture,
+                   [](const std::string& p) { return kelvin::read_resistor_shard(p); });
+}
+const json& row(const std::map<std::string, json>& rows, const std::string& mpn) {
+    auto it = rows.find(mpn);
+    if (it == rows.end()) throw std::runtime_error("fixture row missing: " + mpn);
+    return it->second;
+}
+const json& only_cand(const json& result, const std::string& mpn) {
+    for (const auto& c : result.at("candidates"))
+        if (c.value("mpn", "") == mpn) return c;
+    throw std::runtime_error("candidate missing: " + mpn);
+}
+std::string verdict_of(const json& c, const std::string& name) {
+    for (const auto& p : c.at("params"))
+        if (p.value("name", "") == name) return p.value("verdict", "");
+    return "";
+}
+bool has_note(const json& c, const std::string& needle) {
+    if (!c.contains("notes") || !c["notes"].is_array()) return false;
+    for (const auto& n : c["notes"])
+        if (n.get<std::string>().find(needle) != std::string::npos) return true;
+    return false;
+}
+std::string notes_of(const json& c) { return c.contains("notes") ? c["notes"].dump(1) : ""; }
+json rank_one(const char* cat, const json& o, const json& s) {
+    const json r = kelvin::crossref::cross_reference(cat, o, json::array({s}));
+    return only_cand(r, s.at("mpn").get<std::string>());
+}
+}  // namespace
+
+// ABT #3760: Knowles Syfer 0603J0500100GAR states part.qualification "Automotive (AEC-Q200)";
+// Murata GQM1875C2E100GB12 states no qualification at all. Before the fix the original's row
+// carried "" and the pair ranked with no automotive word.
+TEST_CASE("ABT #3760: a capacitor's part.qualification names its AEC-Q200 grade",
+          "[qarlos][crossref][capacitor][w5][qarlos-3760]") {
+    const auto rows = capacitor_rows("qarlos_3760_capacitor_part_qualification.ndjson");
+    const json o = capacitor_spec(row(rows, "0603J0500100GAR"));
+    const json s = capacitor_spec(row(rows, "GQM1875C2E100GB12"));
+    CHECK(o.at("qualification") == "AEC-Q200");
+    CHECK(s.at("qualification") == "");
+    // Panasonic EEUFC2A101: "Automotive (AEC-Q200 compliant)" also names AEC-Q200.
+    CHECK(capacitor_spec(row(rows, "EEUFC2A101")).at("qualification") == "AEC-Q200");
+    const json c = rank_one("capacitor", o, s);
+    INFO(notes_of(c));
+    CHECK(verdict_of(c, "automotive_grade") == "unverified");
+    CHECK(has_note(c, "AEC-Q"));
+    CHECK(c.value("status", "") != "recommended");
+}
+
+// The mapping of part.qualification alone; the record is the fixture's Knowles Syfer one, its
+// part.qualification rewritten (in-test variants, not catalogue records).
+TEST_CASE("ABT #3760: part.qualification maps to the fixed capacitor qualification values",
+          "[qarlos][extract][capacitor][w5][qarlos-3760]") {
+    std::ifstream in(fixture_path("qarlos_3760_capacitor_part_qualification.ndjson"));
+    std::string line, syfer;
+    while (std::getline(in, line))
+        if (line.find("\"0603J0500100GAR\"") != std::string::npos) syfer = line;
+    REQUIRE(!syfer.empty());
+    auto qualification = [&](const json& q) {
+        json rec = json::parse(syfer);
+        json& part = rec["capacitor"]["manufacturerInfo"]["datasheetInfo"]["part"];
+        part.erase("qualification");
+        if (!q.is_null()) part["qualification"] = q;
+        const auto r = kelvin::extract_capacitor(rec);
+        REQUIRE(r.has_value());
+        return r->qualification;
+    };
+    CHECK(qualification("Automotive (AEC-Q200)") == "AEC-Q200");
+    CHECK(qualification("Automotive (AEC-Q200 compliant)") == "AEC-Q200");
+    CHECK(qualification("Automotive") == "Automotive");
+    CHECK(qualification(nullptr) == "");
+    // Wording the mapping does not know states no grade (never read as commercial).
+    CHECK(qualification("Industrial") == "");
+}

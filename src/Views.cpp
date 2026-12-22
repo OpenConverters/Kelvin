@@ -1991,6 +1991,18 @@ std::optional<CapacitorRow> extract_capacitor(const json& env) {
             if (const json* approvals = obj_get(*sc, "approvals"); approvals && approvals->is_array())
                 for (const auto& a : *approvals)
                     if (a.is_string() && a.get<std::string>() == "AEC-Q200") aec = true;
+        // CAS part.qualification (CAS dfd25c7, ABT #3760), the field the other families read.
+        // Two values are stated, over 83,991 records on TAS bb10d5a: "Automotive (AEC-Q200)"
+        // (WIMA, Knowles Syfer, Panasonic, Walsin, KEMET, Chemi-Con) and "Automotive (AEC-Q200
+        // compliant)" (Panasonic). Both name the AEC-Q200 qualification, so both map to
+        // "AEC-Q200", as the ranker's grade rule reads any label naming AEC-Q. A bare
+        // "Automotive" is the market label; any other wording maps to nothing (not stated).
+        if (auto q = get_str(*part, "qualification")) {
+            std::string e = *q;
+            for (auto& c : e) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (e.find("aec-q200") != std::string::npos) aec = true;
+            else if (e == "automotive") automotive = true;
+        }
         r.qualification = aec          ? "AEC-Q200"
                           : automotive ? "Automotive"
                           : general    ? "Non-automotive"
