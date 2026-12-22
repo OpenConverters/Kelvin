@@ -49,6 +49,7 @@
 #include "CrossRefMagneticCurves.hpp"  // magnetic curves (owner 2026-11-14)
 #include "CrossRefParams.hpp"
 #include "CrossRefScore.hpp"
+#include "OptionCheck.hpp"
 #include "Rows.hpp"  // MagneticApplication (v33, ABT #3649)
 #include "TerminalForm.hpp"
 
@@ -11857,6 +11858,9 @@ inline json cross_reference(const std::string& category, const json& original,
 // JSON-options wrapper shared by both bindings (PyKelvin + embind WASM).
 inline json cross_reference_json(const std::string& category, const json& original,
                                  const json& candidates, const json& options) {
+    // An unknown or wrong-typed option is refused with its reason, never read as "not given"
+    // (ABT #3938); null = not given.
+    option_check::check_cross_reference(options);
     Options opt;
     if (options.contains("original_verified") && options["original_verified"].is_boolean())
         opt.original_verified = options["original_verified"].get<bool>();
@@ -11870,18 +11874,9 @@ inline json cross_reference_json(const std::string& category, const json& origin
         opt.check_lifecycle = options["check_lifecycle"].get<bool>();
     if (options.contains("operating_voltage") && options["operating_voltage"].is_number())
         opt.operating_voltage = options["operating_voltage"].get<double>();
-    if (options.contains("requirements")) {
-        const auto& req = options["requirements"];
-        if (!req.is_object())
-            throw std::invalid_argument("cross_reference: 'requirements' must be an object "
-                                        "{parameter: minimum}");
-        for (const auto& [key, v] : req.items()) {
-            if (!v.is_number())
-                throw std::invalid_argument("cross_reference: requirement '" + key +
-                                            "' must be a number");
+    if (option_check::given(options, "requirements"))
+        for (const auto& [key, v] : options["requirements"].items())
             opt.requirements[key] = v.get<double>();
-        }
-    }
     return cross_reference(category, original, candidates, opt);
 }
 

@@ -24,20 +24,6 @@ using nlohmann::json;
 
 namespace {
 
-// String-in/string-out cross-reference for the web worker (no LLM, no FS):
-// the caller passes the original spec + candidate list as JSON and renders
-// the scored substitutes.
-std::string cross_reference_string(const std::string& category, const std::string& original_json,
-                                   const std::string& candidates_json,
-                                   const std::string& options_json) {
-    json original = json::parse(original_json, nullptr, false);
-    json candidates = json::parse(candidates_json, nullptr, false);
-    json options = options_json.empty() ? json::object() : json::parse(options_json, nullptr, false);
-    if (original.is_discarded() || candidates.is_discarded()) return R"({"error":"bad json"})";
-    if (options.is_discarded()) options = json::object();
-    return kelvin::crossref::cross_reference_json(category, original, candidates, options).dump();
-}
-
 template <class F>
 std::string guarded(F&& body) {
     try {
@@ -47,6 +33,21 @@ std::string guarded(F&& body) {
     } catch (...) {
         return std::string("Exception: unknown error");
     }
+}
+
+// String-in/string-out cross-reference for the web worker (no LLM, no FS):
+// the caller passes the original spec + candidate list as JSON and renders
+// the scored substitutes. Unparseable JSON, options included, is refused (ABT #3938).
+std::string cross_reference_string(const std::string& category, const std::string& original_json,
+                                   const std::string& candidates_json,
+                                   const std::string& options_json) {
+    return guarded([&] {
+        json original = json::parse(original_json);
+        json candidates = json::parse(candidates_json);
+        json options = options_json.empty() ? json::object() : json::parse(options_json);
+        return kelvin::crossref::cross_reference_json(category, original, candidates, options)
+            .dump();
+    });
 }
 
 // The browser engine: no filesystem — shards are fed as bytes, records fetched by JS via Range.
