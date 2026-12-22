@@ -26,13 +26,18 @@ namespace kelvin::crossref {
 // A part number means something only under its own maker's numbering, so every decode below is
 // chosen from the maker the record states (manufacturerInfo.name, the spec's `manufacturer`).
 // The names are the catalogue's, compared whole; any other name, or none, decodes nothing.
-enum class MpnMaker { Unknown, Murata, Tdk, Kemet, Yageo, Littelfuse };
+enum class MpnMaker {
+    Unknown, Murata, Tdk, Kemet, Yageo, Littelfuse, Nichicon, Panasonic, Samwha, Venkel
+};
 
 inline MpnMaker mpn_maker(const std::string& manufacturer) {
     static const std::map<std::string, MpnMaker> makers{
         {"murata", MpnMaker::Murata}, {"tdk", MpnMaker::Tdk},
         {"kemet", MpnMaker::Kemet},   {"yageo", MpnMaker::Yageo},
-        {"littelfuse", MpnMaker::Littelfuse}};
+        {"littelfuse", MpnMaker::Littelfuse},
+        {"nichicon", MpnMaker::Nichicon},
+        {"panasonic", MpnMaker::Panasonic},
+        {"samwha", MpnMaker::Samwha}, {"venkel", MpnMaker::Venkel}};
     const auto it = makers.find(kelvin::norm_mfr(manufacturer));
     return it == makers.end() ? MpnMaker::Unknown : it->second;
 }
@@ -106,6 +111,10 @@ inline bool is_automotive_grade(const std::string& mpn, const std::string& manuf
             return (capacitor || category == "resistor") && std::regex_search(m, yageo);
         case MpnMaker::Littelfuse:
             return category == "varistor" && std::regex_search(m, auto_suffix);
+        case MpnMaker::Nichicon:
+        case MpnMaker::Panasonic:
+        case MpnMaker::Samwha:
+        case MpnMaker::Venkel:
         case MpnMaker::Unknown: return false;
     }
     return false;
@@ -117,21 +126,68 @@ struct CapDecode {
     std::string dielectric;          // "" when not literally present
 };
 
-inline std::optional<double> cap_voltage_code(const std::string& code) {
-    static const std::map<std::string, double> t{
-        {"0E", 2.5},  {"0G", 4.0},   {"0J", 6.3},   {"1A", 10.0},  {"1C", 16.0},
-        {"1D", 20.0}, {"1E", 25.0},  {"1V", 35.0},  {"YA", 35.0},  {"1H", 50.0},
-        {"2A", 100.0},{"2D", 200.0}, {"2E", 250.0}, {"2W", 450.0}, {"2J", 630.0},
-        {"3A", 1000.0}, {"3D", 2000.0}};
-    auto it = t.find(code);
-    return it == t.end() ? std::nullopt : std::optional<double>(it->second);
+// One maker's two-character rated-voltage code (V). The codes look alike across makers but are
+// not one table (3F is 3150 V at Murata and 3000 V at TDK), and other makers use the same
+// characters for something else: AVX 08051C104KAT2A has 1 = 100 V then C = X7R, KEMET T491A106
+// has a case letter (ABT #3933). Every code below is one the maker's own records support with a
+// stated ratedVoltage (v32 public data). Left out because records disagree: Murata 1J (63 V on
+// 112 records, 6.3 V on 4), Samwha 0J (6.3 V on 112, 63 V on 8). Every other maker decodes
+// nothing: read with these codes, the part numbers of KEMET, Vishay, KYOCERA AVX, Walsin, Samsung,
+// Rubycon, Chemi-Con, Eaton and Cornell Dubilier give a wrong voltage more often than the right
+// one (39,253 wrong of 40,545 decoded).
+inline std::optional<double> cap_voltage_code(MpnMaker maker, const std::string& code) {
+    using Table = std::map<std::string, double>;
+    static const Table murata{
+        {"0D", 2.0},    {"0E", 2.5},    {"0G", 4.0},    {"0J", 6.3},    {"1A", 10.0},
+        {"1C", 16.0},   {"1D", 20.0},   {"1E", 25.0},   {"YA", 35.0},   {"1H", 50.0},
+        {"1K", 80.0},   {"2A", 100.0},  {"2D", 200.0},  {"2E", 250.0},  {"2W", 450.0},
+        {"2H", 500.0},  {"2J", 630.0},  {"3A", 1000.0}, {"3B", 1250.0}, {"3D", 2000.0},
+        {"3F", 3150.0}};
+    static const Table tdk{
+        {"0E", 2.5},    {"0G", 4.0},    {"0J", 6.3},    {"1A", 10.0},   {"1C", 16.0},
+        {"1E", 25.0},   {"1V", 35.0},   {"1H", 50.0},   {"1N", 75.0},   {"2A", 100.0},
+        {"2D", 200.0},  {"2E", 250.0},  {"2V", 350.0},  {"2W", 450.0},  {"2H", 500.0},
+        {"2J", 630.0},  {"3A", 1000.0}, {"3B", 1250.0}, {"3D", 2000.0}, {"3F", 3000.0}};
+    static const Table nichicon{
+        {"0E", 2.5},   {"0G", 4.0},   {"0J", 6.3},   {"1A", 10.0},  {"1C", 16.0},
+        {"1D", 20.0},  {"1E", 25.0},  {"1V", 35.0},  {"1H", 50.0},  {"1J", 63.0},
+        {"1K", 80.0},  {"2A", 100.0}, {"2B", 125.0}, {"2C", 160.0}, {"2Z", 180.0},
+        {"2D", 200.0}, {"2P", 220.0}, {"2E", 250.0}, {"2F", 315.0}, {"2V", 350.0},
+        {"2G", 400.0}, {"2W", 450.0}, {"2H", 500.0}, {"2L", 550.0}, {"2X", 600.0},
+        {"2J", 630.0}};
+    static const Table panasonic{
+        {"0D", 2.0},   {"0E", 2.5},   {"0G", 4.0},   {"0J", 6.3},   {"0K", 8.0},
+        {"1A", 10.0},  {"1B", 12.5},  {"1C", 16.0},  {"1D", 20.0},  {"1E", 25.0},
+        {"1V", 35.0},  {"1H", 50.0},  {"1J", 63.0},  {"1K", 80.0},  {"2A", 100.0},
+        {"2C", 160.0}, {"2D", 200.0}, {"2E", 250.0}, {"2V", 350.0}, {"2G", 400.0},
+        {"2W", 450.0}};
+    static const Table samwha{
+        {"0G", 4.0},   {"1A", 10.0},  {"1C", 16.0},  {"1E", 25.0},  {"1V", 35.0},
+        {"1H", 50.0},  {"1J", 63.0},  {"1K", 80.0},  {"2A", 100.0}, {"2C", 160.0},
+        {"2D", 200.0}, {"2E", 250.0}, {"2G", 400.0}, {"2W", 450.0}};
+    const Table* t = nullptr;
+    switch (maker) {
+        case MpnMaker::Murata: t = &murata; break;
+        case MpnMaker::Tdk: t = &tdk; break;
+        case MpnMaker::Nichicon: t = &nichicon; break;
+        case MpnMaker::Panasonic: t = &panasonic; break;
+        case MpnMaker::Samwha: t = &samwha; break;
+        case MpnMaker::Kemet:
+        case MpnMaker::Yageo:
+        case MpnMaker::Littelfuse:
+        case MpnMaker::Venkel:
+        case MpnMaker::Unknown: return std::nullopt;
+    }
+    const auto it = t->find(code);
+    return it == t->end() ? std::nullopt : std::optional<double>(it->second);
 }
 
 // Best-effort decode of rated voltage (and dielectric when literal). Returns an
-// empty result when nothing is confidently decodable — never guesses. Murata
+// empty voltage when nothing is confidently decodable — never guesses; a maker
+// that is not stated, or not one of the tables above, decodes no voltage. Murata
 // encodes the dielectric as a coded temperature characteristic rather than
 // literally, so it is only read where it appears verbatim.
-inline CapDecode decode_cap_mpn(const std::string& mpn) {
+inline CapDecode decode_cap_mpn(const std::string& mpn, const std::string& manufacturer = "") {
     CapDecode out;
     if (mpn.empty()) return out;
     std::string m;
@@ -146,26 +202,29 @@ inline CapDecode decode_cap_mpn(const std::string& mpn) {
             break;
         }
     }
-    // Murata/TDK 2-char voltage code immediately before the 3-digit cap code.
-    static const std::regex vcode(R"(([0-9][A-Z])(\d{3})[A-Z])");
-    std::string last;
-    for (auto it = std::sregex_iterator(m.begin(), m.end(), vcode);
-         it != std::sregex_iterator(); ++it) {
-        last = (*it)[1].str();
-    }
-    if (!last.empty()) {
-        if (auto v = cap_voltage_code(last)) { out.voltage = *v; return out; }
-    }
-    if (!out.dielectric.empty()) {
-        // Venkel/generic: 3 digits right after an explicit dielectric literal is
-        // an EIA voltage code (two significant figures x 10^multiplier).
+    const MpnMaker maker = mpn_maker(manufacturer);
+    if (maker == MpnMaker::Venkel) {
+        // Venkel writes the voltage as an EIA code, 3 digits right after the dielectric literal
+        // (two significant figures x 10^multiplier): C0805X7R500104K is 50 V. No Venkel record is
+        // in the catalogue to check it on. Read for any other maker those digits are usually the
+        // capacitance (Cal-Chip GMC21X7R106K25NT is 10 uF, 25 V).
         static const std::regex eia(R"((?:C0G|NP0|X[5678][RST]|Y5V|Z5U)(\d)(\d)(\d))");
         std::smatch em;
-        if (std::regex_search(m, em, eia)) {
-            int sig = std::stoi(em[1].str() + em[2].str());
-            out.voltage = sig * std::pow(10.0, std::stoi(em[3].str()));
-        }
+        if (std::regex_search(m, em, eia))
+            out.voltage = std::stoi(em[1].str() + em[2].str()) *
+                          std::pow(10.0, std::stoi(em[3].str()));
+        return out;
     }
+    // Panasonic writes the code in its electrolytic lines (EEU, EEE, EEH, ...); its film and
+    // chip lines (ECQ, ECW, EZP) use other tables.
+    if (maker == MpnMaker::Panasonic && m.compare(0, 2, "EE") != 0) return out;
+    // The 2-char voltage code immediately before the 3-digit capacitance code; the last one.
+    static const std::regex vcode(R"(([0-9][A-Z]|YA)(\d{3})[A-Z])");
+    std::string last;
+    for (auto it = std::sregex_iterator(m.begin(), m.end(), vcode);
+         it != std::sregex_iterator(); ++it)
+        last = (*it)[1].str();
+    out.voltage = cap_voltage_code(maker, last);
     return out;
 }
 

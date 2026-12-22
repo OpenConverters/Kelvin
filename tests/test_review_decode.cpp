@@ -1,11 +1,14 @@
-// Kelvin code review 2026-12-22, the MPN decodes (ABT #3932). The automotive grade was read from
+// Kelvin code review 2026-12-22, the MPN decodes (ABT #3932, #3933). The automotive grade was read from
 // a part-number prefix for every maker and family. It is now read only under the numbering of
 // the maker the record states, for the families that maker uses it in, and only when the record
-// states no qualification.
+// states no qualification. The rated voltage was read with one code table for every maker; each
+// maker now has its own, taken from its records that state a ratedVoltage.
 //
 // Records are copied verbatim from the v32 public data (kelvin-v32-public-data), extracted into a
 // shard, browsed, and turned into the ranker spec the way web/src/crossref.js builds it.
+#include <cmath>
 #include <string>
+#include <utility>
 
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
@@ -148,4 +151,60 @@ TEST_CASE("ABT #3932: the capacitor decode holds for a stated maker and yields t
     denied["qualification"] = "non-AEC";
     CHECK(verdict_of(only_candidate("capacitor", gcm, denied), "automotive_grade") == "fail");
     CHECK(verdict_of(only_candidate("capacitor", denied, gcm), "automotive_grade") == "");
+}
+
+TEST_CASE("ABT #3933: a capacitor's voltage code is read with its own maker's table",
+          "[review-3933][crossref][decode]") {
+    // Part number, maker and ratedVoltage as the TAS record states them.
+    struct Stated { const char* mpn; const char* maker; double volts; };
+    for (const Stated& p : {Stated{"GRM188R71H104KA93D", "Murata", 50.0},
+                            Stated{"KCM55WR7YA476MH01K", "Murata", 35.0},
+                            Stated{"GRM42A7U3F100JW31L", "Murata", 3150.0},
+                            Stated{"C3216X7R2A104K160AA", "TDK", 100.0},
+                            Stated{"CGA8P1C0G3F331K250KE", "TDK", 3000.0},
+                            Stated{"UPW1H102MHD", "Nichicon", 50.0},
+                            Stated{"EEUEB1A221H", "Panasonic", 10.0},
+                            Stated{"UR1H476M10010", "Samwha", 50.0}}) {
+        INFO(p.mpn);
+        const auto v = decode_cap_mpn(p.mpn, p.maker).voltage;
+        REQUIRE(v.has_value());
+        CHECK(std::abs(*v - p.volts) < 1e-9);
+    }
+    // Records of these parts state another voltage than the shared table read (in brackets).
+    for (const auto& [mpn, maker] : {std::pair<const char*, const char*>
+             {"08051C104KAT2A", "KYOCERA AVX"},   // 1 = 100 V, C = X7R (read 16 V)
+             {"02013A110JAT2A", "KYOCERA AVX"},   // 25 V (read 1000 V)
+             {"T212A105K050CS", "KEMET"},         // 50 V (read 100 V)
+             {"ECQUA1H104M", "Panasonic"},        // 630 V (read 50 V)
+             {"592W477X06R3C2T16H", "Vishay"},    // 6.3 V (read 450 V)
+             {"GMC21X7R106K25NT", "Cal-Chip Electronics"},  // 25 V (read 10 MV)
+             {"GRM188R71H104KA93D", ""}}) {       // no maker stated
+        INFO(mpn);
+        CHECK_FALSE(decode_cap_mpn(mpn, maker).voltage.has_value());
+    }
+    const auto venkel = decode_cap_mpn("C0805X7R500104K", "Venkel").voltage;
+    REQUIRE(venkel.has_value());
+    CHECK(std::abs(*venkel - 50.0) < 1e-9);
+}
+
+// Caller specs that state no voltage (the ticket's cases; every catalogue record of these makers'
+// parts states one), so the part number is the only evidence.
+TEST_CASE("ABT #3933: a foreign voltage code neither rejects nor clears a substitute",
+          "[review-3933][crossref][capacitor]") {
+    auto spec = [](const char* mpn, const char* maker) {
+        return json{{"mpn", mpn}, {"manufacturer", maker}, {"value_si", 1e-7},
+                    {"lifecycle_status", "production"}};
+    };
+    const json murata50 = spec("GRM219R71H104KA01D", "Murata");
+    const json murata16 = spec("GRM219R71C104KA01D", "Murata");
+    const json avx100 = spec("08051C104KAT2A", "KYOCERA AVX");
+    // 50 V -> AVX's 100 V part: was rejected as 16 V. AVX 100 V -> 16 V: was passed.
+    CHECK(verdict_of(only_candidate("capacitor", murata50, avx100), "voltage_from_mpn") == "");
+    CHECK(verdict_of(only_candidate("capacitor", avx100, murata16), "voltage_from_mpn") == "");
+    // Both part numbers readable: 50 V covers 16 V, 16 V does not cover 50 V.
+    CHECK(verdict_of(only_candidate("capacitor", murata16, murata50), "voltage_from_mpn") ==
+          "pass");
+    const json lower = only_candidate("capacitor", murata50, murata16);
+    CHECK(verdict_of(lower, "voltage_from_mpn") == "fail");
+    CHECK(lower.value("status", "") == "no_substitute");
 }

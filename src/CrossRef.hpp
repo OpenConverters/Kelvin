@@ -11049,8 +11049,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
 
     // ── rated voltage decoded from the MPN, when the record lacks it ─────────
     if (cat == "capacitor" && !num(original, "voltage") && !num(cand, "voltage")) {
-        auto od = decode_cap_mpn(str(original, "mpn"));
-        auto sd = decode_cap_mpn(str(cand, "mpn"));
+        auto od = decode_cap_mpn(str(original, "mpn"), str(original, "manufacturer"));
+        auto sd = decode_cap_mpn(str(cand, "mpn"), str(cand, "manufacturer"));
         if (od.voltage && sd.voltage) {
             const char* verdict = *sd.voltage >= *od.voltage ? PASS : FAIL;
             params.push_back({{"name", "voltage_from_mpn"}, {"verdict", verdict}});
