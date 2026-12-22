@@ -37,6 +37,8 @@ rather than advertising a UI the host cannot fetch (see *Widgets*).
 | `KELVIN_SHARD_DIR` | prebuilt `<family>.kidx` + `<family>.ndjson` the cross-reference worker reads | `web/public/kelvin` |
 | `KELVIN_SITEMAP_DIR` | the sitemaps and the `parts-<family>.idx` exact-MPN index the part pages read (`sitemaps.py` writes both) | `~/.kelvin/sitemaps` |
 | `KELVIN_XREF_IDLE_SECONDS` | a cross-reference worker that has served nothing this long is stopped (its WASM memory never shrinks); the next request starts a new one | `600` |
+| `KELVIN_XREF_MAX_FAMILIES` | families one cross-reference worker may hold; a request for one more gets a fresh process | no limit |
+| `KELVIN_ENGINE_MAX_FAMILIES` | families the in-process engine may hold; a call for one more gets a fresh engine once the running calls end | no limit |
 | `KELVIN_WORK_DIR` | where `crossref_bom` stores each run in full, for `crossref_bom_line`. A result is deleted 48 h after it was last written or read | `~/.kelvin/work` |
 | `KELVIN_ARTIFACT_BASE` / `KELVIN_ARTIFACT_TOKEN` | resolve an `artifact://<id>` BOM against the orchestrator's artifact endpoint (`artifacts.py`, the same convention as Faraday / Hertz / Kirchhoff) | — |
 | `KELVIN_PUBLIC_HOST` / `KELVIN_ALLOW_ANY_HOST` / `KELVIN_ALLOWED_ORIGINS` | tunnel allowlisting | — |
@@ -103,6 +105,28 @@ catalogue is already public on the site. Abuse limits: nginx allows each client 
 block), and a search returns at most its first 1000 matches (`PUBLIC_MAX_WINDOW`), so the catalogue
 is queried with filters, not paged out. To update: rsync `mcp/` to the box and
 `systemctl restart kelvin-mcp-public`.
+
+**Memory.** All families together need more than the machine can give (about 3.7 GB for capacitors,
+resistors and connectors in the engine, 2.6 GB in a worker), so the unit file limits what is held
+as well as what is allowed: `KELVIN_ENGINE_MAX_FAMILIES=1`, `KELVIN_XREF_MAX_FAMILIES=1`,
+`KELVIN_XREF_IDLE_SECONDS=120`, `MemoryMax=3G` and `MemorySwapMax=0` (without it the service pushes
+the rest of the machine into swap instead of being stopped). The price is a cold load when callers
+alternate between families. Production also has a drop-in the unit file does not carry, because it
+names that machine's disk: `IOReadBandwidthMax=/dev/sda 40M`.
+
+**Waiting.** No call waits for ever, and one kind of call cannot take the others' places:
+
+| Limit | Value | Then |
+|---|---|---|
+| waiting for the interactive cross-reference worker | 30 s | `NOT_READY` |
+| its answer, or its start | 90 s | the worker is killed, `WORKER_TIMEOUT` |
+| a BOM answered in its call: waiting, then each chunk's answer | 600 s each | `NOT_READY`, `WORKER_TIMEOUT` |
+| a job's chunk: waiting / answer | none / 600 s | the job fails with `WORKER_TIMEOUT` |
+| calls at once: cross-reference 16, search and lookup 16, BOM 4, pages and stored results 16 | | `NOT_READY` at once |
+
+`/health` answers 503 with `stalled` when all places of a kind are taken and none of its calls has
+ended for longer than one may take (5 minutes; pages 2, BOMs 30), so the health timer restarts a
+server that is stuck and leaves a busy one alone.
 
 ### Telemetry
 
@@ -176,8 +200,11 @@ every part. No auth, CORS open, rate-limited per client address (`KELVIN_API_RAT
 | `POST /api/v1/select/{family}` `{"requirements": {...}, "options": {...}, "max_results": 12}` | recommend_parts |
 | `GET /api/v1/openapi.json` | the OpenAPI 3.1 description |
 
-Errors are always `{"error": {"code", "message"}}` (400 bad request, 404 not found, 429 rate limited
-with `Retry-After`). Tests: `KELVIN_TAS_DATA_DIR=... python3 -m pytest mcp/test_api.py` compares each
+Errors are always `{"error": {"code", "message"}}`: 400 `bad_request`, 404 `not_found`, 429
+`rate_limited`, 500 `internal_error`, 503 `unavailable` (busy, or a fault on the server), 504
+`timeout`; with `Retry-After` where the same request can succeed later. The status comes from the
+failure's reason (`errors.HTTP_STATUS`, one table for the API and the pages). A fault's message is a
+fixed sentence; the full error, which may name files, is on the server's stderr. Tests: `KELVIN_TAS_DATA_DIR=... python3 -m pytest mcp/test_api.py` compares each
 route with its tool and validates the OpenAPI document (needs `openapi-spec-validator`).
 
 ## Sitemaps and family index pages
