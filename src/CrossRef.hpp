@@ -10622,7 +10622,19 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                     std::snprintf(b, sizeof b, "%g", farads * 1e12);
                     return std::string(b);
                 };
-                params.push_back({{"name", "load_capacitance"}, {"verdict", FAIL}});
+                // One CL row (ABT #3764): the table's load_capacitance_pF row, when the specs
+                // state CL in pF, already carries the comparison; the gate sets its verdict
+                // instead of pushing a second row under another name (TZ2805D ->
+                // ABM10A-50.000MHz-10-D2Y-T3 carried both, Qarlos r49 #77). A spec stating CL
+                // only in farads has no table row, so the gate adds it under the same name.
+                bool cl_row = false;
+                for (auto& p : params)
+                    if (p.value("name", "") == "load_capacitance_pF") {
+                        p["verdict"] = FAIL;
+                        cl_row = true;
+                    }
+                if (!cl_row)
+                    params.push_back({{"name", "load_capacitance_pF"}, {"verdict", FAIL}});
                 notes.push_back(
                     "specified for a different load capacitance (" +
                     pf(*s_cl) + " pF vs " + pf(*o_cl) +

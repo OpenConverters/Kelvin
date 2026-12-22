@@ -119,6 +119,41 @@ std::map<std::string, json> capacitor_rows(const std::string& fixture) {
     return rows_of(kelvin::build_capacitor_shard(fixture_path(fixture)), fixture,
                    [](const std::string& p) { return kelvin::read_capacitor_shard(p); });
 }
+// web/src/crossref.js XREF timing spec().
+json timing_spec(const json& r) {
+    json s = base(r);
+    const auto scaled = [&](const char* k, double f) {
+        const json v = raw(r, k);
+        return v.is_null() ? v : json(v.get<double>() * f);
+    };
+    s["subtype"] = r.value("device_type", "");
+    s["technology"] = r.value("technology", "");
+    s["device_type"] = r.value("device_type", "");
+    s["frequency"] = num_at(r, "frequency");
+    s["frequency_range_min"] = num_at(r, "frequency_min");
+    s["frequency_range_max"] = num_at(r, "frequency_max");
+    s["load_capacitance"] = num_at(r, "load_capacitance");
+    s["load_capacitance_pF"] = scaled("load_capacitance", 1e12);
+    s["built_in_capacitance"] = num_at(r, "built_in_capacitance");
+    s["esr"] = num_at(r, "esr");
+    s["resonant_impedance"] = num_at(r, "resonant_impedance");
+    s["output_type"] = str_or_null(r, "output_type");
+    s["mode"] = str_or_null(r, "mode");
+    s["enable_function"] = str_or_null(r, "enable_function");
+    s["supply_min_V"] = num_at(r, "vsupply_min");
+    s["supply_max_V"] = num_at(r, "vsupply_max");
+    s["current_consumption"] = num_at(r, "current_consumption");
+    s["tolerance_ppm"] = scaled("frequency_tolerance", 1e6);
+    s["stability_ppm"] = scaled("frequency_stability", 1e6);
+    s["rms_phase_jitter"] = num_at(r, "rms_phase_jitter");
+    s["temp_min_C"] = raw(r, "temp_min_c");
+    s["temp_max_C"] = raw(r, "temp_max_c");
+    return s;
+}
+std::map<std::string, json> timing_rows(const std::string& fixture) {
+    return rows_of(kelvin::build_timing_shard(fixture_path(fixture)), fixture,
+                   [](const std::string& p) { return kelvin::read_timing_shard(p); });
+}
 const json& row(const std::map<std::string, json>& rows, const std::string& mpn) {
     auto it = rows.find(mpn);
     if (it == rows.end()) throw std::runtime_error("fixture row missing: " + mpn);
@@ -231,4 +266,49 @@ TEST_CASE("ABT #3890: a capacitor original without ripple current caps every can
     CHECK(has_note(cem, "neither record states"));
     CHECK(ces.value("grade", "") != "drop_in");
     CHECK(cem.value("grade", "") != "drop_in");
+}
+
+// ABT #3764 (Qarlos r49 #77): TZ2805D -> Abracon ABM10A-50.000MHz-10-D2Y-T3, two crystals
+// specified at different load capacitances. The table's load_capacitance_pF row FAILed and the
+// crystal gate pushed a second "load_capacitance" FAIL row: exactly one CL row now.
+TEST_CASE("ABT #3764: a crystal load-capacitance mismatch puts exactly one CL row in params",
+          "[qarlos][crossref][timing][w5][qarlos-3764]") {
+    const auto rows = timing_rows("qarlos_3764_timing_crystal_cl_row.ndjson");
+    const json o = timing_spec(row(rows, "TZ2805D"));
+    const json s = timing_spec(row(rows, "ABM10A-50.000MHz-10-D2Y-T3"));
+    REQUIRE(o.at("load_capacitance").is_number());
+    REQUIRE(s.at("load_capacitance").is_number());
+    const json r = kelvin::crossref::cross_reference("timeBase", o, json::array({s}));
+    const json* c = nullptr;
+    for (const auto& x : r.at("candidates"))
+        if (x.value("mpn", "") == "ABM10A-50.000MHz-10-D2Y-T3") c = &x;
+    if (!c && r.contains("rejected"))
+        for (const auto& x : r.at("rejected"))
+            if (x.value("mpn", "") == "ABM10A-50.000MHz-10-D2Y-T3") c = &x;
+    REQUIRE(c != nullptr);
+    INFO(c->dump(1));
+    int cl_rows = 0;
+    for (const auto& p : c->at("params")) {
+        const std::string n = p.value("name", "");
+        if (n.find("load_capacitance") != std::string::npos) {
+            ++cl_rows;
+            CHECK(n == "load_capacitance_pF");
+            CHECK(p.value("verdict", "") == "fail");
+        }
+    }
+    CHECK(cl_rows == 1);
+    CHECK(c->value("grade", "") == "no_substitute");
+    // A spec stating CL only in farads (no table row; an in-test variant) still gets the one row.
+    json of = o, sf = s;
+    of.erase("load_capacitance_pF");
+    sf.erase("load_capacitance_pF");
+    const json rf = kelvin::crossref::cross_reference("timeBase", of, json::array({sf}));
+    const json* cf = nullptr;
+    for (const char* k : {"candidates", "rejected"})
+        if (rf.contains(k))
+            for (const auto& x : rf.at(k))
+                if (x.value("mpn", "") == "ABM10A-50.000MHz-10-D2Y-T3") cf = &x;
+    REQUIRE(cf != nullptr);
+    CHECK(verdict_of(*cf, "load_capacitance_pF") == "fail");
+    CHECK(verdict_of(*cf, "load_capacitance") == "");
 }
