@@ -429,13 +429,64 @@ def _instrument_calls() -> None:
 from starlette.responses import JSONResponse   # noqa: E402
 
 
+# --- how many calls of each kind run at once --------------------------------------------------
+# Every tool and page used to share anyio's 40 threads, so 40 callers waiting for the
+# cross-reference worker left none for a search or a part page, while /health stayed green
+# (ABT #3931). Each kind now has places of its own and its calls take threads of their own.
+
+class Pool:
+    """The calls of one kind: at most `limit` at once, one more is refused at once with NOT_READY.
+
+    `stall_seconds` is longer than any one of them may take (its queue and reply deadlines
+    together), so a full pool in which nothing has ended for that long is stuck, not busy."""
+
+    def __init__(self, kind: str, limit: int, stall_seconds: float):
+        self.kind, self.limit, self.stall_seconds = kind, limit, stall_seconds
+        self.running = 0
+        self._changed = time.monotonic()      # a call ended, or the last free place was taken
+        self._lock = threading.Lock()
+
+    async def run(self, fn, *args):
+        """fn(*args) in a thread of its own, off the event loop."""
+        with self._lock:
+            if self.running >= self.limit:
+                raise KelvinError(Reason.NOT_READY,
+                                  f"the server is already running {self.limit} {self.kind} calls, "
+                                  f"its limit; retry in a few seconds.")
+            self.running += 1
+            if self.running == self.limit:
+                self._changed = time.monotonic()
+        try:
+            return await anyio.to_thread.run_sync(fn, *args, limiter=anyio.CapacityLimiter(1))
+        finally:
+            with self._lock:
+                self.running -= 1
+                self._changed = time.monotonic()
+
+    def stalled(self) -> bool:
+        with self._lock:
+            return (self.running >= self.limit
+                    and time.monotonic() - self._changed > self.stall_seconds)
+
+
+POOL_XREF = Pool("cross-reference", 16, 300.0)
+POOL_ENGINE = Pool("catalogue search", 16, 300.0)
+POOL_BOM = Pool("BOM", 4, 1800.0)             # waits up to 600 s for the worker, then up to 600 s
+POOL_LIGHT = Pool("page", 16, 120.0)          # part pages, stored results: no shard, no worker
+POOLS = (POOL_XREF, POOL_ENGINE, POOL_BOM, POOL_LIGHT)
+
+
 @mcp.custom_route("/health", methods=["GET"])
 async def health(_request):
-    """Liveness for the restart check: the engine module is loaded and the catalogue is there.
+    """Liveness for the restart check: the engine module is loaded, the catalogue is there, and no
+    kind of call is stuck (its pool full, with nothing ending for longer than a call may take).
 
     Deliberately cheap — it must answer in milliseconds even while a search is running, and it
     reports no paths, versions or counts.
     """
+    stalled = [pool.kind for pool in POOLS if pool.stalled()]
+    if stalled:
+        return JSONResponse({"ok": False, "stalled": stalled}, status_code=503)
     try:
         ok = bool(kelvin.family_names()) and Path(_data_dir()).is_dir()
     except Exception:                                   # noqa: BLE001 — any failure is "unhealthy"
@@ -569,7 +620,7 @@ async def part_page(request):
         mpn = mpn[:-5]
     manufacturer = request.query_params.get("manufacturer")
     try:
-        key, row, record, others = await anyio.to_thread.run_sync(
+        key, row, record, others = await POOL_LIGHT.run(
             _part_lookup, request.path_params["family"], mpn, manufacturer)
     except ValueError as error:                       # unknown family
         return JSONResponse({"error": str(error)}, status_code=404)
@@ -654,7 +705,7 @@ async def family_index(request):
         return JSONResponse({"error": "page must be an integer"}, status_code=400)
     try:
         key = _family(request.path_params["family"])
-        page = await anyio.to_thread.run_sync(
+        page = await POOL_ENGINE.run(
             _browse, key, {"limit": INDEX_PAGE_SIZE, "offset": (page_no - 1) * INDEX_PAGE_SIZE})
     except ValueError as error:
         return JSONResponse({"error": str(error)}, status_code=404)
@@ -1811,14 +1862,14 @@ def _require_in_schema(tool: str, *names: str) -> None:
     params["required"] = sorted(set(params.get("required") or []) | set(names))
 
 
-def _sync_tool(**options):
+def _sync_tool(pool: Pool, **options):
     """@mcp.tool for a plain (sync) tool body: register it to run in a worker thread.
 
     FastMCP (mcp 1.27) calls a sync tool function directly ON the event loop. A cold shard
     load is 20 s and more, and for all of it the loop served nothing: not other tools, not
     tools/list, and not /health — so prod's health timer (two failures 20 s apart) restarted
     the service mid-call (2026-11-15 20:34 and 20:36). What FastMCP registers here is an async
-    twin that hands the body to a thread; the engine calls release the GIL (src/bindings.cpp),
+    twin that hands the body to a thread of `pool`; the engine calls release the GIL (src/bindings.cpp),
     so the loop keeps answering while the thread works.
 
     The twin carries the body's name, docstring and signature (functools.wraps; FastMCP reads
@@ -1829,7 +1880,7 @@ def _sync_tool(**options):
     def register(fn):
         @functools.wraps(fn)
         async def off_loop(*args, **kwargs):
-            return await anyio.to_thread.run_sync(functools.partial(fn, *args, **kwargs))
+            return await pool.run(functools.partial(fn, *args, **kwargs))
 
         mcp.tool(**options)(off_loop)
         return fn
@@ -1837,6 +1888,7 @@ def _sync_tool(**options):
 
 
 @_sync_tool(
+    POOL_LIGHT,
     annotations=_READ_NOTES,
     title="List catalogue families",
     description=(
@@ -1873,6 +1925,7 @@ def list_families() -> CallToolResult:
 
 
 @_sync_tool(
+    POOL_ENGINE,
     annotations=_READ_NOTES,
     title="Describe a family's query vocabulary",
     description=(
@@ -1936,6 +1989,7 @@ def _recommend_example(family: str, requirements: dict, options: dict) -> str:
 
 
 @_sync_tool(
+    POOL_ENGINE,
     annotations=_READ_NOTES,
     title="Search the parts catalogue",
     description=(
@@ -2149,6 +2203,7 @@ def _partial_rows(key: str, mpn: str, manufacturer: str | None) -> tuple[list[di
 
 
 @_sync_tool(
+    POOL_ENGINE,
     annotations=_READ_NOTES,
     title="Look up one part",
     description=(
@@ -2413,6 +2468,7 @@ def _spec_extras(c: dict) -> str:
 
 
 @_sync_tool(
+    POOL_ENGINE,
     annotations=_READ_NOTES,
     title="Recommend parts for a requirement",
     description=(
@@ -2743,6 +2799,7 @@ def _checked_requirements(family: str, requirements, options, notes: list[str]) 
 
 
 @_sync_tool(
+    POOL_ENGINE,
     annotations=_READ_NOTES,
     title="Distribution of a spec",
     description=(
@@ -2797,6 +2854,7 @@ def spec_distribution(family: str, field: str, filters: dict | None = None,
 
 
 @_sync_tool(
+    POOL_XREF,
     annotations=_READ_NOTES,
     title="Cross-reference a part",
     description=(
@@ -3629,6 +3687,7 @@ JOBS = _Jobs()
 
 
 @_sync_tool(
+    POOL_LIGHT,
     annotations=_BOM_NOTES,
     title="BOM job status",
     description=(
@@ -3653,6 +3712,7 @@ def job_status(job: str) -> CallToolResult:
 
 
 @_sync_tool(
+    POOL_LIGHT,
     annotations=_BOM_NOTES,
     title="BOM job result",
     description=(
@@ -3727,7 +3787,7 @@ async def crossref_bom(bom: str, target_manufacturers: list[str] | None = None,
     # In a thread, never on the event loop: FastMCP runs a plain function ON the loop, so a
     # BOM computed there froze the whole server — tools/list included — for as long as it ran,
     # and every host's health check of Kelvin hung with it.
-    return await anyio.to_thread.run_sync(
+    return await POOL_BOM.run(
         _crossref_bom_call, bom, target_manufacturers, same_type, max_results, top)
 
 
@@ -3945,6 +4005,7 @@ def _crossref_bom_compute(bom, doc, name, targets, same_type, max_results, top, 
 
 
 @_sync_tool(
+    POOL_LIGHT,
     annotations=_BOM_NOTES,
     title="One BOM cross-reference line in full",
     description=(
@@ -4000,6 +4061,7 @@ def crossref_bom_line(crossref: str, ref: str) -> CallToolResult:
 
 
 @_sync_tool(
+    POOL_LIGHT,
     annotations=_BOM_NOTES,
     title="A page of a BOM cross-reference's lines",
     description=(

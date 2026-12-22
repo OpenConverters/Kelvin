@@ -22,7 +22,6 @@ import os
 import threading
 import time
 
-import anyio
 from starlette.responses import JSONResponse
 
 from errors import Reason
@@ -90,8 +89,8 @@ def register(mcp, S) -> None:
         return JSONResponse({"error": {"code": code, "message": message}}, status_code=status,
                             headers=headers)
 
-    async def run(request, route: str, family: str, call):
-        """Rate-limit, run `call` off the event loop, wrap the payload."""
+    async def run(request, route: str, family: str, pool, call):
+        """Rate-limit, run `call` in `pool` (the places its tool uses), wrap the payload."""
         wait = _limited(request)
         if wait is not None:
             return error(429, "rate_limited",
@@ -99,7 +98,7 @@ def register(mcp, S) -> None:
                          {"Retry-After": str(int(wait + 0.999))})
         started = time.monotonic()
         try:
-            result = await anyio.to_thread.run_sync(call)
+            result = await pool.run(call)
         except S.kelvin.InvalidOptions as exc:        # the engine's own verdict on a bad request body
             S._telemetry("api_" + route, family, {"channel": "api", "ok": False}, _PREFIX + "/" + route)
             return error(400, "bad_request", str(exc))
@@ -132,7 +131,7 @@ def register(mcp, S) -> None:
     async def api_part(request):
         q = request.query_params
         fam, mpn = request.path_params["family"], request.path_params["mpn"]
-        return await run(request, "part", fam, lambda: S.part_details(fam, mpn, q.get("manufacturer"), True))
+        return await run(request, "part", fam, S.POOL_ENGINE, lambda: S.part_details(fam, mpn, q.get("manufacturer"), True))
 
     @mcp.custom_route(_PREFIX + "/crossref/{family}/{mpn:path}", methods=["GET"])
     async def api_crossref(request):
@@ -144,7 +143,7 @@ def register(mcp, S) -> None:
             limit = int(q.get("max_results", "12"))
         except ValueError:
             return error(400, "bad_request", "max_results must be an integer")
-        return await run(request, "crossref", fam, lambda: S.cross_reference(fam, mpn, q.get("manufacturer"), targets or None,
+        return await run(request, "crossref", fam, S.POOL_XREF, lambda: S.cross_reference(fam, mpn, q.get("manufacturer"), targets or None,
                                       same_type, limit))
 
     @mcp.custom_route(_PREFIX + "/select/{family}", methods=["POST"])
@@ -160,7 +159,7 @@ def register(mcp, S) -> None:
             limit = int(body.get("max_results", 12))
         except (TypeError, ValueError):
             return error(400, "bad_request", "max_results must be an integer")
-        return await run(request, "select", fam, lambda: S.recommend_parts(fam, body["requirements"], body.get("options"), limit,
+        return await run(request, "select", fam, S.POOL_ENGINE, lambda: S.recommend_parts(fam, body["requirements"], body.get("options"), limit,
                                       False))
 
     @mcp.custom_route(_PREFIX + "/search/{family}", methods=["GET"])
@@ -174,7 +173,7 @@ def register(mcp, S) -> None:
         except ValueError:
             return error(400, "bad_request", "filters and sort must be JSON; limit and offset integers")
         facets = q.get("with_facets", "false").lower() in ("1", "true", "yes")
-        return await run(request, "search", fam, lambda: S.search_parts(fam, filters, sort, limit, offset, facets))
+        return await run(request, "search", fam, S.POOL_ENGINE, lambda: S.search_parts(fam, filters, sort, limit, offset, facets))
 
     @mcp.custom_route(f"{_PREFIX}/quality", methods=["GET"])
     async def api_quality(request):

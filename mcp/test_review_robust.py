@@ -123,3 +123,93 @@ def test_a_worker_that_never_says_ready_is_a_timeout(monkeypatch, tmp_path):
     code = "print('hello')"
     assert reason(S._xref_start) is Reason.WORKER_ERROR
     assert all(p.poll() is not None for p in started)
+
+
+# --- (2) one kind of call cannot stall the others ----------------------------------------------
+
+@pytest.fixture()
+def data_dir(monkeypatch, tmp_path):
+    (tmp_path / "data").mkdir()
+    monkeypatch.setenv("KELVIN_TAS_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("KELVIN_SHARD_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(S, "_DATA_VERSION", None)
+    return tmp_path / "data"
+
+
+@pytest.fixture()
+def client(monkeypatch, data_dir):
+    import api
+    from starlette.testclient import TestClient
+    monkeypatch.setattr(api, "RATE_LIMIT", 0)
+    with TestClient(S.build_app(), base_url="http://127.0.0.1",
+                    raise_server_exceptions=False) as c:
+        yield c
+
+
+def answered(name, **arguments):
+    from mcp.types import CallToolResult
+    return CallToolResult(content=[], structuredContent={"mode": "details", "family": "mosfet"})
+
+
+def test_a_full_kind_refuses_at_once_and_the_others_answer(client, monkeypatch):
+    assert set(S.POOLS) == {S.POOL_XREF, S.POOL_ENGINE, S.POOL_BOM, S.POOL_LIGHT}
+    let_go, codes = threading.Event(), []
+
+    def stuck(*_args):
+        let_go.wait(30)
+        return answered("cross_reference")
+
+    monkeypatch.setattr(S, "cross_reference", stuck)
+    monkeypatch.setattr(S, "part_details", lambda *a: answered("part_details"))
+    callers = [threading.Thread(target=lambda: codes.append(
+        client.get("/api/v1/crossref/mosfet/X").status_code)) for _ in range(S.POOL_XREF.limit)]
+    try:
+        for c in callers:
+            c.start()
+        until = time.monotonic() + 10
+        while S.POOL_XREF.running < S.POOL_XREF.limit and time.monotonic() < until:
+            time.sleep(0.01)
+        t0 = time.monotonic()
+        full = client.get("/api/v1/crossref/mosfet/X")
+        assert full.status_code != 200 and "limit" in full.json()["error"]["message"]
+        assert client.get("/api/v1/part/mosfet/X").status_code == 200
+        assert client.get("/health").status_code == 200            # busy is not stuck
+        assert time.monotonic() - t0 < 5
+        monkeypatch.setattr(S.POOL_XREF, "stall_seconds", 0.0)
+        sick = client.get("/health")
+        assert sick.status_code == 503 and sick.json()["stalled"] == ["cross-reference"]
+    finally:
+        let_go.set()
+        for c in callers:
+            c.join()
+    assert codes == [200] * S.POOL_XREF.limit
+    assert client.get("/health").status_code == 200 and S.POOL_XREF.running == 0
+
+
+def test_a_failed_call_gives_its_place_back():
+    import anyio
+    pool = S.Pool("test", 1, 1.0)
+
+    def fails():
+        raise ValueError("x")
+
+    for _ in range(3):
+        with pytest.raises(ValueError):
+            anyio.run(pool.run, fails)
+    assert pool.running == 0 and anyio.run(pool.run, lambda: 7) == 7
+
+
+def test_the_tools_run_in_their_own_kind(monkeypatch):
+    """Through the MCP dispatch: with the cross-reference places taken, a page tool answers."""
+    import asyncio
+    monkeypatch.setattr(S.POOL_XREF, "running", S.POOL_XREF.limit)
+    S._instrument_calls()
+
+    def call(name, **arguments):
+        return asyncio.run(S.mcp._tool_manager.call_tool(name, arguments))
+
+    from mcp.server.fastmcp.exceptions import ToolError
+    with pytest.raises(ToolError) as caught:
+        call("cross_reference", family="mosfet", mpn="X")
+    assert S.reason_of(caught.value, S.kelvin) is Reason.NOT_READY
+    assert call("list_families")
