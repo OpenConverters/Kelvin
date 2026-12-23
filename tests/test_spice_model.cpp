@@ -69,8 +69,12 @@ TEST_CASE("a catalogue part becomes a tier-2 model that states its tier",
         return std::stod(r.card.substr(at + key.size() + 2));
     };
     const double kp = param("Kp"), rd = param("Rd");
-    const double r_chan = 1.0 / (kp * (vgs - vth));
-    CHECK_THAT(r_chan + rd, WithinRel(rds, 1e-3));
+    // Checked at the datasheet's own test current since 2026-12-23 (owner, ABT #3940), with the
+    // triode equation the card uses: Id = Kp*Vch*(Vov - Vch/2), Vch the channel's share of Vds.
+    const double id = r.used["onResistanceId"].get<double>();
+    REQUIRE(id == 5.0);
+    const double vch = id * (rds - rd);
+    CHECK_THAT(kp * vch * (vgs - vth - 0.5 * vch), WithinRel(id, 1e-3));
 }
 
 TEST_CASE("a record without the fields refuses, and names them",

@@ -33,6 +33,7 @@ json num_at(const json& r, const char* k) { return r.contains(k) ? nz(r[k]) : js
 json base(const json& r) {
     json s;
     s["mpn"] = r.at("mpn");
+    s["manufacturer"] = str_or_null(r, "manufacturer");  // as the web sends it (ABT #3932)
     s["length_m"] = num_at(r, "lengthM");
     s["width_m"] = num_at(r, "widthM");
     s["height_m"] = num_at(r, "heightM");

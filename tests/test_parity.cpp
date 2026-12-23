@@ -133,6 +133,9 @@ TEST_CASE("parity: mosfet", "[parity][mosfet]") {
 // vrrm_min (BZX84C2.4-C3.3 + BZX55C3.3 under 3.525 V; BZX84C3.3-C4.3 + BZX55C3.3/C3.9 under
 // 4.65 V) no longer count. Each delta equals that zener count exactly; the chosen parts and
 // their margins are unchanged.
+// Twelve alternatives counts changed on 2026-12-23 (owner, ABT #3938): a diode stating no Qrr no
+// longer passes a stated qrr_max. Each drop equals the qrr_unstated rejections of that case; the
+// chosen parts and their margins are unchanged.
 TEST_CASE("parity: diode", "[parity][diode]") {
     auto golden = load_json(golden_dir() + "/kelvin_golden_diode.json");
     auto shard = build_diode_shard(fixtures_dir() + "/diodes.ndjson");

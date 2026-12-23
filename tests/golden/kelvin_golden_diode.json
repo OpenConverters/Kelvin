@@ -26,7 +26,7 @@
     "vrrm_min": 200.0
    },
    "expect": {
-    "alternatives": 360,
+    "alternatives": 171,
     "chosen": "C3D10065A",
     "margins": {
      "if_avg_margin": 40.0,
@@ -62,7 +62,7 @@
     "vrrm_min": 3.5250000000000004
    },
    "expect": {
-    "alternatives": 503,
+    "alternatives": 171,
     "chosen": "C3D10065A",
     "margins": {
      "if_avg_margin": 377.35849056603774,
@@ -98,7 +98,7 @@
     "vrrm_min": 600.0
    },
    "expect": {
-    "alternatives": 184,
+    "alternatives": 139,
     "chosen": "C3D10065A",
     "margins": {
      "if_avg_margin": 2.0,
@@ -134,7 +134,7 @@
     "vrrm_min": 4.65
    },
    "expect": {
-    "alternatives": 505,
+    "alternatives": 171,
     "chosen": "C3D10065A",
     "margins": {
      "if_avg_margin": 500.0,
@@ -170,7 +170,7 @@
     "vrrm_min": 300.0
    },
    "expect": {
-    "alternatives": 253,
+    "alternatives": 180,
     "chosen": "C3D10065A",
     "margins": {
      "if_avg_margin": 2.5,
@@ -206,7 +206,7 @@
     "vrrm_min": 600.0
    },
    "expect": {
-    "alternatives": 128,
+    "alternatives": 97,
     "chosen": "C3D10065A",
     "margins": {
      "if_avg_margin": 1.0,
@@ -242,7 +242,7 @@
     "vrrm_min": 200.0
    },
    "expect": {
-    "alternatives": 361,
+    "alternatives": 219,
     "chosen": "C3D10065A",
     "margins": {
      "if_avg_margin": 5.0,
@@ -278,7 +278,7 @@
     "vrrm_min": 325.0
    },
    "expect": {
-    "alternatives": 222,
+    "alternatives": 149,
     "chosen": "C3D10065A",
     "margins": {
      "if_avg_margin": 2.5,
@@ -314,7 +314,7 @@
     "vrrm_min": 100.0
    },
    "expect": {
-    "alternatives": 396,
+    "alternatives": 171,
     "chosen": "C3D10065A",
     "margins": {
      "if_avg_margin": 10.0,
@@ -350,7 +350,7 @@
     "vrrm_min": 50.0
    },
    "expect": {
-    "alternatives": 502,
+    "alternatives": 276,
     "chosen": "C3D10065A",
     "margins": {
      "if_avg_margin": 6.666666666666667,
@@ -386,7 +386,7 @@
     "vrrm_min": 25.0
    },
    "expect": {
-    "alternatives": 604,
+    "alternatives": 306,
     "chosen": "C3D10065A",
     "margins": {
      "if_avg_margin": 20.0,
@@ -422,7 +422,7 @@
     "vrrm_min": 600.0
    },
    "expect": {
-    "alternatives": 217,
+    "alternatives": 156,
     "chosen": "C3D10065A",
     "margins": {
      "if_avg_margin": 4.0,

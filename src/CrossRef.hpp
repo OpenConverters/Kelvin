@@ -11956,6 +11956,16 @@ inline PrimaryRatingTier primary_rating_tier(const std::string& category, const 
     return tier;
 }
 
+// The place of a grade in the list, best first. An unknown grade is a bug here, never "last".
+inline int grade_rank(const std::string& grade) {
+    if (grade == "drop_in") return 0;
+    if (grade == "minor_review") return 1;
+    if (grade == "major_review") return 2;
+    if (grade == "redesign") return 3;
+    if (grade == "no_substitute") return 4;
+    throw std::logic_error("cross_reference: no list position for grade '" + grade + "'");
+}
+
 inline json cross_reference(const std::string& category, const json& original,
                             const json& candidates, const Options& opt = {}) {
     if (!known_category(category))
@@ -11966,7 +11976,8 @@ inline json cross_reference(const std::string& category, const json& original,
     for (const auto& c : candidates) scored.push_back(score_candidate(category, original, c, opt));
     // Order: viable candidates before rejects, then exact-value candidates before
     // different-value alternatives (resistors and off-nominal zeners, "value_differs"),
-    // then penalty. The
+    // then the grade, then penalty (owner 2026-12-23: grade first, then score; a minor_review
+    // part with a lower penalty was listed above a drop_in one). The
     // value tier is a sort key, not a penalty, so no combination of other penalties
     // can lift a different-value part above an exact-value one.
     std::stable_sort(scored.begin(), scored.end(), [](const json& a, const json& b) {
@@ -11975,6 +11986,9 @@ inline json cross_reference(const std::string& category, const json& original,
         if (ra != rb) return rb;
         const bool va = a.value("value_differs", false), vb = b.value("value_differs", false);
         if (va != vb) return vb;
+        const int ga = grade_rank(a.at("grade").get_ref<const std::string&>()),
+                  gb = grade_rank(b.at("grade").get_ref<const std::string&>());
+        if (ga != gb) return ga < gb;
         return a.value("penalty", 1e18) < b.value("penalty", 1e18);
     });
     // Within one grade (owner 2026-12-03, ABT #1945): three tiers (primary_rating_tier) — every

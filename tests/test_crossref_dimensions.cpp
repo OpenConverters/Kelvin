@@ -238,16 +238,18 @@ TEST_CASE("SMD and leaded are mutually incompatible", "[crossref][dims]") {
 
 // ── MPN decoding ─────────────────────────────────────────────────────────────
 
+// The maker is given since 2026-12-23 (owner): a series counts only under its own maker (ABT #3932,
+// #3933), so every MPN below carries the one it belongs to.
 TEST_CASE("automotive grade is read from vendor MPN conventions", "[crossref][decode]") {
-    CHECK(is_automotive_grade("GCM188R71H104KA57D"));   // Murata automotive
-    CHECK(is_automotive_grade("CGA4J2X7R1H104K125AA")); // TDK automotive
-    CHECK(is_automotive_grade("C0805X7R1H104K-AUTO"));
-    CHECK_FALSE(is_automotive_grade("GRM188R71H104KA93D"));  // GRM = commercial
+    CHECK(is_automotive_grade("GCM188R71H104KA57D", "Murata", "capacitor"));   // Murata automotive
+    CHECK(is_automotive_grade("CGA4J2X7R1H104K125AA", "TDK", "capacitor")); // TDK automotive
+    CHECK(is_automotive_grade("C0805X7R1H104K-AUTO", "KEMET", "capacitor"));
+    CHECK_FALSE(is_automotive_grade("GRM188R71H104KA93D", "Murata", "capacitor"));  // GRM = commercial
     CHECK_FALSE(is_automotive_grade(""));
 }
 
 TEST_CASE("capacitor rated voltage decodes from the MPN", "[crossref][decode]") {
-    auto d = decode_cap_mpn("GRM188R71H104KA93D");  // 1H = 50 V
+    auto d = decode_cap_mpn("GRM188R71H104KA93D", "Murata");  // 1H = 50 V
     REQUIRE(d.voltage.has_value());
     CHECK_THAT(*d.voltage, WithinRel(50.0, 1e-9));
 
@@ -325,9 +327,9 @@ TEST_CASE("a fitting part outranks an oversize one", "[crossref][rank][dims]") {
 
 TEST_CASE("an automotive original is not silently replaced by a commercial part",
           "[crossref][rank][decode]") {
-    json original = {{"mpn", "GCM188R71H104KA57D"}, {"value_si", 1e-7}, {"voltage", 50.0}};
+    json original = {{"mpn", "GCM188R71H104KA57D"}, {"manufacturer", "Murata"}, {"value_si", 1e-7}, {"voltage", 50.0}};
     json cands = json::array({
-        {{"mpn", "GRM188R71H104KA93D"}, {"lifecycle_status", nullptr}, {"value_si", 1e-7}, {"voltage", 50.0}}});
+        {{"mpn", "GRM188R71H104KA93D"}, {"manufacturer", "Murata"}, {"lifecycle_status", nullptr}, {"value_si", 1e-7}, {"voltage", 50.0}}});
     auto r = cross_reference("capacitor", original, cands, Options{});
     CHECK(r["candidates"][0]["status"] == "partial");
 }
@@ -494,10 +496,10 @@ TEST_CASE("caller identity travels in `_key`, leaving `mpn` decodable", "[crossr
     // It must be echoed back UNCHANGED, and must not displace `mpn` — the AEC-Q
     // and rated-voltage gates decode `mpn`, and a composite key decodes to
     // nothing, silently disabling both gates.
-    json original = {{"mpn", "GCM188R71H104KA57D"}, {"_key", "Murata|GCM188R71H104KA57D"},
+    json original = {{"mpn", "GCM188R71H104KA57D"}, {"manufacturer", "Murata"}, {"_key", "Murata|GCM188R71H104KA57D"},
                      {"value_si", 1e-7}, {"voltage", 50.0}};
     json cands = json::array({
-        {{"mpn", "GRM188R71H104KA93D"}, {"lifecycle_status", nullptr}, {"_key", "Murata|GRM188R71H104KA93D"},
+        {{"mpn", "GRM188R71H104KA93D"}, {"manufacturer", "Murata"}, {"lifecycle_status", nullptr}, {"_key", "Murata|GRM188R71H104KA93D"},
          {"value_si", 1e-7}, {"voltage", 50.0}}});
     auto r = cross_reference("capacitor", original, cands, Options{});
     const json& c = r["candidates"][0];

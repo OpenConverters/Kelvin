@@ -256,15 +256,18 @@ TEST_CASE("unstated IGBT Vce(sat) and resistor power rating are NaN, never 0",
                               {{"includeEnvelope", false}, {"tiebreaker", "lowest_vce_sat"}});
     // The unstated Vce(sat) sorts LAST, not first as the 0 it used to hold.
     CHECK(mpns(r) == std::vector<std::string>{"IRGP35B60PD", "FP50R12KT4"});
-    // A Vce(sat) ceiling stays vacuous for it (the BJT / varistor ceiling rule) and its
-    // headroom is null, never a number.
-    const json rc = eng.select("igbt", {{"ratedCollectorEmitterVoltage", 600.0},
-                                        {"ratedCollectorCurrent", 30.0},
-                                        {"maximumSaturationVoltage", 1.9}},
-                               {{"includeEnvelope", false}});
-    CHECK(mpns(rc) == std::vector<std::string>{"FP50R12KT4"});
-    CHECK(rej_of(rc, "vce_sat_high") == 1);
-    CHECK(cand(rc, "FP50R12KT4").at("margins").at("vce_sat_headroom").is_null());
+    // A Vce(sat) ceiling rejects it: what is not stated cannot pass a limit (ABT #3938, owner
+    // 2026-12-23; it used to pass). The other part states 2.0 V, so nothing is left at 1.9 V.
+    try {
+        eng.select("igbt", {{"ratedCollectorEmitterVoltage", 600.0},
+                            {"ratedCollectorCurrent", 30.0},
+                            {"maximumSaturationVoltage", 1.9}},
+                   {{"includeEnvelope", false}});
+        FAIL("expected NoCandidates");
+    } catch (const NoCandidates& e) {
+        CHECK(e.rejections.at("vce_sat_high") == 1);
+        CHECK(e.rejections.at("vce_sat_unstated") == 1);
+    }
     const json bi = eng.browse("igbt", json{{"limit", 10}});
     for (const auto& row : bi.at("rows"))
         if (row.at("mpn") == "FP50R12KT4") CHECK(row.at("vce_sat").is_null());
