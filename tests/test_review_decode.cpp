@@ -115,14 +115,15 @@ TEST_CASE("ABT #3932: a denied qualification is not read as the qualification",
     CHECK(stated_qualification("") == SQ::Unstated);
 }
 
-TEST_CASE("ABT #3932: Bourns AC2218SQ-23NG against an identical part is not a commercial "
-          "stand-in for an automotive one",
+TEST_CASE("ABT #3932: another maker's 23 nH coil is not a commercial stand-in for an automotive "
+          "Bourns AC2218SQ-23NG",
           "[review-3932][crossref][magnetic]") {
     const json rows =
         rows_by_mpn(kelvin::build_magnetic_shard(fixture("review_3932_magnetics.ndjson")));
     const json original = magnetic_spec(rows.at("AC2218SQ-23NG"));
-    const json c = only_candidate("magnetic", original, original);
+    const json c = only_candidate("magnetic", original, magnetic_spec(rows.at("0908SQ-23NGLC")));
     INFO(c.dump(1));
+    REQUIRE(c.at("status") != "no_substitute");  // or the grade is never compared
     CHECK(verdict_of(c, "automotive_grade") == "");
 }
 
