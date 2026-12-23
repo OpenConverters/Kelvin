@@ -484,6 +484,9 @@ struct MosfetRow : RowBase {
     // reverseRecoveryTime (s), as the record states them (2,022 / 1,616 of 14,354 records). 0 is
     // a STATED value (GaN HEMTs print Qrr = 0: no minority-carrier diode), so absence is NaN,
     // never 0. Shard format v27 (lead 2026-12-08: a new row field does not bump the version).
+    // trr: since SAS 1573f57 (Alf ruling 218) a dimensionWithTolerance, resolved with
+    // PEAS::resolve_dimensional_values preferring the printed MAXIMUM (maximum -> nominal ->
+    // minimum; proposal Q4: the filter and the cross-reference compare limits).
     double qrr = kNaN(), trr = kNaN();
     std::string technology;   // Si / SiC / GaN (part.technology)
     // part.subType: nChannel / pChannel (or powerBlock, or "" when the record names none).
@@ -524,7 +527,8 @@ struct DiodeRow : RowBase {
     // lowest_qrr tiebreaker sorts LAST instead of rewarding as the best part in the
     // catalogue (the treatment vf_typ above already gets). A STATED 0 is kept as 0: on a
     // Schottky/SiC there is no minority charge to recover, which is a measurement, not a
-    // gap.
+    // gap. trr is a dimensionWithTolerance since SAS 1573f57 (Alf ruling 218), resolved like
+    // MosfetRow::trr: the printed maximum when stated, else the nominal.
     double qrr = kNaN(), trr = kNaN();
     // V — the two ends of electrical.breakdownVoltage, and the +/- grade they define
     // (a FRACTION, as ResistorRow::tolerance is). For a zener the WINDOW is the part:

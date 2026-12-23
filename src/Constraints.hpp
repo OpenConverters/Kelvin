@@ -256,6 +256,8 @@ struct DiodeConstraints {
     // SAS designRequirements.maximumReverseRecoveryTime (s): the row's stated trr must be <= it.
     // A stated 0 (Schottky / SiC) is a value; a record stating none is trr_unstated. SAS states
     // no trr test conditions, so two values compare as stated. Absent = no limit (ABT #3693).
+    // The row's trr is the record's printed maximum when it states one, else its nominal
+    // (DiodeRow::trr; Alf ruling 218, proposal Q4).
     std::optional<double> trr_max;
     bool exclude_discontinued = true;
     std::optional<DiodeLossOperatingPoint> loss_op;  // LowestOperatingPointLoss's point

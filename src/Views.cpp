@@ -394,6 +394,32 @@ std::optional<double> resolve_field(const json& o, const char* key,
 
 bool pos(const std::optional<double>& x) { return x.has_value() && *x > 0.0; }
 
+// SAS switching / recovery times (Alf ruling 218, 2026-12-23; SAS 1573f57): mosfet / diode
+// electrical.reverseRecoveryTime is a PEAS dimensionWithTolerance — {"nominal": t} for a typical
+// figure, {"maximum": t} for a limit the sheet prints alone. get_num read the old bare number and
+// returns nullopt for an object, so every migrated t_rr would have silently vanished from the row.
+//
+// Resolved with the canonical PEAS resolver, preferring the MAXIMUM (proposal Q4): the row's t_rr
+// feeds the maximumReverseRecoveryTime filter and the cross-reference's lower-is-better compare,
+// which are limits, so a printed maximum is the figure they compare; a nominal-only record reads
+// its nominal (the resolver's MAXIMUM chain: maximum -> nominal -> minimum). A bare number still
+// reads (the resolver passes it through), as the test fixtures written before the migration state
+// it; the migrated catalogue holds none. Absent / null is unstated (nullopt). A value the resolver
+// cannot read (an object with no bound, a string) THROWS naming the part: SAS forbids it, and a
+// silent nullopt is exactly the vanishing t_rr this replaces.
+std::optional<double> read_time_limit(const json& elec, const char* key, const std::string& who) {
+    const json* v = obj_get(elec, key);
+    if (!v) return std::nullopt;
+    if (!(v->is_object() || (v->is_number() && !v->is_boolean())))
+        throw std::runtime_error(who + ": electrical." + key +
+                                 " is neither a number nor a dimensionWithTolerance");
+    try {
+        return PEAS::resolve_dimensional_values(*v, PEAS::DimensionalValues::MAXIMUM);
+    } catch (const std::exception& e) {
+        throw std::runtime_error(who + ": electrical." + key + ": " + e.what());
+    }
+}
+
 // TAS stores a P-channel MOSFET's or a PNP transistor's ratings signed as the datasheet
 // prints them (V_DS = -30 V, I_D = -5 A); older rows carry the bare magnitude. The selector
 // compares magnitudes, so a negative rating is read as its magnitude when the part says it
@@ -1120,7 +1146,7 @@ std::optional<MosfetRow> extract_mosfet(const json& env) {
     // Body-diode reverse recovery (ABT #3133): a stated 0 is kept (GaN), a negative is not a
     // figure; absent stays NaN.
     if (auto v = get_num(*elec, "reverseRecoveryCharge"); v && *v >= 0.0) r.qrr = *v;
-    if (auto v = get_num(*elec, "reverseRecoveryTime"); v && *v >= 0.0) r.trr = *v;
+    if (auto v = read_time_limit(*elec, "reverseRecoveryTime", r.mpn); v && *v >= 0.0) r.trr = *v;
     if (auto v = rating_magnitude(get_num(*elec, "totalGateChargeVgs"), p_channel); pos(v))
         r.qg_vgs = *v;
     // The Coss(Vds), Rds(on)(Tj) and gate-charge curves the loss terms read are the row's
@@ -1349,7 +1375,7 @@ std::optional<DiodeRow> extract_diode(const json& env) {
     // including a zero, and let only silence be silence. A negative is unreadable, not a
     // value, and stays absent.
     auto qrr_o = get_num(*elec, "reverseRecoveryCharge");
-    auto trr_o = get_num(*elec, "reverseRecoveryTime");
+    auto trr_o = read_time_limit(*elec, "reverseRecoveryTime", *mpn);
 
     DiodeRow r;
     r.mpn = *mpn;
