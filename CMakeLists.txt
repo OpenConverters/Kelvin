@@ -229,6 +229,7 @@ if (KELVIN_BUILD_TESTS AND NOT EMSCRIPTEN AND KELVIN_TOP)
         tests/test_qarlos_3736_rated_far.cpp
         tests/test_qarlos_w5a.cpp
         tests/test_qarlos_3761_isat_basis.cpp
+        tests/test_qarlos_4064_isolation_class.cpp
         tests/test_review_index.cpp
         tests/test_review_exact.cpp
         tests/test_review_engine.cpp

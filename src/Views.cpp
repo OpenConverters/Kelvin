@@ -3530,6 +3530,18 @@ std::optional<AnalogRow> extract_analog(const json& env) {
             set_if_pos(r.isolation_duration_s, resolve_field(*iso, "withstandVoltageDuration"));
             // Common-mode transient immunity (ABT #3171), V/s.
             set_if_pos(r.cmti, resolve_field(*iso, "cmti"));
+            // The insulation class (ABT #4064), the schema's enum. Absent or null stays
+            // Unstated; any other value is a data error, never a guess.
+            if (const json* cls = obj_get(*iso, "isolationType"); cls && !cls->is_null()) {
+                const auto stated = cls->is_string()
+                                        ? isolation_class_from(cls->get<std::string>())
+                                        : std::nullopt;
+                if (!stated)
+                    throw std::invalid_argument(
+                        r.mpn + ": electrical.isolation.isolationType " + cls->dump() +
+                        " is not one of functional / basic / supplementary / double / reinforced");
+                r.isolation_class = *stated;
+            }
         }
         const json* supply = obj_get(*elec, "supply");
         if (supply) {

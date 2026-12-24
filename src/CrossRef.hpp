@@ -503,6 +503,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "integrated_isolated_power")
             return {"electrical.integratedIsolatedPower"};                             // #3169
         if (name == "cmti") return {"electrical.isolation"};                           // #3171
+        if (name == "isolation_class") return {"electrical.isolation"};                // #4064
         if (name == "output_current") return {"electrical.outputCurrent"};             // #3731
         if (name == "on_resistance") return {"electrical.onResistance"};
         if (name == "architecture") return {"electrical.architecture"};
@@ -3105,6 +3106,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // noted, demoted and capped at minor_review (analog_primary_axis below). Timing is not
     // touched by this rule.
     bool analog_primary_one_sided = false;
+    bool isolation_class_lower = false;      // ABT #4064: established FAIL, cap major_review
+    bool isolation_class_one_sided = false;  // ABT #4064: primary, cap minor_review
     // The supply range among them (ABT #3347): the direction is then unproven too, see
     // out["direction"].
     bool analog_supply_unverified = false;
@@ -7502,6 +7505,60 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             notes.push_back(std::string(b) + " — confirm it from the datasheet");
         }
     }
+    // The insulation class (Alf 2026-12-24, ABT #4064: ISOW7741DFMR, reinforced, took ISOW7741BDFMR,
+    // basic, as a drop-in with no word). A safety certification level, on every analog subtype
+    // that states one:
+    //   * both state a class and the substitute's is lower (functional < basic < supplementary <
+    //     double = reinforced): FAIL, demoted, the fail penalty, a note naming both, and the grade
+    //     capped at major_review (isolation_class_lower);
+    //   * stated by one record only: UNVERIFIED with a note, demoted, capped at minor_review, the
+    //     direction 'unknown' if it read 'upgrade' / 'equivalent' (isolation_class_one_sided);
+    //   * the same protection or higher: PASS; neither: no row. No class is ever assumed.
+    if (cat == "analog") {
+        auto cls = [](const json& j) -> IsolationClass {
+            const auto it = j.find("isolation_class");
+            if (it == j.end() || it->is_null()) return IsolationClass::Unstated;
+            const auto c = it->is_string() ? isolation_class_from(it->get<std::string>())
+                                           : std::nullopt;
+            if (!c)
+                throw std::invalid_argument("cross_reference: '" + str(j, "mpn") +
+                                            "' isolation_class " + it->dump() +
+                                            " is not functional / basic / supplementary / double "
+                                            "/ reinforced or null");
+            return *c;
+        };
+        const IsolationClass o_c = cls(original), s_c = cls(cand);
+        const bool o_st = o_c != IsolationClass::Unstated, s_st = s_c != IsolationClass::Unstated;
+        if (o_st && s_st) {
+            const int o_l = isolation_class_level(o_c), s_l = isolation_class_level(s_c);
+            if (s_l < o_l) {
+                params.push_back({{"name", "isolation_class"}, {"verdict", FAIL}});
+                demote();
+                penalty += opt.gate_weight * kVerdictFailPenalty;
+                ++worse;
+                isolation_class_lower = true;
+                notes.push_back(std::string("lower insulation class: the original's barrier is "
+                                            "certified as ") +
+                                isolation_class_name(o_c) + " insulation, the substitute's as " +
+                                isolation_class_name(s_c) +
+                                " — not a substitute where the design relies on the original's "
+                                "class for safety");
+            } else {
+                params.push_back({{"name", "isolation_class"}, {"verdict", PASS}});
+                if (s_l > o_l) ++better;
+            }
+        } else if (o_st || s_st) {
+            params.push_back({{"name", "isolation_class"}, {"verdict", UNVERIFIED}});
+            demote();
+            isolation_class_one_sided = true;
+            notes.push_back(std::string("insulation class stated by one record only: the ") +
+                            (o_st ? "original's" : "substitute's") + " barrier is certified as " +
+                            isolation_class_name(o_st ? o_c : s_c) + " insulation; the " +
+                            (o_st ? "substitute's" : "original's") +
+                            " record states no class — confirm it from the datasheet before "
+                            "relying on the barrier for safety");
+        }
+    }
     // ── analog supply window (owner 2026-12-05, ABT #2963) ────────────────────
     // LT1125 (8-44 V) took OPA4397 / OPA4392 / OPA4328 (1.7-5.5 V) at major_review: the table's
     // supply rows only band each end. A substitute that does not cover the original's window
@@ -11736,6 +11793,12 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     //     only (magnetic_application_one_sided)               primary    note, demoted, cap
     //                                                                    minor_review, direction
     //                                                                    'unknown'
+    //   analog insulation class, the substitute's lower
+    //     (Alf 2026-12-24, ABT #4064; isolation_class_lower)  established FAIL, cap major_review
+    //   analog insulation class stated by one record only
+    //     (isolation_class_one_sided)                         primary    note, demoted, cap
+    //                                                                    minor_review, direction
+    //                                                                    'unknown'
     // Identity rows of a connector, the land, and the ratings in the owner's list are
     // primary; every other axis is secondary.
     // * primary, but never had a one-sided cap: "primary axes keep their caps" keeps what
@@ -11770,12 +11833,16 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                     ac_rating_unverified || varistor_surge_waveform_unstated ||
                                     cand_inferred_only ||
                                     // Application stated by one record only (ABT #3649).
-                                    magnetic_application_one_sided;
+                                    magnetic_application_one_sided ||
+                                    // Insulation class stated by one record only (ABT #4064).
+                                    isolation_class_one_sided;
     out["grade"] = grade_for(status, tier, any_warn, any_fail, primary_unverified,
                              missing_required_data || connector_identity_gaps_major ||
                                  timebase_tech_major || bead_impedance_far ||
                                  // Two stated, different applications (ABT #3649).
                                  magnetic_application_differs ||
+                                 // A lower insulation class (ABT #4064).
+                                 isolation_class_lower ||
                                  // A bare die against an unstated package (ABT #3763).
                                  bare_die_unstated,
                              hfit);
@@ -11844,6 +11911,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                             // An application stated by one record only (ABT
                                             // #3649): not shown to be the same class of magnetic.
                                             magnetic_application_one_sided ||
+                                            // An insulation class stated by one record only
+                                            // (ABT #4064): not shown to be level or ahead.
+                                            isolation_class_one_sided ||
                                             // A supply range on one record only (ABT #3347): a
                                             // part that may not run on the rail is not shown to
                                             // be level or ahead (HMC674LC3C for TL391B-Q1).

@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -977,6 +978,56 @@ inline const char* magnetic_application_name(MagneticApplication a) {
     throw std::logic_error("magnetic_application_name: the application is not stated");
 }
 
+// v33 (Alf 2026-12-24, ABT #4064): the insulation class an isolation barrier is certified to,
+// PEAS isolationRating.isolationType (utils.json#/$defs/isolationClass). Unstated is its own
+// value, never read as a class. The numeric order is the protection order used to compare two
+// stated classes, except that Double and Reinforced give the same protection
+// (isolation_class_level). A string other than the schema's five is a data error (the extractor
+// throws), never mapped to one of them.
+enum class IsolationClass : uint32_t {
+    Unstated = 0,
+    Functional = 1,
+    Basic = 2,
+    Supplementary = 3,
+    Double = 4,
+    Reinforced = 5,
+};
+inline constexpr uint32_t kIsolationClassMax = static_cast<uint32_t>(IsolationClass::Reinforced);
+
+// The schema's enum string for a stated class; throws for Unstated (there is no string).
+inline const char* isolation_class_name(IsolationClass c) {
+    switch (c) {
+        case IsolationClass::Functional: return "functional";
+        case IsolationClass::Basic: return "basic";
+        case IsolationClass::Supplementary: return "supplementary";
+        case IsolationClass::Double: return "double";
+        case IsolationClass::Reinforced: return "reinforced";
+        case IsolationClass::Unstated: break;
+    }
+    throw std::logic_error("isolation_class_name: the isolation class is not stated");
+}
+
+// The class a schema enum string names; nullopt for any other string (the caller throws).
+inline std::optional<IsolationClass> isolation_class_from(const std::string& s) {
+    for (uint32_t i = 1; i <= kIsolationClassMax; ++i)
+        if (s == isolation_class_name(static_cast<IsolationClass>(i)))
+            return static_cast<IsolationClass>(i);
+    return std::nullopt;
+}
+
+// functional < basic < supplementary < double = reinforced; throws for Unstated.
+inline int isolation_class_level(IsolationClass c) {
+    switch (c) {
+        case IsolationClass::Functional: return 1;
+        case IsolationClass::Basic: return 2;
+        case IsolationClass::Supplementary: return 3;
+        case IsolationClass::Double:
+        case IsolationClass::Reinforced: return 4;
+        case IsolationClass::Unstated: break;
+    }
+    throw std::logic_error("isolation_class_level: the isolation class is not stated");
+}
+
 // A catalogue magnetic (inductor / transformer / coupled-inductor / choke / chip-bead). Every
 // electrical datum is nullable (NaN when the datasheet omits it) — that is deliberate: the
 // magnetic selector RANKS on what is present rather than gating on it, so a part with a null
@@ -1236,6 +1287,10 @@ struct AnalogRow : RowBase {
     // electrical.outputCurrent, A). Stated by 1,456 of the 3,624 op-amp records (TAS 3734165);
     // NaN when unstated.
     double output_current = kNaN();
+    // v33 (Alf 2026-12-24, ABT #4064): the stated insulation class (electrical.isolation
+    // .isolationType), on every analog subtype that states one: 213 digital isolators and 113
+    // isolated converters, amplifiers and current sensors (TAS 2bf5301).
+    IsolationClass isolation_class = IsolationClass::Unstated;
     bool is_production = false;
 };
 

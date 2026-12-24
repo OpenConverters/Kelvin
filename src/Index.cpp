@@ -282,6 +282,9 @@ constexpr char kCurveMagic[8] = {'K', 'E', 'L', 'V', 'C', 'R', 'V', '\1'};
 // (ResistorRow.max_overload_voltage; RAS electrical.maxOverloadVoltage; ABT #3737). v32 keeps
 // its meaning above (capacitor dissipation factor). v32 shards are live, so every one must be
 // rebuilt and every engine redeployed together.
+// v33 also carries an analog part's stated insulation class (AnalogRow.isolation_class, the
+// IsolationClass enum as u32; PEAS isolationRating.isolationType; Alf 2026-12-24, ABT #4064), in
+// the same unreleased v33 revision.
 constexpr uint32_t kFormatVersion = 33;
 
 // Identity of the code that produces rows, so a cached shard can be recognised as
@@ -834,6 +837,16 @@ void row_io(Ar& ar, AnalogRow& r) {
     ar.dbl(r.isolated_power_vout_max);  // v29 (ABT #3169)
     ar.dbl(r.cmti);                  // v29 (ABT #3171: electrical.isolation.cmti)
     ar.dbl(r.output_current);        // v33 (ABT #3731: electrical.outputCurrent)
+    {  // v33 (ABT #4064: electrical.isolation.isolationType, IsolationClass as u32)
+        uint32_t cls = static_cast<uint32_t>(r.isolation_class);
+        ar.u32(cls);
+        if constexpr (!Ar::writing) {
+            if (cls > kIsolationClassMax)
+                throw ShardError(ShardFault::BadValue,
+                                 "kelvin: corrupt shard (isolation class out of range)");
+            r.isolation_class = static_cast<IsolationClass>(cls);
+        }
+    }
     ar.boolean(r.is_production);
 }
 

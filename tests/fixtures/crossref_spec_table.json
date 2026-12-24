@@ -438,6 +438,7 @@
       {"key":"isolated_power_current","row":"isolated_power_current","kind":"positive"},
       {"key":"isolated_power_vout_max","row":"isolated_power_vout_max","kind":"positive"},
       {"key":"isolated_power_vout_min","row":"isolated_power_vout_min","kind":"positive"},
+      {"key":"isolation_class","row":"isolation_class","kind":"orNull"},
       {"key":"isolation_duration_s","row":"isolation_duration_s","kind":"positive"},
       {"key":"isolation_voltage_V","row":"isolation_voltage_rms","kind":"positive"},
       {"key":"lead_pitch_m","row":"leadPitchM","kind":"positive"},

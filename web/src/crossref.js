@@ -720,7 +720,10 @@ export const XREF = [
       // v27 (ABT #3171): a digital isolator's CMTI (V/s); a lower one WARNs (rule R1).
       cmti: nz(r.cmti),
       // ABT #3731: an op-amp's rated output current (A); a lower one WARNs (rule R1).
-      output_current: nz(r.output_current) }),
+      output_current: nz(r.output_current),
+      // v33 (Alf 2026-12-24, ABT #4064): the stated insulation class ('functional' / 'basic' /
+      // 'supplementary' / 'double' / 'reinforced'), null when unstated. A lower one FAILs.
+      isolation_class: r.isolation_class ?? null }),
     // For an ADC original the architecture is a hard key too, so an ADC that does not state it
     // is not a verified original (the FAE honesty rule); for a switch or a multiplexer the
     // configuration is. Other subtypes compare neither.
@@ -770,6 +773,7 @@ export const XREF = [
       { key: 'sfdr_db', label: 'SFDR', row: 'sfdr', unit: 'dB' },
       { key: 'output_enable', label: 'OE', row: 'output_enable', str: true },
       { key: 'cmti', label: 'CMTI', row: 'cmti', unit: 'V/s' },
+      { key: 'isolation_class', label: 'insulation', row: 'isolation_class', str: true },
       { key: 'output_current', label: 'Iout', row: 'output_current', unit: 'A' },
     ],
   },

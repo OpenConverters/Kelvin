@@ -491,6 +491,13 @@ json field_names() {
 // ---- per-family row fields that are not scalars (not filterable, not sortable) -----------------
 // Emitted with the row so the cross-reference can read them without a second fetch.
 inline void scalar_extra_json(const RowBase&, json&) {}
+// An analog part's stated insulation class (v33, ABT #4064) as the schema's enum string, null when
+// the record states none. Emitted for the cross-reference, not a filter field.
+inline void scalar_extra_json(const AnalogRow& r, json& o) {
+    o["isolation_class"] = r.isolation_class == IsolationClass::Unstated
+                               ? json(nullptr)
+                               : json(isolation_class_name(r.isolation_class));
+}
 // A resistor's stated derating curve (v18) as two parallel arrays, or null when the record
 // states none — never an empty curve, which would read as "derates to nothing".
 inline void scalar_extra_json(const ResistorRow& r, json& o) {
