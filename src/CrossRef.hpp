@@ -443,7 +443,8 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "input_reverse_voltage_max") return {"electrical.inputReverseVoltageMax"};
         if (name == "package_power_dissipation") return {"packagePowerDissipation"};  // #3652
         if (name == "hfe_max") return {"electrical.dcCurrentGain"};
-        if (name == "power_dissipation") return {"electrical.powerDissipation"};
+        if (name == "power_dissipation")
+            return {"electrical.powerDissipation", "electrical.powerDissipationBasis"};  // #3739
         if (name == "vce_sat" || name == "vce_sat_basis") return {"electrical.saturationVoltage"};
         if (name == "tj_max") return {"thermal.junctionTemperatureMax"};
         if (name == "polarity") return {"part.subType"};
@@ -4385,6 +4386,28 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // A capacitor's rated endurance on the rated (upper category) temperature (ABT #2676).
     const bool endurance_basis_unverified =
         cat == "capacitor" && basis_differs("endurance_h", "temp_max_C");
+    // A BJT's power rating on the thermal condition it is stated at (Alf 2026-12-21 and 2026-12-25,
+    // ABT #3739: MJE722, 1.25 W in free air, took KSD1692YS, 15 W with the case held, as a pass).
+    // Two ratings are compared only when both records state the SAME basis; different bases, or
+    // one not stated by either record, leave the row UNVERIFIED with a note naming both ratings
+    // (below), no penalty, no demotion and no cap. 'board' and 'ambient' are different bases.
+    // Unlike basis_differs above, two unstated bases are NOT read as a common one. A spec without
+    // the key is a basis not stated.
+    auto power_basis = [](const json& j) -> PowerBasis {
+        const auto it = j.find("power_dissipation_basis");
+        if (it == j.end() || it->is_null()) return PowerBasis::Unstated;
+        const auto b = it->is_string() ? power_basis_from(it->get<std::string>()) : std::nullopt;
+        if (!b)
+            throw std::invalid_argument("cross_reference: '" + str(j, "mpn") +
+                                        "' power_dissipation_basis " + it->dump() +
+                                        " is not case / ambient / board or null");
+        return *b;
+    };
+    const PowerBasis o_power_basis = cat == "bjt" ? power_basis(original) : PowerBasis::Unstated;
+    const PowerBasis s_power_basis = cat == "bjt" ? power_basis(cand) : PowerBasis::Unstated;
+    const bool bjt_power_basis_unverified =
+        cat == "bjt" && num(original, "power_dissipation") && num(cand, "power_dissipation") &&
+        (o_power_basis == PowerBasis::Unstated || o_power_basis != s_power_basis);
     // The original states a rated endurance and the substitute's record does not: no demotion
     // and no cap, but 'upgrade' / 'equivalent' would claim a life comparison that was never
     // made, so the direction reads 'unknown' (owner 2026-11-30, KEMET PEH536SCG3680M3).
@@ -4499,6 +4522,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                 (spec.key == "vce_sat" && vce_sat_basis_unverified) ||
                                 (spec.key == "hfe_min" && hfe_basis_unverified) ||
                                 (spec.key == "hfe_max" && hfe_basis_unverified) ||
+                                (cat == "bjt" && spec.key == "power_dissipation" &&
+                                 bjt_power_basis_unverified) ||
                                 (cat == "analog" && spec.key == "snr_db" &&
                                  snr_basis_unverified) ||
                                 (cat == "capacitor" && spec.key == "endurance_h" &&
@@ -5776,9 +5801,16 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // #3294): whether the substitute carries the heat is not known, so 'upgrade' and
     // 'equivalent' read 'unknown', as for direction_blind. No cap.
     // The package total of a dual likewise (ABT #3652).
+    // Two ratings not on a common stated basis likewise (ABT #3739), with one limit: the SAME
+    // figure at no stated basis on either record leaves the direction alone. That is a part
+    // against its own copy, which the fuzz invariant holds to 'equivalent'.
     const bool bjt_power_unweighed =
         cat == "bjt" &&
-        ((num(original, "power_dissipation") && !num(cand, "power_dissipation")) ||
+        ((bjt_power_basis_unverified &&
+          !(o_power_basis == s_power_basis &&
+            same_stated_value(*num(original, "power_dissipation"),
+                              *num(cand, "power_dissipation")))) ||
+         (num(original, "power_dissipation") && !num(cand, "power_dissipation")) ||
          (num(original, "package_power_dissipation") && !num(cand, "package_power_dissipation")));
     bool analog_speed_unweighed = false;
     // The original's gain-bandwidth product is not on the substitute's record (ABT #3432:
@@ -7059,6 +7091,21 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                 notes.push_back(std::string(b) +
                                 " — re-verify the junction temperature and the heatsinking at "
                                 "the original's operating point");
+            } else if (bjt_power_basis_unverified) {
+                // Both stated, not on one stated basis (ABT #3739).
+                auto at = [](PowerBasis p) {
+                    return p == PowerBasis::Unstated
+                               ? std::string("basis not stated")
+                               : "basis: " + std::string(power_basis_name(p));
+                };
+                char b[240];
+                std::snprintf(b, sizeof b,
+                              "power dissipation ratings not on a common stated basis: the "
+                              "substitute's %g W (%s) against the original's %g W (%s)",
+                              *s_p, at(s_power_basis).c_str(), *o_p, at(o_power_basis).c_str());
+                notes.push_back(std::string(b) +
+                                " — a rating with the case held at a temperature is far above one "
+                                "in free air or on a board; confirm both from the datasheets");
             } else if (v == UNVERIFIED && o_p && !s_p) {
                 char b[160];
                 std::snprintf(b, sizeof b,

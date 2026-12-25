@@ -502,7 +502,7 @@ inline void scalar_extra_json(const AnalogRow& r, json& o) {
                                : json(isolation_class_name(r.isolation_class));
 }
 // The basis a BJT's power rating is stated at (v34, ABT #3739) as the schema's enum string, null
-// when the record states none. Not a filter field, and not compared yet.
+// when the record states none. Not a filter field.
 inline void scalar_extra_json(const BjtRow& r, json& o) {
     o["power_dissipation_basis"] = r.power_dissipation_basis == PowerBasis::Unstated
                                        ? json(nullptr)

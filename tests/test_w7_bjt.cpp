@@ -80,6 +80,7 @@ json bjt_spec(const json& r) {
     s["input_voltage_max"] = num_at(r, "input_voltage_max");                  // v34 (ABT #4026)
     s["input_reverse_voltage_max"] = num_at(r, "input_reverse_voltage_max");  // v34 (ABT #4026)
     s["package_power_dissipation"] = num_at(r, "package_power_dissipation");  // v34 (ABT #3652)
+    s["power_dissipation_basis"] = raw(r, "power_dissipation_basis");         // v34 (ABT #3739)
     s["die_configuration"] = str_or_null(r, "die_configuration");
     s["internal_connection"] = str_or_null(r, "internal_connection");
     return s;
@@ -363,8 +364,8 @@ TEST_CASE("ABT #4028: a gain without a stated minimum gives no minimum hFE",
     CHECK(row->hfe_max == 220.0);
 }
 
-// ── ABT #3739: the basis of a power rating, carried only ────────────────────────────────────
-// Extraction and storage; no verdict reads it yet. The old row has no such field.
+// ── ABT #3739: the basis of a power rating, carried ────────────────────────────────────
+// Extraction and storage; the verdict cases are further down. The old row has no such field.
 TEST_CASE("ABT #3739: the BJT row carries the stated power rating basis, through the shard",
           "[w7-3739][bjt][index]") {
     const char* const file = "w7_3739_bjt_power_basis.ndjson";
@@ -414,4 +415,76 @@ TEST_CASE("ABT #4027: the Darlington note does not call a dual package a single 
     CHECK(verdict_of(c, "darlington") == "fail");
     CHECK(has_note(c, "the original is not a Darlington; the substitute is a Darlington transistor"));
     CHECK_FALSE(has_note(c, "single transistor"));
+}
+
+// ── ABT #3739: two power ratings are compared only on the same stated basis ─────────────────
+// MJE722 (1.25 W, ambient) took KSD1692YS (15 W, case) as a pass with no note. The first two
+// cases fail on the old code, which compared the figures whatever their bases; the third pins the
+// comparison that stays. The copies differ from their original in the named fields only.
+namespace {
+const char* const k3739 = "w7_3739_bjt_power_basis.ndjson";
+json against_copy(const json& o, const json& power, const json& basis) {
+    json s = o;
+    s["mpn"] = "COPY";
+    s["power_dissipation"] = power;
+    s["power_dissipation_basis"] = basis;
+    return kelvin::crossref::cross_reference("bjt", o, json::array({s})).at("candidates").at(0);
+}
+}  // namespace
+
+TEST_CASE("ABT #3739: power ratings on different bases are unverified and both named",
+          "[w7-3739][crossref][bjt][power]") {
+    const json r = bjt_rows(k3739, 5);
+    const json c = rank_one(r, "MJE722", "KSD1692YS");
+    INFO(c.dump(1));
+    CHECK(verdict_of(c, "power_dissipation") == "unverified");
+    CHECK(has_note(c, "the substitute's 15 W (basis: case) against the original's 1.25 W "
+                      "(basis: ambient)"));
+    CHECK(c.at("direction") != "upgrade");
+    CHECK(c.at("direction") != "equivalent");
+
+    // 'board' and 'ambient' are different bases too; one basis not stated is no common basis.
+    const json o = bjt_spec(r.at("MJE722"));
+    for (const json& basis : {json("board"), json(nullptr)}) {
+        for (const double watts : {0.6, 1.25, 15.0}) {
+            const json d = against_copy(o, watts, basis);
+            INFO(d.dump(1));
+            CHECK(verdict_of(d, "power_dissipation") == "unverified");
+            CHECK(has_note(d, "not on a common stated basis"));
+            CHECK(d.at("direction") == "unknown");
+        }
+    }
+}
+
+TEST_CASE("ABT #3739: power ratings at no stated basis are unverified",
+          "[w7-3739][crossref][bjt][power]") {
+    const json o = bjt_spec(bjt_rows(k3739, 5).at("BC847BL3"));  // 0.25 W, no basis
+    for (const double watts : {0.1, 0.5}) {
+        const json d = against_copy(o, watts, nullptr);
+        INFO(d.dump(1));
+        CHECK(verdict_of(d, "power_dissipation") == "unverified");
+        CHECK(has_note(d, "against the original's 0.25 W (basis not stated)"));
+        CHECK(d.at("direction") == "unknown");
+    }
+    // The same figure, neither basis stated: unverified as well, but the direction is left alone
+    // (the self-copy invariant of the fuzz pass).
+    const json same = against_copy(o, 0.25, nullptr);
+    INFO(same.dump(1));
+    CHECK(verdict_of(same, "power_dissipation") == "unverified");
+    CHECK(same.at("direction") == "equivalent");
+}
+
+TEST_CASE("ABT #3739: power ratings on the same stated basis are compared as before",
+          "[w7-3739][crossref][bjt][power]") {
+    const json o = bjt_spec(bjt_rows(k3739, 5).at("MJE722"));  // 1.25 W, ambient
+    const json low = against_copy(o, 0.6, "ambient");
+    INFO(low.dump(1));
+    CHECK(verdict_of(low, "power_dissipation") == "fail");
+    CHECK(has_note(low, "lower power dissipation rating: 0.6 W against the original's 1.25 W"));
+    const json same = against_copy(o, 1.25, "ambient");
+    INFO(same.dump(1));
+    CHECK(verdict_of(same, "power_dissipation") == "pass");
+    CHECK_FALSE(has_note(same, "common stated basis"));
+    CHECK(same.at("direction") == "equivalent");
+    CHECK_THROWS_AS(against_copy(o, 1.25, "Case"), std::invalid_argument);
 }

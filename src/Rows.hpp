@@ -967,8 +967,8 @@ struct BjtRow : RowBase {
     // power_dissipation above stays the per-transistor rating. NaN when unstated; never derived
     // from the per-transistor figure. 247 of the 249 identical duals state it (TAS 179d9a8).
     double package_power_dissipation = kNaN();
-    // v34 (ABT #3739): the basis power_dissipation is stated at. Carried, not compared yet: the
-    // verdict on two different bases waits for Alf's ruling.
+    // v34 (ABT #3739): the basis power_dissipation is stated at. Two ratings are compared only on
+    // the same stated basis (CrossRef.hpp).
     PowerBasis power_dissipation_basis = PowerBasis::Unstated;
     bool no_thermal() const { return !present(tj_max); }
 };

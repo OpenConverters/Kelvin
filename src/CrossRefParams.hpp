@@ -1159,6 +1159,7 @@ inline const std::vector<ParamSpec>& params_for(const std::string& category) {
         {"polarity", D::ExactMatch, 0.0, std::nullopt, false, false, nullptr},
         {"hfe_min", D::Higher, 0.7, std::nullopt, false, false, nullptr},
         {"transition_frequency", D::Higher, 0.7, std::nullopt, false, false, nullptr},
+        // Compared only when both records state the same power basis (ABT #3739, CrossRef.hpp).
         {"power_dissipation", D::Higher, 0.9, std::nullopt, false, false, nullptr},
         {"vce_sat", D::Lower, 1.2, std::nullopt, false, false, nullptr},
         {"tj_max", D::Higher, 0.0, 0.0, false, false, nullptr},

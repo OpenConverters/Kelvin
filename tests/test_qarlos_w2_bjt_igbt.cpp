@@ -311,11 +311,12 @@ TEST_CASE("ABT #3294: a BJT power dissipation stated by one record only is noted
     CHECK(verdict_of(s, "power_dissipation") == "unverified");
     CHECK(has_note(s, "power dissipation rating stated by the substitute only (250 W)"));
 
-    // Both stated, the substitute lower: the note names both.
+    // Both stated, neither record with its basis: unverified, the note names both (ABT #3739).
     const json w = rank_bjt(rows, "BD437G", "ZXTN26070CV");
     INFO(w.dump(1));
-    CHECK(verdict_of(w, "power_dissipation") == "fail");
-    CHECK(has_note(w, "lower power dissipation rating: 0.6 W against the original's 36 W"));
+    CHECK(verdict_of(w, "power_dissipation") == "unverified");
+    CHECK(has_note(w, "the substitute's 0.6 W (basis not stated) against the original's 36 W "
+                      "(basis not stated)"));
 }
 
 // ABT #3285: electrical.shortCircuitTime was read by nothing, so a substitute was never checked for

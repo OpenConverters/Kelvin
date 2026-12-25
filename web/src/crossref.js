@@ -829,6 +829,9 @@ export const XREF = [
       input_reverse_voltage_max: nz(r.input_reverse_voltage_max),
       // v34 (ABT #3652): a dual's total package power, W; null when unstated.
       package_power_dissipation: nz(r.package_power_dissipation),
+      // v34 (ABT #3739): the basis power_dissipation is stated at ('case' / 'ambient' / 'board');
+      // null when unstated. The ranker compares two ratings only on the same stated basis.
+      power_dissipation_basis: r.power_dissipation_basis ?? null,
       // v29 (Alf 2026-12-09): dual / its internal connection as stated (a dual is read from its
       // identical dies); graded as identities like the MOSFET's. null when unstated.
       die_configuration: r.die_configuration || null,
