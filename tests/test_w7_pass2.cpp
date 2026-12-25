@@ -1,0 +1,112 @@
+// Wave 7, second pass of the capacitor / resistor tickets (Qarlos rounds 52 and 53). Every pair is
+// two REAL records copied verbatim from TAS 179d9a8 into tests/fixtures/w7_pass2_*.ndjson, taken
+// through a shard written and read back, browsed, projected by the spec table and ranked, as the
+// web does. An in-test variant of a record says so. "Before" values were read off the v33 engine
+// (8d97fd2) on these same records.
+#include <fstream>
+#include <map>
+#include <stdexcept>
+#include <string>
+
+#include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+
+#include "Browse.hpp"
+#include "CrossRef.hpp"
+#include "Index.hpp"
+#include "TempDir.hpp"
+#include "Views.hpp"
+
+using namespace kelvin::crossref;
+using nlohmann::json;
+
+namespace {
+std::string fixture(const std::string& f) {
+    return std::string(KELVIN_TEST_DIR) + "/fixtures/" + f;
+}
+
+// Browse row -> ranker spec, by tests/fixtures/crossref_spec_table.json (what crossref.js sends).
+json spec_of(const std::string& model, const json& row) {
+    static const json table = [] {
+        std::ifstream in(fixture("crossref_spec_table.json"));
+        return json::parse(in);
+    }();
+    json s = json::object();
+    for (const auto& f : table.at("models").at(model).at("fields")) {
+        const std::string key = f.at("key"), kind = f.at("kind");
+        const auto it = row.find(f.at("row").get<std::string>());
+        const json v = it == row.end() ? json(nullptr) : *it;
+        const bool positive = v.is_number() && v.get<double>() > 0;
+        if (kind == "positive") s[key] = positive ? v : json(nullptr);
+        else if (kind == "scaledPositive")
+            s[key] = positive ? json(v.get<double>() * f.at("scale").get<double>()) : json(nullptr);
+        else if (kind == "orNull") s[key] = v;
+        else if (kind == "verbatim") { if (it != row.end()) s[key] = v; }
+        else if (kind == "orEmpty") s[key] = v.is_null() ? json("") : v;
+        else if (kind == "truthyOrNull") s[key] = v == json("") ? json(nullptr) : v;
+        else if (kind == "isTrue") s[key] = v == json(true);
+        else if (kind == "arrayOrEmpty") s[key] = v.is_array() ? v : json::array();
+        else throw std::runtime_error("spec_of: kind " + kind + " of " + key + " is not handled");
+    }
+    return s;
+}
+
+// mpn -> ranker spec, for one fixture through a shard written to disk and read back.
+std::map<std::string, json> specs(const std::string& model) {
+    const kelvin_test::TempDir dir;
+    const std::string out = dir.file("w7_pass2.kidx");
+    const std::string in = fixture("w7_pass2_" + model + "s.ndjson");
+    json rows;
+    if (model == "capacitor") {
+        kelvin::write_shard(out, kelvin::build_capacitor_shard(in));
+        rows = kelvin::browse::browse_rows(kelvin::read_capacitor_shard(out),
+                                           json{{"limit", 100}, {"curves", true}});
+    } else if (model == "resistor") {
+        kelvin::write_shard(out, kelvin::build_resistor_shard(in));
+        rows = kelvin::browse::browse_rows(kelvin::read_resistor_shard(out), json{{"limit", 100}});
+    } else {
+        throw std::runtime_error("specs: no fixture for " + model);
+    }
+    std::map<std::string, json> m;
+    for (const auto& r : rows.at("rows")) m[r.at("mpn")] = spec_of(model, r);
+    return m;
+}
+
+json rank_one(const std::string& cat, const json& o, const json& s) {
+    const json r = cross_reference(cat, o, json::array({s}));
+    REQUIRE(r.at("candidates").size() == 1);
+    return r.at("candidates").at(0);
+}
+std::string verdict_of(const json& c, const std::string& name) {
+    for (const auto& p : c.at("params"))
+        if (p.at("name") == name) return p.at("verdict");
+    return "";  // no such row
+}
+bool has_note(const json& c, const std::string& needle) {
+    if (!c.contains("notes")) return false;
+    for (const auto& n : c.at("notes"))
+        if (n.get<std::string>().find(needle) != std::string::npos) return true;
+    return false;
+}
+}  // namespace
+
+// Before: RE, RMCF and RC were recommended / drop_in with no sulfur_resistance row, and CR-A-AS
+// itself failed the row as a substitute for YAGEO's anti-sulfurated AF.
+TEST_CASE("Bourns CR-A-AS is an anti-sulfur series", "[w7-pass2][abt4169]") {
+    const auto r = specs("resistor");
+    const json &cras = r.at("CR0402AFX-6800GAS"), &af = r.at("AF0402FR-07680RL");
+    REQUIRE(cras.at("family") == "CR-A-AS");
+    const json declared = rank_one("resistor", cras, af);
+    CHECK(verdict_of(declared, "sulfur_resistance") == "pass");
+    CHECK(declared.at("grade") == "drop_in");
+    for (const char* plain : {"RE0402FRE07680RL", "RMCF0402FT6800", "RC0402FR-13680RL"}) {
+        CAPTURE(plain);
+        const json c = rank_one("resistor", cras, r.at(plain));
+        CHECK(verdict_of(c, "sulfur_resistance") == "fail");
+        CHECK(c.at("grade") == "major_review");
+        CHECK(c.at("penalty").get<double>() > declared.at("penalty").get<double>());
+    }
+    CHECK(verdict_of(rank_one("resistor", af, cras), "sulfur_resistance") == "pass");
+    // The other Bourns "CR" chips are not named for it.
+    CHECK_FALSE(kelvin::crossref::sulfur_resistant_by_design("CR-A", "CR0402AFX-6800GLF"));
+}

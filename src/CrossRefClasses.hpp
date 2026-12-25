@@ -702,6 +702,10 @@ inline bool sulfur_resistant_by_design(const std::string& family, const std::str
     // PYU-AF_51, PYU-AH_51, PYU-AS, PYU-RP_51).
     for (const char* code : {"aa", "af", "ah", "as", "rp"})
         if (named_series(f, m, code)) return true;
+    // Bourns CR-A-AS, "Sulfur-Resistant, AEC-Q200 Compliant Chip Resistors", tested to
+    // ASTM B-809 (cr-a-as.pdf, ABT #4169). The series name is the handle: 75 records, all
+    // of them Bourns, and its part numbers share the "CR" of the ordinary chips.
+    if (f == "cr-a-as") return true;
     // Würth WRIS-RSKS, "Thick Film - AntiSulfur General Purpose", sulfur
     // resistance tested to ASTM-B-809. Its part numbers are bare order codes, so
     // the family string is the only handle there is.
