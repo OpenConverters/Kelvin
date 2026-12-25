@@ -749,6 +749,20 @@ inline std::optional<double> curve_current_at_drop(const BiasCurve& c, double dr
     }
     return std::nullopt;  // not reached inside the measured range
 }
+// A curve that ENDS above the drop criterion: its last measured current, a LOWER BOUND of its
+// current at that drop (Alf 2026-12-24, ABT #4040). nullopt when the criterion is reached or the
+// curve is undecidable there (a sample at or below the threshold, currents not strictly
+// ascending): curve_current_at_drop returns nothing for both, and only the first proves
+// anything. Nothing is extrapolated.
+inline std::optional<double> curve_current_at_least(const BiasCurve& c, double drop_pct) {
+    const double threshold = 1.0 - drop_pct / 100.0;
+    if (c.current.size() < 2) return std::nullopt;
+    for (size_t k = 0; k < c.current.size(); ++k) {
+        if (!(c.ratio[k] > threshold)) return std::nullopt;
+        if (k > 0 && !(c.current[k] > c.current[k - 1])) return std::nullopt;
+    }
+    return c.current.back();
+}
 // The Isat a record STATES at exactly `drop_pct` % inductance drop — a saturation table it
 // states, not one read off its own curve — at room temperature or at none. nullopt when it
 // states none there.
@@ -787,7 +801,38 @@ struct CurveCriterion {
     double drop_pct;
     std::optional<double> orig_at, sub_at;
     const char* verdict;
+    // orig_at is the last measured point of a curve that ends before the drop, a lower bound
+    // (curve_current_at_least). Set only on a row it FAILs.
+    bool orig_at_least = false;
 };
+// The original's curve ends before this row's criterion and the substitute's current there is
+// below margin x its last measured current: a shortfall whatever the original does beyond its
+// curve (Alf 2026-12-24, ABT #4040). Never a pass: at or above it the row stays UNVERIFIED.
+inline void prove_shortfall_past_curve_end(CurveCriterion& row, const BiasCurve& orig_curve,
+                                           double margin) {
+    if (row.orig_at || !row.sub_at) return;
+    const auto bound = curve_current_at_least(orig_curve, row.drop_pct);
+    if (!bound || *row.sub_at >= margin * *bound) return;
+    row.orig_at = bound;
+    row.orig_at_least = true;
+    row.verdict = FAIL;
+}
+// "30 % drop 2.8 A vs at least 3.31 A; ..." (substitute vs original), for the notes.
+inline std::string curve_readings(const std::vector<CurveCriterion>& rows) {
+    std::string list;
+    bool bounded = false;
+    for (const auto& row : rows) {
+        char buf[48];
+        std::snprintf(buf, sizeof buf, "%g %% drop ", row.drop_pct);
+        list += (list.empty() ? "" : "; ") + std::string(buf) + amps_or_unreached(row.sub_at) +
+                " vs " + (row.orig_at_least ? "at least " : "") + amps_or_unreached(row.orig_at);
+        bounded = bounded || row.orig_at_least;
+    }
+    if (bounded)
+        list += "; 'at least' is the last measured point of the original's curve, which ends "
+                "before that drop";
+    return list;
+}
 struct CurveCompare {
     bool applies = false;
     bool stated_criterion = false;  // read at the original's stated criterion(s)
@@ -857,6 +902,7 @@ inline CurveCompare compare_curves(const nlohmann::json& orig, const nlohmann::j
                            UNVERIFIED};
         if (row.orig_at && row.sub_at)
             row.verdict = *row.sub_at >= margin * *row.orig_at ? PASS : FAIL;
+        prove_shortfall_past_curve_end(row, *oc, margin);
         if (rank(row.verdict) > rank(out.verdict)) out.verdict = row.verdict;
         if (row.orig_at && row.sub_at) {
             const double ratio = *row.sub_at / *row.orig_at;
@@ -953,9 +999,11 @@ inline OneCurveCompare compare_one_curve(const nlohmann::json& orig, const nlohm
         CurveCriterion row{d, std::nullopt, std::nullopt, UNVERIFIED};
         row.orig_at = oc ? read : std::optional<double>(c);
         row.sub_at = sc ? read : std::optional<double>(c);
+        if (oc) prove_shortfall_past_curve_end(row, curve, margin);
         if (row.orig_at && row.sub_at) {
             any_read = true;
-            row.verdict = *row.sub_at >= margin * *row.orig_at ? PASS : FAIL;
+            if (!row.orig_at_least)
+                row.verdict = *row.sub_at >= margin * *row.orig_at ? PASS : FAIL;
             const double ratio = *row.sub_at / *row.orig_at;
             if (!out.decisive || ratio < worst_ratio) {
                 out.decisive = out.rows.size();
@@ -970,26 +1018,27 @@ inline OneCurveCompare compare_one_curve(const nlohmann::json& orig, const nlohm
 }
 // The note naming the reading (used for a pass, a warn and a rejection alike).
 inline std::string one_curve_note(const OneCurveCompare& one) {
-    std::string list;
-    for (const auto& row : one.rows) {
-        auto amps = [](const std::optional<double>& a) {
-            char b[32];
-            if (!a) return std::string("not reached");
-            std::snprintf(b, sizeof b, "%.3g A", *a);
-            return std::string(b);
-        };
-        char buf[48];
-        std::snprintf(buf, sizeof buf, "%g %% drop ", row.drop_pct);
-        list += (list.empty() ? "" : "; ") + std::string(buf) + amps(row.sub_at) + " vs " +
-                amps(row.orig_at);
-    }
     return std::string("saturation compared at the ") +
            (one.curve_on_substitute ? "original's" : "substitute's") +
            " stated criterion on the " +
            (one.curve_on_substitute ? "substitute's" : "original's") +
-           " L(I) curve (substitute vs original: " + list +
+           " L(I) curve (substitute vs original: " + curve_readings(one.rows) +
            ") — the curve is read at room temperature against a figure stated at room "
            "temperature or at none, never extrapolated";
+}
+// The same for two curves (compare_curves).
+inline std::string two_curve_note(const CurveCompare& two) {
+    return std::string("saturation compared on both L(I) curves at ") +
+           (two.stated_criterion ? "the original's stated criterion"
+                                 : "10, 20 and 30 % inductance drop") +
+           " (substitute vs original: " + curve_readings(two.rows) +
+           ") — a drop outside a curve's measured range is not extrapolated and reads unverified";
+}
+// The decisive reading rests on the original's last measured point (ABT #4040).
+template <class Compare>
+inline bool decided_past_curve_end(const Compare& c) {
+    return c.applies && std::any_of(c.rows.begin(), c.rows.end(),
+                                    [](const CurveCriterion& r) { return r.orig_at_least; });
 }
 }  // namespace isat
 

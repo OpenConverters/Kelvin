@@ -5546,6 +5546,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                 if (const auto one = isat::compare_one_curve(original, cand, spec.tol_factor);
                     one.applies)
                     notes.push_back(isat::one_curve_note(one));
+            // So does one resting on the end of the original's curve against the substitute's.
+            if (hard_gate && isat::decided_past_curve_end(isat_curves))
+                notes.push_back(isat::two_curve_note(isat_curves));
             if (hard_gate)
                 return reject(spec.dir == Dir::ExactMatch
                                   ? "an identity parameter differs from the original"
@@ -5603,25 +5606,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             if (curves.applies) {
                 // Owner 2026-11-13, Z5: the two L(I) curves decided (compare_saturation_current).
                 // Direction from the worst criterion read on both; none read -> blind.
-                char buf[96];
-                std::string list;
-                for (const auto& row : curves.rows) {
-                    auto amps = [](const std::optional<double>& a) {
-                        char b[32];
-                        if (!a) return std::string("not reached");
-                        std::snprintf(b, sizeof b, "%.3g A", *a);
-                        return std::string(b);
-                    };
-                    std::snprintf(buf, sizeof buf, "%g %% drop ", row.drop_pct);
-                    list += (list.empty() ? "" : "; ") + std::string(buf) + amps(row.sub_at) +
-                            " vs " + amps(row.orig_at);
-                }
-                notes.push_back(std::string("saturation compared on both L(I) curves at ") +
-                                (curves.stated_criterion ? "the original's stated criterion"
-                                                         : "10, 20 and 30 % inductance drop") +
-                                " (substitute vs original: " + list +
-                                ") — a drop outside a curve's measured range is not "
-                                "extrapolated and reads unverified");
+                notes.push_back(isat::two_curve_note(curves));
                 if (curves.decisive && verdict != UNVERIFIED) {
                     od = curves.rows[*curves.decisive].orig_at;
                     sd = curves.rows[*curves.decisive].sub_at;
@@ -5689,12 +5674,16 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                             "substitute saturates below the original's rated current — it "
                             "cannot carry the current the original is rated for without "
                             "losing inductance");
-        if (numeric && is_hard_param(cat, spec.key) && !o && s && !isat_vs_rating) {
+        // Weighed against the end of the original's curve, and behind (ABT #4040): not blind.
+        const bool isat_past_end = isat::decided_past_curve_end(isat_curves) ||
+                                   isat::decided_past_curve_end(isat_one);
+        if (numeric && is_hard_param(cat, spec.key) && !o && s && !isat_vs_rating &&
+            !isat_past_end) {
             direction_blind = true;
             blind_axes.push_back(param_label(spec.key));
         }
         if (numeric && is_primary_rating(cat, spec.key) && !detail::jnum(original, spec.key) &&
-            detail::jnum(cand, spec.key)) {
+            detail::jnum(cand, spec.key) && !isat_past_end) {
             // Capacitor ripple current (decision 2026-12-22, ABT #3890): this cap and the
             // both-unknown cap use ONE table (both_unknown_cap_applies), so for one original
             // either every candidate is capped or none is. Y2 capped a film / MLCC substitute
