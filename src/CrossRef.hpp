@@ -12087,6 +12087,19 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                                     "maximum, and the substitute's stated maximum is " +
                                     mm(*s_hmax) + " mm (nominal " + mm(*s_h) + " mm)");
             }
+            // The mirror (ABT #4165): the SUBSTITUTE's stated height is its maximum and the
+            // original states a nominal and a maximum. GRM0225C1E2R2WA03 (0.22 mm maximum only)
+            // read 10 % taller than MLAST042SCG2R2AWNA01 (0.20 mm nominal, 0.22 mm maximum).
+            const auto o_h = num(original, "height_m");
+            if (o_hmax && s_hmax && o_h && same(*s_dims->height, *s_hmax) &&
+                same(*o_dims->height, *o_h) && *o_hmax > *o_h && !same(*o_hmax, *o_h)) {
+                o_dims->height = *o_hmax;
+                if (*s_hmax > *o_hmax && !same(*s_hmax, *o_hmax))
+                    notes.push_back("height compared maximum against maximum: the substitute's "
+                                    "stated height " + mm(*s_hmax) + " mm is its stated "
+                                    "maximum, and the original's stated maximum is " +
+                                    mm(*o_hmax) + " mm (nominal " + mm(*o_h) + " mm)");
+            }
         }
         // ABT #4039: an FFC/FPC connector's matedHeight is its height above the board with the
         // cable in (TAS 179d9a8: 1,138 records, one figure each, none with a mechanical.height;
@@ -12159,9 +12172,17 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
             (!o_dims || !o_dims->height) && !out.contains("height_fit")) {
             out["height_fit"] = "unknown";
             params.push_back({{"name", "height"}, {"verdict", UNVERIFIED}});
+            // The space needed is the stated maximum, not the nominal (ABT #4165: 0.85 mm quoted
+            // for GQM2195G2E3R6BB12D, which is up to 1.0 mm tall).
+            const auto s_h = num(cand, "height_m"), s_hmax = num(cand, "height_max");
+            const bool has_max = s_h && s_hmax && *s_hmax > *s_h &&
+                                 !same_stated_value(*s_hmax, *s_h) &&
+                                 same_stated_value(*s_dims->height, *s_h);
             notes.push_back("the original's record states no height (the substitute is " +
-                            mm(*s_dims->height) +
-                            " mm tall), so vertical clearance could not be verified; check it "
+                            (has_max ? "up to " + mm(*s_hmax) + " mm tall, " + mm(*s_h) +
+                                           " mm nominal"
+                                     : mm(*s_dims->height) + " mm tall") +
+                            "), so vertical clearance could not be verified; check it "
                             "against the space on the board");
         }
         if (hfit != HeightFit::Unknown) {

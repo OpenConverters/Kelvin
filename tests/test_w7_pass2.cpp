@@ -134,3 +134,36 @@ TEST_CASE("one chip code drawn a few percent larger is one land on ceramic capac
     o["technology"] = s["technology"] = "film-polyester";
     CHECK(verdict_of(rank_one("capacitor", o, s), "footprint") == "warn");
 }
+
+// Before: "taller than the original: 0.2 -> 0.22 mm (+10 %)", height WARN, penalty 3.0 and
+// minor_review, although both maxima are 0.22 mm.
+TEST_CASE("a height stated only as a maximum is compared with the original's maximum",
+          "[w7-pass2][abt4165]") {
+    const auto r = specs("capacitor");
+    const json &o = r.at("MLAST042SCG2R2AWNA01"), &s = r.at("GRM0225C1E2R2WA03");
+    REQUIRE(o.at("height_m").get<double>() < o.at("height_max").get<double>());
+    REQUIRE(s.at("height_m") == s.at("height_max"));
+    const json c = rank_one("capacitor", o, s);
+    CHECK(verdict_of(c, "height") == "pass");
+    CHECK_FALSE(has_note(c, "taller than the original"));
+    CHECK(c.at("grade") == "drop_in");
+    CHECK(c.at("penalty").get<double>() < 0.01);
+    CHECK(verdict_of(rank_one("capacitor", s, o), "height") == "pass");
+
+    // A higher maximum still warns, and says what was compared (in-test variant).
+    json taller = s;
+    taller["height_m"] = taller["height_max"] = 0.00025;
+    const json t = rank_one("capacitor", o, taller);
+    CHECK(verdict_of(t, "height") == "warn");
+    CHECK(has_note(t, "the original's stated maximum is 0.22 mm (nominal 0.2 mm)"));
+}
+
+// Before: "the substitute is 0.85 mm tall".
+TEST_CASE("the unknown-clearance note quotes the substitute's maximum height",
+          "[w7-pass2][abt4165]") {
+    const auto r = specs("capacitor");
+    const json c = rank_one("capacitor", r.at("VJ0805D3R6CXCAJ"), r.at("GQM2195G2E3R6BB12D"));
+    CHECK(verdict_of(c, "height") == "unverified");
+    CHECK(has_note(c, "the substitute is up to 1 mm tall, 0.85 mm nominal"));
+    CHECK(c.at("grade") == "drop_in");
+}
