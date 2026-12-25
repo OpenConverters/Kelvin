@@ -291,7 +291,12 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
     }
     if (cat == "mosfet") {
         if (name == "vds") return {"electrical.drainSourceVoltage"};
-        if (name == "id") return {"electrical.continuousDrainCurrent"};
+        if (name == "id") {
+            // A part with no continuous rating is judged on its pulsed one (ABT #4127).
+            if (!num(row, "id"))
+                return {"electrical.continuousDrainCurrent", "electrical.pulsedDrainCurrent"};
+            return {"electrical.continuousDrainCurrent"};
+        }
         if (name == "rds_on") return {"electrical.onResistance"};
         // The measured curves (owner curve rule 2026-11-14), each read from its own curve.
         if (name == "ciss_vs_vds") return {"curves.cissVsVds"};
@@ -583,6 +588,36 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         return {};
     }
     return {};
+}
+
+// Whether a comparison drawn from `row` rests on a field only retracted provenance states.
+inline bool rests_on_retracted(const std::string& cat, const std::string& name, const json& row) {
+    const auto it = row.find("retracted_fields");
+    if (it == row.end() || !it->is_array() || it->empty()) return false;
+    const auto fields = comparison_source_fields(cat, name, row);
+    for (const json& f : *it)
+        if (f.is_string() &&
+            std::find(fields.begin(), fields.end(), f.get<std::string>()) != fields.end())
+            return true;
+    return false;
+}
+// A rating the row leaves unstated because its only source is retracted (Views.cpp
+// unstate_retracted_ratings) is on record, so a note may not say the record states none (ABT
+// #4125: VS-HFA08TA60C-M3, 600 V). Returns "of 600 V is withdrawn: its only source is retracted
+// (<reason>)", the figure only where the row carries it (<key>_withdrawn), or "" when nothing was
+// withdrawn.
+inline std::string withdrawn_rating_text(const std::string& cat, const std::string& key,
+                                         const json& row) {
+    if (num(row, key.c_str()) || !rests_on_retracted(cat, key, row)) return "";
+    std::string t;
+    if (const auto v = num(row, (key + "_withdrawn").c_str())) {
+        char b[48];
+        std::snprintf(b, sizeof b, "of %g V ", *v);
+        t = b;
+    }
+    const std::string why = str(row, "retraction_reason");
+    return t + "is withdrawn: its only source is retracted" +
+           (why.empty() ? std::string() : " (" + why + ")");
 }
 
 // ── Critical ratings ─────────────────────────────────────────────────────────
@@ -2232,8 +2267,15 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
     // Primary ratings the ORIGINAL does not state and the substitute does (owner 2026-11-13,
     // Y2; is_primary_rating): each candidate is capped at minor_review with a note.
     std::vector<std::string> orig_unstated_primary;
+    std::vector<std::string> orig_withdrawn_primary;  // ABT #4125: "<rating> of 600 V is withdrawn..."
     auto orig_unstated = [&](const std::string& key) {
         const std::string l = primary_rating_label(key);
+        if (const std::string w = withdrawn_rating_text(cat, key, original); !w.empty()) {
+            if (std::find(orig_withdrawn_primary.begin(), orig_withdrawn_primary.end(),
+                          l + " " + w) == orig_withdrawn_primary.end())
+                orig_withdrawn_primary.push_back(l + " " + w);
+            return;
+        }
         if (std::find(orig_unstated_primary.begin(), orig_unstated_primary.end(), l) ==
             orig_unstated_primary.end())
             orig_unstated_primary.push_back(l);
@@ -4216,13 +4258,18 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
     //    for either side, so none is skewed against another), with a note saying that neither
     //    does (ABT #3382: IPP011N03LF2S -> SiR532DP, #3459: CSD16556Q5B -> IQEH84NE2LM7UCG were
     //    graded on Qg with no word about its basis). No demotion, no cap.
+    //    A substitute whose stated figure is the higher one may be far behind on it
+    //    (SiHP186N60EF 32 nC at no stated Vgs -> IPP60R125C6 96 nC at 10 V, "upgrade"), so an
+    //    'upgrade' then reads 'mixed' (decision 2026-12-25, ABT #4127).
     bool qg_basis_unverified = false;
+    bool qg_higher_unverified = false;
     if (cat == "mosfet") {
         const auto oq = num(original, "qg"), sq = num(cand, "qg");
         const auto ov = num(original, "qg_vgs"), sv = num(cand, "qg_vgs");
         const bool same_basis = ov && sv && same_stated_value(*ov, *sv);
         if (oq && sq && (ov || sv) && !same_basis) {
             qg_basis_unverified = true;
+            qg_higher_unverified = *sq > *oq && !same_stated_value(*sq, *oq);
             params.push_back({{"name", "qg_basis"}, {"verdict", UNVERIFIED}});
             char ob[48] = "no stated Vgs", sb[48] = "no stated Vgs", buf[480];
             if (ov) std::snprintf(ob, sizeof ob, "Vgs %g V", *ov);
@@ -6173,6 +6220,17 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
             // none and costs the flat warn.
             penalty += opt.gate_weight *
                        warn_penalty(verdict == outcome.verdict ? outcome.warn_depth : std::nullopt);
+            // A MOSFET's higher Rds(on) says so (ABT #4126: IPDQ65R017CFD7A, 17 mohm ->
+            // IXTK120N65X2, 23 mohm, was a bare 'warn' row; the FAIL has its note, ABT #3733).
+            if (cat == "mosfet" && spec.key == "rds_on" && o && s && *s > *o) {
+                char b[280];
+                std::snprintf(b, sizeof b,
+                              "higher on-resistance: %.4g mohm against the original's %.4g mohm "
+                              "(%s) — conduction loss rises in the same proportion at the same "
+                              "current; re-check the losses and the junction temperature",
+                              *s * 1e3, *o * 1e3, signed_pct(100.0 * (*s / *o - 1.0)).c_str());
+                notes.push_back(b);
+            }
         } else if (verdict == PASS && numeric && o && s) {
             // Isat: the like-for-like pair (isat_common above), else the raw figures.
             const auto ro = isat_common ? isat_common->first : o;
@@ -9047,6 +9105,30 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
     //    order code) FAILS; an undecodable polarity is UNVERIFIED.
     const std::string o_tech = str(original, "technology");
     const bool protection = cat == "diode" && (o_tech == "tvs" || o_tech == "esd");
+    // A surge-protection part offered for a diode that is not one (ABT #4124, decision 2026-12-25:
+    // BAY73, a 125 V signal diode with no class on record, took nine TVS in ten, "equivalent"). The
+    // substitute's stated class decides, never the original's part number:
+    //  * its vrrm is a STANDOFF voltage, not a repetitive reverse rating: a vrrm PASS reads
+    //    UNVERIFIED (critical-rating loop below), capped at minor_review; a shortfall stands;
+    //  * the original states another class: FAIL on the class; it states none: the note only;
+    //  * the direction never reads 'upgrade' or 'equivalent' ('unknown' instead).
+    const std::string s_tech = str(cand, "technology");
+    const bool protection_for_other =
+        cat == "diode" && !protection && (s_tech == "tvs" || s_tech == "esd");
+    if (protection_for_other) {
+        demote();
+        if (!o_tech.empty()) {
+            params.push_back({{"name", "technology"}, {"verdict", FAIL}});
+            penalty += opt.gate_weight * kVerdictFailPenalty;
+        }
+        const std::string kind = s_tech == "tvs" ? "TVS diode" : "ESD protection diode";
+        notes.push_back("the substitute is a surge-protection part (" + kind + "); the original " +
+                        (o_tech.empty() ? std::string("states no diode class")
+                                        : "is a different class (" + o_tech + ")") +
+                        ". Its voltage is a standoff voltage, not a repetitive reverse voltage "
+                        "rating, and it is built to conduct above it; confirm the original's "
+                        "function in the circuit before this swap");
+    }
     bool surge_blind = false;
     // A varistor surge rating left unweighed by its impulse (the varistor basis block above)
     // blinds the direction the same way.
@@ -10062,6 +10144,25 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
             continue;
         }
         auto v = score_directional(o, s, r.mode, r.warn_factor, r.gate_factor);
+        // A TVS / ESD part's standoff cannot pass as a reverse voltage rating (ABT #4124, above).
+        if (protection_for_other && std::string(r.key) == "vrrm" && v.verdict == PASS) {
+            params.push_back({{"name", r.key}, {"verdict", UNVERIFIED}});
+            hard_rating_unverified = true;
+            continue;
+        }
+        // A MOSFET substitute that states a pulsed drain current and no continuous one (ABT #4127,
+        // decision 2026-12-25: BSC120N03MS G, 39 A continuous, took AON2420, 32 A PULSED, as an
+        // 'upgrade'). A part carries no more continuously than pulsed on the same mounting, so a
+        // pulsed limit below the original's continuous rating WARNs, with both figures. Not a
+        // FAIL: a pulsed rating can be stated for a board in free air. At or above it, nothing
+        // is shown and the one-sided rule below stands.
+        std::optional<double> pulsed_below;
+        if (cat == "mosfet" && std::string(r.key) == "id" && o && !s)
+            if (const auto p = num(cand, "id_pulsed"); p && *p < *o && !same_stated_value(*p, *o)) {
+                pulsed_below = p;
+                v.verdict = WARN;
+                v.penalty = kVerdictWarnPenalty;
+            }
         params.push_back({{"name", r.key}, {"verdict", v.verdict}});
         // A primary CURRENT rating stated by one record only (owner 2026-11-13, Y1). The
         // voltage ratings are hard (a substitute missing one rejects; an original missing one
@@ -10125,7 +10226,16 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
             }
             if (!igbt_ic_floor_note.empty())
                 notes.push_back(igbt_ic_floor_note);  // names the hot-only rating (ABT #3648)
-            else
+            else if (pulsed_below) {
+                char pb[32];
+                std::snprintf(pb, sizeof pb, "%g A", *pulsed_below);
+                notes.push_back(std::string("the substitute's PULSED drain current limit, ") + pb +
+                                ", is below the original's continuous drain current (Id) of " + b +
+                                "; its record states no continuous rating" + ambient +
+                                " — it is unlikely to carry the original's current; confirm its "
+                                "continuous rating and the mounting both figures assume from the "
+                                "datasheets before this swap");
+            } else
             notes.push_back(o ? std::string("the original states a ") + what + " of " + b +
                                     "; the substitute's record states none" + ambient +
                                     " — whether it "
@@ -10150,9 +10260,12 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                 {"energy_absorption_2ms", "single-pulse energy rating (2 ms)"}};
             const auto it = kHard.find(r.key);
             hard_rating_unverified = true;
+            const std::string gone = withdrawn_rating_text(cat, r.key, cand);  // ABT #4125
             notes.push_back(std::string("the original states a ") +
                             (it != kHard.end() ? it->second : r.key) +
-                            "; the substitute's record states none — this hard rating is "
+                            (gone.empty() ? std::string("; the substitute's record states none")
+                                          : "; the substitute's rating " + gone) +
+                            " — this hard rating is "
                             "UNVERIFIED, so the swap cannot be a drop-in; confirm it from the "
                             "datasheet");
         }
@@ -13118,26 +13231,26 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
     // The direction cannot then read 'upgrade' or 'equivalent' on unverified evidence.
     bool field_retraction_blind = false;
     if (!cand_retracted) {
-        auto in_list = [](const json& row, const std::vector<std::string>& fields) {
-            auto it = row.find("retracted_fields");
-            if (it == row.end() || !it->is_array()) return false;
-            for (const json& f : *it)
-                if (f.is_string() &&
-                    std::find(fields.begin(), fields.end(), f.get<std::string>()) != fields.end())
-                    return true;
-            return false;
-        };
         const bool orig_whole = flag(original, "provenance_retracted");
         std::vector<std::string> cand_axes, orig_axes;
+        // Axes compared worse (WARN / FAIL) on a retracted figure: named too, verdict and
+        // direction unchanged (ABT #4125; the verdict staying is owner 2026-11-13).
+        std::vector<std::string> cand_worse, orig_worse;
         auto add = [](std::vector<std::string>& v, const std::string& label) {
             if (std::find(v.begin(), v.end(), label) == v.end()) v.push_back(label);
         };
         for (auto& p : params) {
-            if (p.value("verdict", "") != PASS) continue;
+            const std::string verdict = p.value("verdict", "");
+            if (verdict != PASS && verdict != WARN && verdict != FAIL) continue;  // not compared
             const std::string name = p.value("name", "");
-            const bool s = in_list(cand, comparison_source_fields(cat, name, cand));
-            const bool o = !orig_whole && in_list(original, comparison_source_fields(cat, name, original));
+            const bool s = rests_on_retracted(cat, name, cand);
+            const bool o = !orig_whole && rests_on_retracted(cat, name, original);
             if (!s && !o) continue;
+            if (verdict != PASS) {
+                if (s) add(cand_worse, param_label(name));
+                if (o) add(orig_worse, param_label(name));
+                continue;
+            }
             p["verdict"] = UNVERIFIED;
             if (s) add(cand_axes, param_label(name));
             if (o) add(orig_axes, param_label(name));
@@ -13145,8 +13258,8 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
         for (const char* axis : {"footprint", "height_fit"}) {
             if (out.value(axis, "") != "fits") continue;
             const std::string name = std::string(axis) == "footprint" ? "footprint" : "height";
-            const bool s = in_list(cand, comparison_source_fields(cat, name, cand));
-            const bool o = !orig_whole && in_list(original, comparison_source_fields(cat, name, original));
+            const bool s = rests_on_retracted(cat, name, cand);
+            const bool o = !orig_whole && rests_on_retracted(cat, name, original);
             if (!s && !o) continue;
             out[axis] = "unknown";
             if (s) add(cand_axes, name == "footprint" ? "footprint" : "height");
@@ -13172,6 +13285,17 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                             " rest only on a source its record has retracted" + because(original) +
                             " — the comparison against them is unverified; confirm them from the "
                             "datasheet");
+        for (const bool of_cand : {true, false}) {
+            const auto& worse_axes = of_cand ? cand_worse : orig_worse;
+            if (worse_axes.empty()) continue;
+            notes.push_back(std::string(of_cand ? "the substitute's " : "the original's ") +
+                            join(worse_axes) +
+                            (worse_axes.size() == 1 ? " rests" : " rest") +
+                            " only on a source its record has retracted" +
+                            because(of_cand ? cand : original) +
+                            " — the comparison came out worse and that verdict stands, but it is "
+                            "drawn from a withdrawn figure; confirm it from the datasheet");
+        }
         field_retraction_blind = !cand_axes.empty() || !orig_axes.empty();
     }
 
@@ -13213,6 +13337,15 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                         "connector; confirm each from the datasheets");
     }
 
+    // The same cap for a rating the original's record states on a retracted source only: it says
+    // so instead of "states no" (ABT #4125).
+    for (const std::string& w : orig_withdrawn_primary) {
+        demote();
+        notes.push_back("the original's " + w +
+                        ". It was not used, so nothing holds the substitute to the original's "
+                        "requirement there — capped below drop_in; confirm the original's rating "
+                        "from its datasheet before this swap");
+    }
     if (!orig_unstated_primary.empty()) {
         std::string axes;
         for (size_t i = 0; i < orig_unstated_primary.size(); ++i)
@@ -13386,6 +13519,10 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
     //     2026-11-13, Y1; current_rating_one_sided)           primary    note, cap minor_review
     //   a HARD critical rating stated by the original only
     //     (owner 2026-11-15; hard_rating_unverified)          primary    note, cap minor_review
+    //   a TVS / ESD part for a diode of another or no stated
+    //     class (ABT #4124; protection_for_other)             primary    vrrm UNVERIFIED, class FAIL
+    //                                                                    when stated, note, direction
+    //                                                                    'unknown'
     //   crystal load capacitance stated by one record only
     //     (ABT #2656; crystal_cl_unverified)                  hard gate  note, cap minor_review,
     //                                                                    direction 'unknown'
@@ -13517,6 +13654,7 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                                     crystal_cl_unverified || igbt_config_unverified ||
                                     rds_on_over_gate_rating ||
                                     !orig_unstated_primary.empty() ||
+                                    !orig_withdrawn_primary.empty() ||  // ABT #4125
                                     !both_unstated_primary.empty() || cand_no_physical_data ||
                                     ac_rating_unverified || varistor_surge_waveform_unstated ||
                                     cand_inferred_only ||
@@ -13594,6 +13732,8 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                 dir = "mixed";
                 break;
             }
+    // A higher gate charge that could not be weighed (ABT #4127; qg_higher_unverified).
+    if (dir == "upgrade" && qg_higher_unverified) dir = "mixed";
     // With a hard axis unweighed (see direction_blind), the two REASSURING readings are the
     // ones that could be wrong: "upgrade" and "equivalent" both assert that nothing is behind,
     // on evidence that never covered the parameter the match turns on. A measured regression
@@ -13601,6 +13741,8 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
     // "mixed", which already carries one.
     out["direction"] = (cand_retracted || ((direction_blind || energy_pulse_blind || field_retraction_blind || orig_retracted_blind || isat_basis_blind || surge_blind ||
                                             current_basis_blind || !magnetic_unweighed.empty() ||
+                                            // A TVS / ESD part for another diode (ABT #4124).
+                                            protection_for_other ||
                                             magnetic_rated_absent || timing_accuracy_unweighed || timing_jitter_unweighed ||
                                             timing_pull_unweighed ||
                                             connector_voltage_unweighed ||

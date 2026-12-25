@@ -663,6 +663,12 @@ inline void scalar_extra_json(const MosfetRow& r, json& o) {
     put("pd_ambient_ta", r.pd_ambient_ta);
     put("pd_ambient_w", r.pd_ambient_w);
     put("pd_ambient_limit_s", r.pd_ambient_limit_s);
+    put("id_pulsed", r.id_pulsed);  // v34 (ABT #4127)
+    put("vds_withdrawn", r.vds_withdrawn);  // v34 (ABT #4125)
+}
+// A diode's withdrawn reverse voltage rating (v34, ABT #4125), for the ranker's note.
+inline void scalar_extra_json(const DiodeRow& r, json& o) {
+    o["vrrm_withdrawn"] = std::isnan(r.vrrm_withdrawn) ? json(nullptr) : json(r.vrrm_withdrawn);
 }
 inline void scalar_extra_json(const CapacitorRow& r, json& o) {
     o["esr_from_curve"] = r.esr_from_curve;  // the ESR / its 100 kHz were read off the curve
