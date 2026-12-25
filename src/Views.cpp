@@ -2072,6 +2072,21 @@ std::optional<CapacitorRow> extract_capacitor(const json& env) {
                         r.height_max = *mx;
             break;
         }
+        // An axial body lies on the board, so its height IS its diameter (fill_dimensions), and
+        // the diameter's stated maximum is the height's (ABT #4060: T322F476M035ASTR states a
+        // diameter of at most 7.62 mm). Only while height_m is that diameter; an upright can's
+        // diameter is not its height and is never read here.
+        if (!present(r.height_max) && r.lead_form == "axial")
+            for (const json* src : {nested, mech}) {
+                const json* d = src ? obj_get(*src, "diameter") : nullptr;
+                if (!d) continue;
+                if (d->is_object())
+                    if (auto mx = get_num(*d, "maximum"); pos(mx))
+                        if (auto dn = resolve_field(*src, "diameter");
+                            dn && *dn == r.height_m && *mx >= r.height_m)
+                            r.height_max = *mx;
+                break;
+            }
     }
     // The qualified reliability level (v20, PEAS qualifiedReliability on part), verbatim.
     if (const json* qr = obj_get(*part, "qualifiedReliability"); qr && qr->is_object()) {
