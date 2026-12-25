@@ -52,6 +52,14 @@ inline double over_dimensioning_penalty(std::optional<double> required,
     return weight * over_penalty(std::log(*actual / *required));
 }
 
+// A surplus of at most 0.5 % of the requirement is rounding (the ABT #3023 rule), not
+// over-dimensioning (ABT #4170: 6.55 V against 6.52 V, two power-limited working voltages, cost
+// 0.0038, and a part stating no voltage, which pays nothing, was listed first).
+inline constexpr double kOverdimRoundingFrac = 0.005;
+inline bool rounding_surplus(double required, double actual) {
+    return required > 0 && std::fabs(actual - required) <= kOverdimRoundingFrac * required;
+}
+
 // HIGHER_BETTER / LOWER_BETTER: surplus side passes (capped over-dim penalty),
 // deficit side is a steep exponential, WARN then FAIL past the gate.
 // `pass_factor` is the shortfall a directional value may have and still PASS.

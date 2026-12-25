@@ -3,6 +3,7 @@
 // through a shard written and read back, browsed, projected by the spec table and ranked, as the
 // web does. An in-test variant of a record says so. "Before" values were read off the v33 engine
 // (8d97fd2) on these same records.
+#include <cmath>
 #include <fstream>
 #include <map>
 #include <stdexcept>
@@ -231,4 +232,35 @@ TEST_CASE("the JIS B dielectric is decoded", "[w7-pass2][abt4168]") {
     CHECK(has_note(rank_one("capacitor", x5r, jis), "lower temperature -25 degC vs -55"));
     CHECK(has_note(rank_one("capacitor", jis, x5r), "capacitance change +/-15% vs +/-10%"));
     CHECK(verdict_of(rank_one("capacitor", jis, jis), "dielectric_code") == "pass");
+}
+
+// Before: RE (states no TCR and no voltage) 0.00536 was listed first, RMCF 0.00914 second: RMCF's
+// 0.4 % working-voltage surplus (6.55 V against 6.52 V, both power-limited) was the difference.
+TEST_CASE("a rounding surplus costs nothing and equal penalties go to the better documented part",
+          "[w7-pass2][abt4170]") {
+    CHECK(rounding_surplus(100.0, 100.5));
+    CHECK(rounding_surplus(100.0, 100.0));
+    CHECK_FALSE(rounding_surplus(100.0, 100.6));
+
+    const auto r = specs("resistor");
+    const json& cras = r.at("CR0402AFX-6800GAS");
+    const json &re = r.at("RE0402FRE07680RL"), &rmcf = r.at("RMCF0402FT6800"),
+               &rc = r.at("RC0402FR-13680RL");
+    // Every input order gives the same list: 1, 3 and 4 unverified rows.
+    for (const json& in : {json::array({re, rc, rmcf}), json::array({rmcf, re, rc}),
+                           json::array({rc, rmcf, re})}) {
+        const json c = cross_reference("resistor", cras, in).at("candidates");
+        REQUIRE(c.size() == 3);
+        CHECK(c.at(0).at("mpn") == "RMCF0402FT6800");
+        CHECK(c.at(1).at("mpn") == "RC0402FR-13680RL");
+        CHECK(c.at(2).at("mpn") == "RE0402FRE07680RL");
+        CHECK(std::fabs(c.at(0).at("penalty").get<double>() -
+                        c.at(2).at("penalty").get<double>()) < 1e-9);
+    }
+    // A lower penalty still comes first, whatever is unverified (in-test variant: 0.1 W).
+    json bigger = rmcf;
+    bigger["power_rating"] = 0.1;
+    const json c = cross_reference("resistor", cras, json::array({bigger, re})).at("candidates");
+    CHECK(c.at(0).at("mpn") == "RE0402FRE07680RL");
+    CHECK(c.at(0).at("penalty").get<double>() < c.at(1).at("penalty").get<double>());
 }

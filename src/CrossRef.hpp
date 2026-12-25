@@ -2224,6 +2224,14 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                                             "reuse a parameter name (use `_key`)");
         }
     double penalty = 0.0;
+    // The right-sizing cost of a rating above its requirement. Resistors and capacitors pay none
+    // for a surplus within the 0.5 % rounding rule (decision 2026-12-25, ABT #4170).
+    auto overdim_penalty = [&](std::optional<double> required, std::optional<double> actual) {
+        if ((cat == "resistor" || cat == "capacitor") && required && actual &&
+            rounding_surplus(*required, *actual))
+            return 0.0;
+        return over_dimensioning_penalty(required, actual, 1.0);
+    };
     std::string status = "recommended";
     json params = json::array();
     std::vector<std::string> notes;
@@ -6246,8 +6254,8 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
             // original's costs a little, with diminishing returns.
             if (ro && rs)
                 penalty += opt.overdim_weight * (spec.dir == Dir::Higher
-                                                     ? over_dimensioning_penalty(ro, rs, 1.0)
-                                                     : over_dimensioning_penalty(rs, ro, 1.0));
+                                                     ? overdim_penalty(ro, rs)
+                                                     : overdim_penalty(rs, ro));
             if (spec.dir == Dir::Higher &&
                 (spec.key == "saturation_current" || spec.key == "rated_current" ||
                  spec.key == "rated_current_A" || spec.key == "rated_voltage_V"))
@@ -10325,7 +10333,7 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
             demote();
             penalty += opt.gate_weight * v.penalty;
         } else {
-            penalty += opt.overdim_weight * over_dimensioning_penalty(o, s, 1.0);
+            penalty += opt.overdim_weight * overdim_penalty(o, s);
             // A protection diode's standoff has its own above-band rule (standoff_band).
             if (v.verdict == PASS && r.mode == Mode::HigherBetter &&
                 !(protection && std::string(r.key) == "vrrm"))
@@ -10513,7 +10521,7 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
             return reject("does not meet the circuit's operating-point requirement");
         }
         params.push_back({{"name", "required_" + key}, {"verdict", PASS}});
-        penalty += opt.overdim_weight * over_dimensioning_penalty(need, s, 1.0);
+        penalty += opt.overdim_weight * overdim_penalty(need, s);
     }
 
     // ── mount type ───────────────────────────────────────────────────────────
@@ -13966,6 +13974,14 @@ inline int grade_rank(const std::string& grade) {
     throw std::logic_error("cross_reference: no list position for grade '" + grade + "'");
 }
 
+// How many rows of a scored candidate nobody could verify.
+inline size_t unverified_rows(const json& scored) {
+    size_t n = 0;
+    for (const json& p : scored.at("params"))
+        if (p.at("verdict").get_ref<const std::string&>() == UNVERIFIED) ++n;
+    return n;
+}
+
 inline json cross_reference(const std::string& category, const json& original,
                             const json& candidates, const Options& opt = {}) {
     if (!known_category(category))
@@ -13980,7 +13996,12 @@ inline json cross_reference(const std::string& category, const json& original,
     // part with a lower penalty was listed above a drop_in one). The
     // value tier is a sort key, not a penalty, so no combination of other penalties
     // can lift a different-value part above an exact-value one.
-    std::stable_sort(scored.begin(), scored.end(), [](const json& a, const json& b) {
+    // Resistors and capacitors at an equal penalty: fewer unverified rows first (decision
+    // 2026-12-25, ABT #4170). An unverified secondary row still costs nothing; it only decides a
+    // tie. Equal is equal to 1e-9, so the summing order of the terms (8.9e-16 against 0) is not a
+    // difference; the penalty itself then decides, so the order stays a strict weak one.
+    const bool ties_on_unverified = category == "resistor" || category == "capacitor";
+    std::stable_sort(scored.begin(), scored.end(), [&](const json& a, const json& b) {
         const bool ra = a.value("status", "") == "no_substitute",
                    rb = b.value("status", "") == "no_substitute";
         if (ra != rb) return rb;
@@ -13989,7 +14010,14 @@ inline json cross_reference(const std::string& category, const json& original,
         const int ga = grade_rank(a.at("grade").get_ref<const std::string&>()),
                   gb = grade_rank(b.at("grade").get_ref<const std::string&>());
         if (ga != gb) return ga < gb;
-        return a.value("penalty", 1e18) < b.value("penalty", 1e18);
+        const double pa = a.value("penalty", 1e18), pb = b.value("penalty", 1e18);
+        if (ties_on_unverified) {
+            const double qa = std::round(pa * 1e9), qb = std::round(pb * 1e9);
+            if (qa != qb) return qa < qb;
+            const size_t ua = unverified_rows(a), ub = unverified_rows(b);
+            if (ua != ub) return ua < ub;
+        }
+        return pa < pb;
     });
     // Within one grade (owner 2026-12-03, ABT #1945): three tiers (primary_rating_tier) — every
     // primary rating the original states passes, then any unverified, then any failed. The
