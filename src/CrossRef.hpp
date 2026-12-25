@@ -331,6 +331,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "current_sense" || name == "pulse_withstanding")  // resistor_function_class
             return {"part.technology", "part.series", "part.description"};
         if (name == "number_of_elements") return {"electrical.numberOfElements"};
+        if (name == "automotive_grade") return {"part.qualification"};  // ABT #3327
         if (name == "internal_connection") return {"part.internalConnection"};
         return {};
     }
@@ -360,6 +361,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "safety_class") return {"part.safetyClass"};
         if (name == "qualified_reliability") return {"part.qualifiedReliability"};
         if (name == "lead_form" || name == "terminal_form") return {"mechanical.shape"};
+        if (name == "flexible_termination") return {"part.termination"};  // ABT #2783
         if (name == "automotive_grade")
             return {"application", "part.safetyClass", "part.qualification"};
         if (name == "temp_min_C" || name == "temp_max_C")
@@ -3248,6 +3250,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     bool analog_primary_one_sided = false;
     bool isolation_class_lower = false;      // ABT #4064: established FAIL, cap major_review
     bool isolation_class_one_sided = false;  // ABT #4064: primary, cap minor_review
+    bool flexible_termination_lost = false;  // ABT #2783: established WARN, cap major_review
     // The supply range among them (ABT #3347): the direction is then unproven too, see
     // out["direction"].
     bool analog_supply_unverified = false;
@@ -3804,6 +3807,20 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         const auto o_f = num(original, "esr_frequency"), s_f = num(cand, "esr_frequency");
         auto same_f = [](double a, double b) { return std::fabs(a - b) <= 1e-9 * std::max(a, b); };
         auto mains = [&](double f) { return same_f(f, 100.0) || same_f(f, 120.0); };
+        // One record's only ESR figure is a measured curve that does not reach 100 kHz (so no
+        // scalar was read off it) and the other states no ESR at all (ABT #3217:
+        // GJM0335C2A3R9WB01W, curve from 100 MHz, against 0603J2003P90HUT): the axis was silent.
+        // Rule R1: UNVERIFIED with a note; ESR is a secondary axis, so no demotion and no cap.
+        if (!o_v && !s_v && static_cast<bool>(oc) != static_cast<bool>(sc)) {
+            params.push_back({{"name", "esr_curve"}, {"verdict", UNVERIFIED}});
+            const auto& stated = oc ? oc : sc;
+            notes.push_back(std::string("only the ") + (oc ? "original's" : "substitute's") +
+                            " record states an ESR, as a curve from " +
+                            hz(stated->curve.x.front()) + " to " + hz(stated->curve.x.back()) +
+                            "; the " + (oc ? "substitute's" : "original's") +
+                            " states none, so ESR was not compared — confirm it from the "
+                            "datasheet");
+        }
         const bool basis_differs =
             o_v && s_v && o_f && !(s_f && (same_f(*o_f, *s_f) || (mains(*o_f) && mains(*s_f))));
         if (basis_differs) {
@@ -9633,6 +9650,45 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         }
     }
 
+    // ── flexible termination (capacitors; Alf 2026-12-03, ABT #2783) ─────────
+    // KEMET's C1210X123F5JAC7800 (FT-CAP) took standard parts with no word on the termination it
+    // was chosen for. Decided on the stated construction only (CAS part.termination):
+    //   * flexible -> standard: WARN, demoted with the warn penalty, a board-flex note, and the
+    //     grade capped at major_review (flexible_termination_lost);
+    //   * standard -> flexible: PASS, counted as better;
+    //   * the same construction: PASS; either side unstated: no row and no note.
+    if (cat == "capacitor") {
+        auto termination = [](const json& j) -> CapacitorTermination {
+            const auto it = j.find("termination");
+            if (it == j.end() || it->is_null()) return CapacitorTermination::Unstated;
+            const auto t = it->is_string() ? capacitor_termination_from(it->get<std::string>())
+                                           : std::nullopt;
+            if (!t)
+                throw std::invalid_argument("cross_reference: '" + str(j, "mpn") +
+                                            "' termination " + it->dump() +
+                                            " is not standard / flexible or null");
+            return *t;
+        };
+        const CapacitorTermination o_t = termination(original), s_t = termination(cand);
+        if (o_t != CapacitorTermination::Unstated && s_t != CapacitorTermination::Unstated) {
+            const bool lost = o_t == CapacitorTermination::Flexible &&
+                              s_t == CapacitorTermination::Standard;
+            params.push_back({{"name", "flexible_termination"}, {"verdict", lost ? WARN : PASS}});
+            if (lost) {
+                demote();
+                penalty += opt.gate_weight * kVerdictWarnPenalty;
+                ++worse;
+                flexible_termination_lost = true;
+                notes.push_back("the original has flexible terminations, the substitute standard "
+                                "ones — board flex (depanelling, mounting screws, connectors) can "
+                                "crack the ceramic of a standard part; use it only where the board "
+                                "does not bend at this position");
+            } else if (o_t != s_t) {
+                ++better;
+            }
+        }
+    }
+
     // ── physical fit ─────────────────────────────────────────────────────────
     if (opt.check_footprint) {
         auto o_dims = dims_of(original, cat), s_dims = dims_of(cand, cat);
@@ -10494,7 +10550,13 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                 "the land pattern from both datasheets");
             } else if (const auto o_pins = cat == "analog" ? num(original, "pinout_pins")
                                                             : std::optional<double>();
-                       o_pins && stated_lead_count(cand) && *stated_lead_count(cand) < *o_pins) {
+                       o_pins && stated_lead_count(cand) &&
+                       (*stated_lead_count(cand) < *o_pins ||
+                        *stated_lead_count(cand) > *o_pins + 1)) {
+                // More leads than the original's pinout is another package too (ABT #4066:
+                // ADS42JB49, pins 1..64, took the 144-ball AD9652 and the 196-ball AD9684 as
+                // "confirm the pads"). One extra is not flagged: an exposed pad may be numbered
+                // as a pin of its own (65 against 64).
                 // An established package change with no land on record (ABT #3125: ADS9810,
                 // whose record states no package but a pinout running 1..56, took the 48-Lead
                 // LQFP LTC2335-18 as drop_in with the footprint UNVERIFIED). A package with
@@ -10775,7 +10837,11 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             const FootprintTier body_tier = footprint_tier(o_dims, s_dims);
             over_rating_body_bigger = hfit == HeightFit::Taller ||
                                       hfit == HeightFit::MuchTaller ||
-                                      body_tier == FootprintTier::OneSizeLarger ||
+                                      // A crossed land (longer on one axis, much shorter on the
+                                      // other) is not a bigger body (ABT #3407: RLR07C3R83FMB14
+                                      // -> WF20P3R83FTL, 6.35 x 2.29 against 5.0 x 2.5 mm).
+                                      (body_tier == FootprintTier::OneSizeLarger &&
+                                       compare_land(*o_dims, *s_dims).lin >= kUndersizeBand) ||
                                       body_tier == FootprintTier::Overflows;
         }
         // A magnetic is verified ONLY from its drawing (see dims_of), and its height is the
@@ -10884,7 +10950,10 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                 "temperature-stable — compare their temperature characteristics "
                                 "in the datasheets");
             }
+            // Neither is the substitute shown to be level or ahead (ABT #4063: C0G ->
+            // GA342A1XGF390JW31L, SL, read 'upgrade'): the direction is unknown. No penalty, no cap.
             if (!ok.empty() && !sk.empty() && ok != sk && unverified) {
+                dielectric_order_unknown = true;
                 notes.push_back("dielectric codes differ (" + ok + " -> " + sk +
                                 ") and their temperature characteristics could not be compared "
                                 "— confirm the substitute's dielectric from its datasheet");
@@ -11455,14 +11524,15 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // MPN decode as their only evidence. Capacitors carry the key (ABT #3392; mapped at extraction
     // from the stated application and approvals), so a silent capacitor record is UNKNOWN too and
     // only a stated general-purpose application is commercial.
-    // A resistor is the exception (ABT #2966): the resistor row carries no qualification, so no
-    // resistor spec can state a grade, and the MPN decode knows only the automotive series
-    // (YAGEO AC). An MPN it does not recognise says nothing about the part, so a resistor the
-    // decode does not mark automotive is UNKNOWN, never commercial: Vishay CRCW1206140RFKEA and
-    // Panasonic ERA8VEB1400V were FAILED as "commercial" against YAGEO's AC1206FR-07140RL on
-    // no record's word (Qarlos r38 seed 38483955).
+    // A resistor row carries its stated qualification since ABT #3327 (718,481 records state
+    // AEC-Q200): CRCW1206180RFKEA, stated AEC-Q200, took RC1206FR-07180RL with no automotive row.
+    // A resistor spec WITHOUT the key (a caller that holds no record) is still an exception (ABT
+    // #2966): the MPN decode knows only the automotive series (YAGEO AC), and an MPN it does not
+    // recognise says nothing about the part, so it is UNKNOWN, never commercial: Vishay
+    // CRCW1206140RFKEA and Panasonic ERA8VEB1400V were FAILED as "commercial" against YAGEO's
+    // AC1206FR-07140RL on no record's word (Qarlos r38 seed 38483955).
     enum class Grade { Aec, NotAec, Unknown };
-    const bool grade_unstatable = cat == "resistor";
+    const bool silent_is_unknown = cat == "resistor";
     auto grade_of = [&](const json& p) {
         switch (stated_qualification(str(p, "qualification"))) {
             case StatedQualification::AecQ: return Grade::Aec;
@@ -11471,7 +11541,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             case StatedQualification::Unstated: break;
         }
         if (is_automotive_grade(str(p, "mpn"), str(p, "manufacturer"), cat)) return Grade::Aec;
-        return p.contains("qualification") || grade_unstatable ? Grade::Unknown : Grade::NotAec;
+        return p.contains("qualification") || silent_is_unknown ? Grade::Unknown : Grade::NotAec;
     };
     // A bare "Automotive" label on the ORIGINAL (Qarlos 2026-11-09, seed 20470567). The label
     // reads UNKNOWN for a SUBSTITUTE (it does not establish AEC-Q), and the same reading on
@@ -12188,6 +12258,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     //     (ABT #3641; igbt_clamp_unverified)                  primary    note, demoted, cap
     //                                                                    minor_review, direction
     //                                                                    'unknown'
+    //   capacitor flexible termination for a standard one
+    //     (Alf 2026-12-03, ABT #2783;
+    //     flexible_termination_lost)                          established WARN, cap major_review
     // Identity rows of a connector, the land, and the ratings in the owner's list are
     // primary; every other axis is secondary.
     // * primary, but never had a one-sided cap: "primary axes keep their caps" keeps what
@@ -12236,6 +12309,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                  magnetic_application_differs ||
                                  // A lower insulation class (ABT #4064).
                                  isolation_class_lower ||
+                                 // A flexible termination lost (ABT #2783).
+                                 flexible_termination_lost ||
                                  // A bare die against an unstated package (ABT #3763).
                                  bare_die_unstated,
                              hfit);

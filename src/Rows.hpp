@@ -642,6 +642,35 @@ struct DiodeRow : RowBase {
     bool no_thermal() const { return !present(rth_ja) || !present(tj_max); }
 };
 
+// Construction of a capacitor's terminations, CAS part.termination (Alf 2026-12-21, CAS 5b7557c;
+// ABT #2783). Unstated is its own value, never read as Standard. A string other than the schema's
+// two is a data error (the extractor throws).
+enum class CapacitorTermination : uint32_t {
+    Unstated = 0,
+    Standard = 1,
+    Flexible = 2,
+};
+inline constexpr uint32_t kCapacitorTerminationMax =
+    static_cast<uint32_t>(CapacitorTermination::Flexible);
+
+// The schema's enum string for a stated termination; throws for Unstated (there is no string).
+inline const char* capacitor_termination_name(CapacitorTermination t) {
+    switch (t) {
+        case CapacitorTermination::Standard: return "standard";
+        case CapacitorTermination::Flexible: return "flexible";
+        case CapacitorTermination::Unstated: break;
+    }
+    throw std::logic_error("capacitor_termination_name: the termination is not stated");
+}
+
+// The termination a schema enum string names; nullopt for any other string (the caller throws).
+inline std::optional<CapacitorTermination> capacitor_termination_from(const std::string& s) {
+    for (uint32_t i = 1; i <= kCapacitorTerminationMax; ++i)
+        if (s == capacitor_termination_name(static_cast<CapacitorTermination>(i)))
+            return static_cast<CapacitorTermination>(i);
+    return std::nullopt;
+}
+
 struct CapacitorRow : RowBase {
     double capacitance = kNaN();  // NaN by default (owner 2026-11-15); the extractor requires it
     // DC rating. ABSENT (NaN) on a part rated for AC only (line-safety X/Y and AC film
@@ -778,6 +807,9 @@ struct CapacitorRow : RowBase {
     // is stated, the limit a maker prints ("tan delta <= 0.10", a class-1 "Q >= 1000"): an upper
     // bound, not a typical value (ruling 189). False for a nominal (or a minimum/maximum pair).
     bool dissipation_factor_is_maximum = false;
+    // The termination construction the record states (CAS part.termination; ABT #2783). Next
+    // shard format after v33.
+    CapacitorTermination termination = CapacitorTermination::Unstated;
     bool no_thermal() const { return !present(rth); }
 };
 
@@ -839,6 +871,11 @@ struct ResistorRow : RowBase {
     // 200 V general-purpose parts as drop-ins on min(Vmax, sqrt(P x R)) alone). Shard format
     // v33.
     double max_overload_voltage = kNaN();
+    // The automotive qualification the record states (RAS part.qualification; ABT #3327), mapped
+    // once at extraction to "AEC-Q200" or "Automotive" (a market label naming no AEC-Q
+    // qualification), as CapacitorRow::qualification. "" = not stated, never "commercial". Next
+    // shard format after v33.
+    std::string qualification;
 };
 
 struct IgbtRow : RowBase {

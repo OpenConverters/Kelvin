@@ -2045,6 +2045,16 @@ std::optional<CapacitorRow> extract_capacitor(const json& env) {
                           : general    ? "Non-automotive"
                                        : "";
     }
+    // The termination construction (ABT #2783), the schema's enum. Absent or null stays Unstated;
+    // any other value is a data error, never a guess.
+    if (const json* t = obj_get(*part, "termination"); t && !t->is_null()) {
+        const auto stated = t->is_string() ? capacitor_termination_from(t->get<std::string>())
+                                           : std::nullopt;
+        if (!stated)
+            throw std::invalid_argument(r.mpn + ": part.termination " + t->dump() +
+                                        " is not one of standard / flexible");
+        r.termination = *stated;
+    }
     // The body height's stated MAXIMUM (v25, owner 2026-11-21, C8): read from the same drawing
     // object height_m resolved from (the nested `dimensions`, else `mechanical`), and kept only
     // while height_m is still that field's own height (a diameter rule may have replaced it).
@@ -2072,6 +2082,21 @@ std::optional<CapacitorRow> extract_capacitor(const json& env) {
                         r.height_max = *mx;
             break;
         }
+        // An axial body lies on the board, so its height IS its diameter (fill_dimensions), and
+        // the diameter's stated maximum is the height's (ABT #4060: T322F476M035ASTR states a
+        // diameter of at most 7.62 mm). Only while height_m is that diameter; an upright can's
+        // diameter is not its height and is never read here.
+        if (!present(r.height_max) && r.lead_form == "axial")
+            for (const json* src : {nested, mech}) {
+                const json* d = src ? obj_get(*src, "diameter") : nullptr;
+                if (!d) continue;
+                if (d->is_object())
+                    if (auto mx = get_num(*d, "maximum"); pos(mx))
+                        if (auto dn = resolve_field(*src, "diameter");
+                            dn && *dn == r.height_m && *mx >= r.height_m)
+                            r.height_max = *mx;
+                break;
+            }
     }
     // The qualified reliability level (v20, PEAS qualifiedReliability on part), verbatim.
     if (const json* qr = obj_get(*part, "qualifiedReliability"); qr && qr->is_object()) {
@@ -2294,6 +2319,16 @@ std::optional<ResistorRow> extract_resistor(const json& env) {
     const ResistorFunction fn = resistor_function_class(r.technology, class_texts);
     r.current_sense = fn.current_sense;
     r.pulse_withstanding = fn.pulse_withstanding;
+    // The stated automotive qualification (ABT #3327), mapped as a capacitor's part.qualification.
+    // 718,481 of 1,427,630 records on TAS 179d9a8 state one, every one naming AEC-Q200
+    // ("Automotive (AEC-Q200)", "... compliant)", "... Grade 0)"). A bare "Automotive" is the
+    // market label; any other wording maps to nothing (not stated). Never read from the series.
+    if (auto q = get_str(*part, "qualification")) {
+        std::string e = *q;
+        for (auto& c : e) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (e.find("aec-q200") != std::string::npos) r.qualification = "AEC-Q200";
+        else if (e == "automotive") r.qualification = "Automotive";
+    }
     // v21: the maximum continuous working voltage, as stated. Absent / non-positive stays NaN.
     if (auto v = get_num(*elec, "maxVoltage"); pos(v)) r.max_voltage = *v;
     // ABT #3737: the maximum overload voltage, as stated. Absent / non-positive stays NaN.

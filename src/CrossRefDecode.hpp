@@ -102,11 +102,15 @@ inline bool is_automotive_grade(const std::string& mpn, const std::string& manuf
     static const std::regex tdk(R"(^CGA\d)", std::regex::icase);
     static const std::regex yageo(R"(^AC\d)", std::regex::icase);
     static const std::regex auto_suffix(R"(AUTO$)", std::regex::icase);
+    // KEMET's C1076 ordering table lists AUTO7210 and AUTO7411 as automotive codes chosen by case
+    // size (ABT #4061: C0805C225K3RACAUTO7210 took commercial TDK parts with no automotive row).
+    // The catalogue also holds AUTO7280 / 7289 / 7805 / 7810, which were not looked up: not read.
+    static const std::regex kemet_auto(R"(AUTO(7210|7411)?$)", std::regex::icase);
     const bool capacitor = category == "capacitor";
     switch (mpn_maker(manufacturer)) {
         case MpnMaker::Murata: return capacitor && std::regex_search(m, murata);
         case MpnMaker::Tdk: return capacitor && std::regex_search(m, tdk);
-        case MpnMaker::Kemet: return capacitor && std::regex_search(m, auto_suffix);
+        case MpnMaker::Kemet: return capacitor && std::regex_search(m, kemet_auto);
         case MpnMaker::Yageo:
             return (capacitor || category == "resistor") && std::regex_search(m, yageo);
         case MpnMaker::Littelfuse:
