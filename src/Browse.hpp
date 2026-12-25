@@ -446,6 +446,10 @@ inline const FieldTable<ConnectorRow>& fields<ConnectorRow>() {
           &ConnectorRow::dielectric_withstanding_voltage},  // v29 (ABT #3085)
          {"levels", &ConnectorRow::levels},  // v29 (ABT #3101)
          {"stack_height", &ConnectorRow::stack_height},  // v29 (ABT #3102)
+         {"wire_area_min", &ConnectorRow::wire_area_min},  // v34 (ABT #3652)
+         {"wire_area_max", &ConnectorRow::wire_area_max},
+         {"wire_awg_min", &ConnectorRow::wire_awg_min},
+         {"wire_awg_max", &ConnectorRow::wire_awg_max},
          {"body_length", &ConnectorRow::length_m},
          {"body_width", &ConnectorRow::width_m},
          {"body_height", &ConnectorRow::height_m}},
@@ -461,7 +465,9 @@ inline const FieldTable<ConnectorRow>& fields<ConnectorRow>() {
          {"shell_size", &ConnectorRow::shell_size},
          {"coding", &ConnectorRow::coding},
          {"coupling_type", &ConnectorRow::coupling_type}},
-        {{"is_production", &ConnectorRow::is_production}},
+        {{"is_production", &ConnectorRow::is_production},
+         {"wire_area_unusable", &ConnectorRow::wire_area_unusable},  // v34 (ABT #3652)
+         {"wire_awg_unusable", &ConnectorRow::wire_awg_unusable}},
         {}};
     return t;
 }

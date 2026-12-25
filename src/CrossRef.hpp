@@ -405,6 +405,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "stack_height_m") return {"familyDetails.stackHeight"};  // ABT #3102
         if (name == "mated_height_m")  // ABT #3284
             return {"mating.matesWith", "familyDetails.stackHeight"};
+        if (name == "wire_range") return {"familyDetails.wireGaugeRange"};  // ABT #3652
         if (name == "orientation") return {"mechanical.orientation"};
         if (name == "polarity") return {"part.matingPolarity"};
         if (name == "contact_plating") return {"material.contactPlating"};
@@ -6774,6 +6775,112 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                 (s ? fig(*s, a) : std::string("not stated")) +
                                 ") — confirm it from the datasheets");
             }
+        }
+        // ── the wire range (familyDetails.wireGaugeRange, ABT #3652) ──
+        // The harness keeps its wires, and which size inside the original's range it uses is not
+        // on record, so the substitute must take every wire the original takes: WAGO 2636-1355
+        // (0.75-16 mm2) took Molex 399200305 (10-35 mm2), which cannot clamp the thin ones, with
+        // nothing said. Areas are compared with areas and AWG numbers with AWG numbers, never
+        // converted. One row, whatever the units:
+        //   an end of the original's range outside the substitute's, in either unit -> WARN
+        //     with a note naming both ranges (never a FAIL, as the figures above);
+        //   both ends covered in one unit, and no unit short       -> pass;
+        //   an end stated by one record only, or no common unit    -> unverified with a note,
+        //                                                             no cap;
+        //   stated by neither                                      -> no row.
+        // An end neither record states (Phoenix states maxima only) is not compared. "Covered"
+        // allows the 0.5 % rounding rule (R3) for an area; an AWG number is exact.
+        {
+            struct WireRange {
+                std::optional<double> lo, hi;
+                bool stated() const { return lo || hi; }
+            };
+            const auto wire_num = [](const json& rec, const char* k) -> std::optional<double> {
+                const auto it = rec.find(k);  // not num(): AWG 0 (1/0) and below are sizes
+                if (it == rec.end() || it->is_null()) return std::nullopt;
+                if (!it->is_number())
+                    throw std::invalid_argument(std::string("cross_reference: connector '") + k +
+                                                "' must be a number or null");
+                return it->get<double>();
+            };
+            const auto range_of = [&](const json& rec, const char* lo, const char* hi) {
+                return WireRange{wire_num(rec, lo), wire_num(rec, hi)};
+            };
+            const WireRange o_area = range_of(original, "wire_area_min", "wire_area_max"),
+                            s_area = range_of(cand, "wire_area_min", "wire_area_max"),
+                            o_awg = range_of(original, "wire_awg_min", "wire_awg_max"),
+                            s_awg = range_of(cand, "wire_awg_min", "wire_awg_max");
+            enum class WireFit { NotCompared, EndUnstated, Covered, Short };
+            const auto fit_of = [](const WireRange& o, const WireRange& s, double same_frac) {
+                if (!o.stated() || !s.stated()) return WireFit::NotCompared;
+                const auto same = [&](double a, double b) {
+                    return same_stated_value(a, b) || std::fabs(a - b) <= same_frac * std::fabs(a);
+                };
+                if (o.lo && s.lo && *s.lo > *o.lo && !same(*o.lo, *s.lo)) return WireFit::Short;
+                if (o.hi && s.hi && *s.hi < *o.hi && !same(*o.hi, *s.hi)) return WireFit::Short;
+                if (o.lo.has_value() != s.lo.has_value() || o.hi.has_value() != s.hi.has_value())
+                    return WireFit::EndUnstated;
+                return WireFit::Covered;
+            };
+            const WireFit area = fit_of(o_area, s_area, kFitRoundingFrac),
+                          awg = fit_of(o_awg, s_awg, 0.0);
+            const auto said = [](const WireRange& a, const WireRange& g) {
+                std::string t;
+                const auto one = [&](const WireRange& r, double k, const char* pre,
+                                     const char* post) {
+                    if (!r.stated()) return;
+                    const auto f = [&](double v) {
+                        char b[48];
+                        std::snprintf(b, sizeof b, "%g", v * k);
+                        return std::string(b);
+                    };
+                    if (!t.empty()) t += " / ";
+                    t += pre;
+                    if (r.lo && r.hi) t += f(*r.lo) + " to " + f(*r.hi);
+                    else if (r.hi) t += "up to " + f(*r.hi);
+                    else t += "from " + f(*r.lo);
+                    t += post;
+                };
+                one(a, 1e6, "", " mm2");
+                one(g, 1.0, "AWG ", "");
+                return t.empty() ? std::string("not stated") : t;
+            };
+            const std::string o_said = said(o_area, o_awg), s_said = said(s_area, s_awg);
+            if (area == WireFit::Short || awg == WireFit::Short) {
+                params.push_back({{"name", "wire_range"}, {"verdict", WARN}});
+                demote();
+                penalty += opt.gate_weight * warn_penalty(std::nullopt);
+                notes.push_back("wire range does not cover the original's: " + o_said + " -> " +
+                                s_said +
+                                " — wires the original takes may not be held or may not fit; "
+                                "check the wire size the design uses");
+            } else if (area == WireFit::Covered || awg == WireFit::Covered) {
+                params.push_back({{"name", "wire_range"}, {"verdict", PASS}});
+            } else if (o_area.stated() || o_awg.stated() || s_area.stated() || s_awg.stated()) {
+                params.push_back({{"name", "wire_range"}, {"verdict", UNVERIFIED}});
+                notes.push_back("wire range not established (original: " + o_said +
+                                ", substitute: " + s_said +
+                                ") — confirm from the datasheets that the substitute takes the "
+                                "wire size the design uses");
+            }
+            // A range the record states but no wire can have (reversed, or AWG 2178) was read as
+            // unstated: say whose, so the 'not stated' above is not taken for a silent record.
+            const auto unusable = [&](const json& rec, const char* k, const char* whose,
+                                      const char* what) {
+                const auto it = rec.find(k);
+                if (it == rec.end() || it->is_null()) return;
+                if (!it->is_boolean())
+                    throw std::invalid_argument(std::string("cross_reference: connector '") + k +
+                                                "' must be true, false or null");
+                if (it->get<bool>())
+                    notes.push_back(std::string("the ") + whose + "'s record states " + what +
+                                    " wire range that is reversed or impossible; it is treated "
+                                    "as not stated — confirm the wire range from the datasheet");
+            };
+            unusable(original, "wire_area_unusable", "original", "a cross-section");
+            unusable(original, "wire_awg_unusable", "original", "an AWG");
+            unusable(cand, "wire_area_unusable", "substitute", "a cross-section");
+            unusable(cand, "wire_awg_unusable", "substitute", "an AWG");
         }
         // The dielectric withstanding (proof) voltage (dielectric_withstanding_V in kConnector;
         // ABT #3085). The table loop has graded it (a lower one WARNs, penalised there); this

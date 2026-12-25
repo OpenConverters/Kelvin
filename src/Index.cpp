@@ -906,6 +906,12 @@ void row_io(Ar& ar, ConnectorRow& r) {
     ar.dbl(r.stack_height);   // v29 (ABT #3102: familyDetails.stackHeight)
     ar.dblvec(r.mated_heights);  // v30 (ABT #3284: mating.matesWith[].matedHeight)
     ar.boolean(r.is_production);
+    ar.dbl(r.wire_area_min);     // v34 (ABT #3652: familyDetails.wireGaugeRange)
+    ar.dbl(r.wire_area_max);     // v34
+    ar.dbl(r.wire_awg_min);      // v34
+    ar.dbl(r.wire_awg_max);      // v34
+    ar.boolean(r.wire_area_unusable);  // v34
+    ar.boolean(r.wire_awg_unusable);   // v34
 }
 
 template <class Ar>
