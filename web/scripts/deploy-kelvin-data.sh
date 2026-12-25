@@ -32,7 +32,9 @@
 #       SKIP_SITEMAPS=1           do not build/ship the part index (part pages then answer 503
 #                                 until ship-sitemaps.sh runs); the data-version guard is skipped
 #       SKIP_QUALITY=1            do not ship the /quality page (unchanged)
-#       SKIP_PREWARM=1            do not pre-warm the MCPs after the window
+#       SKIP_PREWARM=1            do not pre-warm the MCPs after the window. The part-page check at
+#                                 the end then meets a cold server: it waits out "busy" answers, a
+#                                 bounded number of times, and fails the script after that
 #       KELVIN_WINDOW_HOOK='cmd'  run (locally, via bash -c) inside the window after the relink,
 #                                 before the MCPs start: a release stages its engine files here
 #       KELVIN_WINDOW_SERVICES    services stopped/started in the window
@@ -251,11 +253,14 @@ fi
 #           rename the staged files over the live ones, relink the engines' index dirs to the new
 #           shards, activate the part index, run KELVIN_WINDOW_HOOK (a release stages its engine
 #           files here), prove the part index matches the data, start the MCPs, wait for /health.
-#      C. after the window: pre-warm, check what browsers receive, sample the part pages live.
+#      C. after the window: pre-warm, check what browsers receive, sample the part pages live, in
+#         that order. "Busy, retry" answers (503 with Retry-After) are asked again a bounded number
+#         of times; any other failure stops the script at once or after the sample, and then the
+#         new data is live while the site deploys that follow a release have not run (ABT #4094).
 #    Why the MCP must be OFF during the swap and not merely restarted afterwards: its engines hold
 #    the OLD shards (hard links in KELVIN_INDEX_DIR) and re-check them against the NDJSON path on
 #    every open. Once the path holds the new file the check fails ("the index does not match its
-#    source") and the engine rebuilds the shard in-process under MemoryMax=3G: 112 errors and two
+#    source") and the engine rebuilds the shard in-process under its MemoryMax (3G then): 112 errors and two
 #    OOM kills in r51. And the part index must change in the same window as the data, or every part
 #    page answers 503 PartIndexError until it is shipped (848 x 503 in r51).
 #
@@ -497,7 +502,8 @@ print(f"  {base}: serving the deployed buildIds")
 PY
   rm -f /tmp/kelvin-live-manifest.$$
 done
-# 6. The part index went live inside the window; prove it serves real part pages. (SKIP_SITEMAPS=1
+# 6. The part index went live inside the window; prove it serves real part pages. It runs after the
+# pre-warm, and waits out a busy server (see ship-sitemaps.sh). (SKIP_SITEMAPS=1
 # leaves the part index alone: it then goes stale and the service answers 503 for part pages
 # built from a different catalogue until ship-sitemaps.sh is run.)
 if [[ -z "${SKIP_SITEMAPS:-}" ]]; then "$HERE/scripts/ship-sitemaps.sh" --verify "$SITEMAP_OUT"; fi

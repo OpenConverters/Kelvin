@@ -15,7 +15,11 @@
 #               just as out of step with the new data.
 #
 # The service refuses (503) a sitemap built from a different catalogue than the one it serves,
-# so a bad ship is caught by the first request of the verify. Called by deploy-kelvin-data.sh.
+# so a bad ship is caught by the first request of the verify. A 503 WITH a Retry-After header is not
+# that: the server sends it only for "busy, the same request works later" (mcp/errors.py
+# RETRY_AFTER). Such a URL is asked again after BUSY_PAUSE seconds, at most BUSY_TRIES times, and at
+# most BUSY_TOTAL such pauses in the whole run; still busy after that is a failure (ABT #4094).
+# Called by deploy-kelvin-data.sh.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
@@ -27,6 +31,9 @@ SSH="ssh -i $HOME/.ssh/om_scaleway -o StrictHostKeyChecking=no"
 REMOTE=/cache/kelvin-mcp-public/sitemaps
 BASE=https://kelvin.openconverters.com
 SAMPLE="${SAMPLE:-60}"
+BUSY_TRIES="${BUSY_TRIES:-10}"
+BUSY_PAUSE="${BUSY_PAUSE:-15}"
+BUSY_TOTAL="${BUSY_TOTAL:-40}"
 
 [[ -f "$DIR/build.json" && -f "$DIR/sitemap.xml" ]] || { echo "no finished sitemap build in $DIR" >&2; exit 1; }
 
@@ -54,7 +61,22 @@ case "$MODE" in
   all)      upload; activate;;
 esac
 
-code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/sitemap.xml")
+HEADERS="$(mktemp)"
+trap 'rm -f "$HEADERS"' EXIT
+paused=0
+code=""
+fetch() {   # URL -> $code; 000 = no answer. Waits out "busy", within the limits above.
+  local try
+  for ((try = 1; ; try++)); do
+    code=$(curl -s -o /dev/null -D "$HEADERS" -w '%{http_code}' "$1") || code=000
+    [[ "$code" == 503 ]] && grep -qi '^retry-after:' "$HEADERS" || return 0
+    if (( try >= BUSY_TRIES || paused >= BUSY_TOTAL )); then code="503 (still busy)"; return 0; fi
+    paused=$((paused + 1))
+    sleep "$BUSY_PAUSE"
+  done
+}
+
+fetch "$BASE/sitemap.xml"
 if [[ "$code" != 200 ]]; then
   echo "live /sitemap.xml answered $code (503 = built from a different catalogue than the box serves)" >&2
   restore
@@ -74,11 +96,11 @@ PY
 )
 for url in "${URLS[@]}"; do
   n=$((n + 1))
-  code=$(curl -s -o /dev/null -w '%{http_code}' "$url")
-  [[ "$code" == 429 ]] && { sleep 5; code=$(curl -s -o /dev/null -w '%{http_code}' "$url"); }
+  fetch "$url"
+  [[ "$code" == 429 ]] && { sleep 5; fetch "$url"; }
   if [[ "$code" != 200 ]]; then echo "  $code  $url" >&2; bad=$((bad + 1)); fi
   sleep 1.6
 done
 if (( bad )); then echo "$bad of $n sampled sitemap URLs are not served" >&2; restore; fi
 $SSH "$HOST" "rm -rf $REMOTE.old"
-echo "sitemaps live and verified ($n sampled URLs all 200)"
+echo "sitemaps live and verified ($n sampled URLs all 200, $paused pause(s) for a busy server)"

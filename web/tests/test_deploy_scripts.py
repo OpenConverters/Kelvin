@@ -191,6 +191,118 @@ def test_prewarm_fails_when_a_service_is_down():
             assert r.returncode == 1 and "not active" in r.stderr, r
 
 
+def _tool(b, name, body):
+    f = b.t / "bin" / name
+    f.write_text("#!/bin/bash\n" + body + "\n")
+    f.chmod(0o755)
+
+
+def test_prewarm_waits_out_a_busy_server_and_nothing_else():
+    """The remote call answers with the exit codes of `codes` in turn, then 0 (75 = busy)."""
+    for codes, tries, ok, pauses in (("75 75", "10", True, 2), ("75 75 75", "3", False, 2),
+                                     ("1", "10", False, 0), ("75 1", "10", False, 1)):
+        with tempfile.TemporaryDirectory() as d:
+            b = Box(d)
+            _tool(b, "sleep", 'echo "sleep $1" >> "$T/calls"')
+            (b.t / "codes").write_text("\n".join(codes.split()) + "\n")
+            _tool(b, "timeout", 'cat > /dev/null\n'
+                  'c=$(head -1 "$T/codes"); sed -i 1d "$T/codes"; exit ${c:-0}')
+            r = b.run("prewarm-mcp.sh", "mosfet", BUSY_TRIES=tries)
+            assert (r.returncode == 0) == ok, (codes, r)
+            assert b.calls.count("sleep 15") == pauses, (codes, b.calls)
+            assert ok or "pre-warm FAILED: mosfet on port 8412" in r.stderr, r
+
+
+def test_warmcall_tells_busy_from_broken():
+    import http.server
+    import sys
+    import threading
+    answers = {"/ok": (200, None), "/busy": (503, "5"), "/broken": (503, None), "/gone": (404, None)}
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            status, retry = answers[self.path]
+            self.send_response(status)
+            if retry:
+                self.send_header("Retry-After", retry)
+            self.end_headers()
+
+        def log_message(self, *_args):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        for path, code in (("/ok", 0), ("/busy", 75), ("/broken", 1), ("/gone", 1)):
+            r = subprocess.run([sys.executable, str(SCRIPTS / "warmcall.py"),
+                                f"http://127.0.0.1:{server.server_port}{path}"], capture_output=True)
+            assert r.returncode == code, (path, r)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def verify(answers, **env):
+    """ship-sitemaps.sh --verify over three listed parts. `answers`: path -> what the site says each
+    time it is asked, the last one for ever ("busy" = 503 + Retry-After); 200 when not named."""
+    with tempfile.TemporaryDirectory() as d:
+        b = Box(d)
+        maps = b.t / "maps"
+        maps.mkdir()
+        (maps / "build.json").write_text("{}")
+        (maps / "sitemap.xml").write_text("<x/>")
+        (maps / "sitemap-mosfet-1.xml").write_text(
+            "".join(f"<loc>https://site.invalid/part/mosfet/{p}</loc>" for p in "ABC"))
+        (b.t / "answers").mkdir()
+        for path, says in answers.items():
+            (b.t / "answers" / path.replace("/", "_")).write_text("\n".join(says) + "\n")
+        _tool(b, "sleep", 'echo "sleep $1" >> "$T/calls"')
+        _tool(b, "curl", r'''
+echo "curl $*" >> "$T/calls"
+headers=/dev/null; url="${@: -1}"
+while [ $# -gt 0 ]; do [ "$1" = -D ] && headers="$2"; shift; done
+path="${url#https://site.invalid}"; f="$T/answers/${path//\//_}"; says=200
+if [ -f "$f" ]; then says=$(head -1 "$f"); [ "$(wc -l < "$f")" -gt 1 ] && sed -i 1d "$f"; fi
+case "$says" in
+  none) exit 7;;
+  busy) printf 'HTTP/2 503\r\nretry-after: 5\r\n\r\n' > "$headers"; printf 503;;
+  *) printf 'HTTP/2 %s\r\n\r\n' "$says" > "$headers"; printf "$says";;
+esac''')
+        r = b.run("ship-sitemaps.sh", "--verify", str(maps), **env)
+        return r.returncode, r.stdout + r.stderr, b.calls.count("sleep 15")
+
+
+def test_the_part_page_check_waits_out_a_busy_server():
+    code, said, pauses = verify({"/sitemap.xml": ["busy", "200"],
+                                 "/part/mosfet/B": ["busy", "busy", "200"]})
+    assert code == 0 and "verified (3 sampled URLs all 200" in said and pauses == 3, said
+
+
+def test_the_part_page_check_gives_up_on_a_server_that_stays_busy():
+    code, said, pauses = verify({"/part/mosfet/B": ["busy"]}, BUSY_TRIES="4")
+    assert code == 1 and "503 (still busy)" in said and "1 of 3" in said and pauses == 3, said
+    busy = {f"/part/mosfet/{p}": ["busy"] for p in "ABC"}
+    code, said, pauses = verify(busy, BUSY_TOTAL="5")          # the limit of the whole run
+    assert code == 1 and "3 of 3" in said and pauses == 5, said
+
+
+def test_the_part_page_check_does_not_wait_on_a_real_failure():
+    for says in ("503", "404", "500", "none"):                 # 503 alone: a stale or missing index
+        code, said, pauses = verify({"/part/mosfet/B": [says]})
+        assert code == 1 and "1 of 3" in said and pauses == 0, (says, said)
+        code, said, pauses = verify({"/sitemap.xml": [says]})
+        assert code == 1 and "live /sitemap.xml answered" in said and pauses == 0, (says, said)
+
+
+def test_the_data_deploy_prewarms_before_it_checks_the_part_pages():
+    lines = (SCRIPTS / "deploy-kelvin-data.sh").read_text().splitlines()
+
+    def at(call):
+        return next(i for i, l in enumerate(lines) if call in l and not l.lstrip().startswith("#"))
+    assert (at("=== WINDOW CLOSED") < at('scripts/prewarm-mcp.sh"')
+            < at('scripts/ship-sitemaps.sh" --verify'))
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
