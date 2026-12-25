@@ -6446,7 +6446,13 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             // ABT #2857): capped at minor_review above, and never 'recommended' — the status
             // is demoted. Samtec TW-32-09-F-S-235-090 (2 mm) took TE 6600330-9 (no pitch on
             // record) as the top 'recommended' candidate. Related: ABT #558.
-            if (os && std::string(a.key) == "pitch_mm") demote();
+            // It also costs the unverified-land rung (ABT #530): a connector's pitch is its land
+            // pattern, and with no cost 1718523520 (no pitch on record) ranked first, penalty 0,
+            // for the 2.54 mm card-edge 392-020-541-108. Below a pitch known to differ.
+            if (os && std::string(a.key) == "pitch_mm") {
+                demote();
+                penalty += opt.footprint_weight * kUnknownDimPenalty;
+            }
             notes.push_back(std::string(a.what) + " not established (original: " +
                             said(original, a.key) + ", substitute: " + said(cand, a.key) +
                             ") — " + a.confirm + " from the datasheets");
