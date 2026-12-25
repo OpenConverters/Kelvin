@@ -2586,6 +2586,15 @@ std::optional<BjtRow> extract_bjt(const json& env) {
             pos(h))
             r.hfe_max = *h;
     if (auto pd = get_num(*elec, "powerDissipation"); pos(pd)) r.power_dissipation = *pd;
+    // The basis that rating is stated at (v34, ABT #3739), the schema's enum. Absent or null stays
+    // Unstated; any other value is a data error, never a guess.
+    if (const json* b = obj_get(*elec, "powerDissipationBasis"); b && !b->is_null()) {
+        const auto stated = b->is_string() ? power_basis_from(b->get<std::string>()) : std::nullopt;
+        if (!stated)
+            throw std::invalid_argument(*mpn + ": electrical.powerDissipationBasis " + b->dump() +
+                                        " is not one of case / ambient / board");
+        r.power_dissipation_basis = *stated;
+    }
     // The package total of a multi-die part (v34, ABT #3652), beside dies[], not in electrical.
     if (auto pp = get_num(*di, "packagePowerDissipation"); pos(pp))
         r.package_power_dissipation = *pp;

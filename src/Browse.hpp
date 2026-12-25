@@ -501,6 +501,13 @@ inline void scalar_extra_json(const AnalogRow& r, json& o) {
                                ? json(nullptr)
                                : json(isolation_class_name(r.isolation_class));
 }
+// The basis a BJT's power rating is stated at (v34, ABT #3739) as the schema's enum string, null
+// when the record states none. Not a filter field, and not compared yet.
+inline void scalar_extra_json(const BjtRow& r, json& o) {
+    o["power_dissipation_basis"] = r.power_dissipation_basis == PowerBasis::Unstated
+                                       ? json(nullptr)
+                                       : json(power_basis_name(r.power_dissipation_basis));
+}
 // A resistor's stated derating curve (v18) as two parallel arrays, or null when the record
 // states none — never an empty curve, which would read as "derates to nothing".
 inline void scalar_extra_json(const ResistorRow& r, json& o) {

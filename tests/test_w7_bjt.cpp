@@ -362,3 +362,39 @@ TEST_CASE("ABT #4028: a gain without a stated minimum gives no minimum hFE",
     CHECK_FALSE(kelvin::present(row->hfe_min));
     CHECK(row->hfe_max == 220.0);
 }
+
+// ── ABT #3739: the basis of a power rating, carried only ────────────────────────────────────
+// Extraction and storage; no verdict reads it yet. The old row has no such field.
+TEST_CASE("ABT #3739: the BJT row carries the stated power rating basis, through the shard",
+          "[w7-3739][bjt][index]") {
+    const char* const file = "w7_3739_bjt_power_basis.ndjson";
+    const json r = bjt_rows(file, 5);
+    CHECK(r.at("MJE722").at("power_dissipation_basis") == "ambient");
+    CHECK(r.at("KSD1692YS").at("power_dissipation_basis") == "case");
+    CHECK(r.at("BC847BL3").at("power_dissipation_basis").is_null());
+    CHECK(r.at("PDTA123TMB").at("power_dissipation_basis") == "board");
+    CHECK(r.at("PEMB13").at("power_dissipation_basis") == "board");  // from its identical dies
+
+    const auto built = kelvin::build_bjt_shard(fixture(file));
+    const auto back = kelvin::deserialize_bjt_shard(kelvin::serialize_shard(built));
+    REQUIRE(back.rows.size() == 5);
+    for (std::size_t i = 0; i < back.rows.size(); ++i)
+        CHECK(back.rows[i].power_dissipation_basis == built.rows[i].power_dissipation_basis);
+    CHECK(back.rows[0].power_dissipation_basis == kelvin::PowerBasis::Ambient);
+}
+
+TEST_CASE("ABT #3739: a basis outside the schema's enum is a data error, never a guess",
+          "[w7-3739][bjt]") {
+    std::ifstream in(fixture("w7_3739_bjt_power_basis.ndjson"));
+    std::string line;
+    REQUIRE(std::getline(in, line));  // MJE722, ambient
+    json env = json::parse(line);
+    json& basis = env["semiconductor"]["bjt"]["manufacturerInfo"]["datasheetInfo"]["electrical"]
+                     ["powerDissipationBasis"];
+    basis = nullptr;
+    CHECK(kelvin::extract_bjt(env)->power_dissipation_basis == kelvin::PowerBasis::Unstated);
+    basis = "Case";
+    CHECK_THROWS_AS(kelvin::extract_bjt(env), std::invalid_argument);
+    basis = 1;
+    CHECK_THROWS_AS(kelvin::extract_bjt(env), std::invalid_argument);
+}
