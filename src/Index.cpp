@@ -285,7 +285,15 @@ constexpr char kCurveMagic[8] = {'K', 'E', 'L', 'V', 'C', 'R', 'V', '\1'};
 // v33 also carries an analog part's stated insulation class (AnalogRow.isolation_class, the
 // IsolationClass enum as u32; PEAS isolationRating.isolationType; Alf 2026-12-24, ABT #4064), in
 // the same unreleased v33 revision.
-constexpr uint32_t kFormatVersion = 33;
+// v34 (Qarlos r50/r51 fix wave, 2026-12-25), each appended at the end of its row: every family, the
+// status and package its orderable codes state (ABT #4012, #3642); mosfet, time-limited current
+// and ambient-only power (#4046); capacitor termination (#2783); resistor qualification (#3327);
+// igbt gate voltage limit, Qg, Eon, isolated package, clamp voltage (#4011, #3245, #3641); bjt
+// input voltage limits, package power, power rating basis (#4026, #3652, #3739); varistor 2 ms
+// energy (#4024); analog INL, digital interface, surge voltage, creepage, clearance (#4065, #3145,
+// #3652); timing pull range and connector wire range (#3652). v33 shards are live, so every one
+// must be rebuilt and every engine redeployed together.
+constexpr uint32_t kFormatVersion = 34;
 
 // Identity of the code that produces rows, so a cached shard can be recognised as
 // having been built by a DIFFERENT extractor than the one running now (ABT #426).
