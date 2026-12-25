@@ -528,6 +528,10 @@ struct MosfetRow : RowBase {
     // carries, never a stand-in for id_continuous: read by the cross-reference only when a
     // substitute states no continuous rating. NaN = not stated.
     double id_pulsed = kNaN();
+    // v34 (ABT #4125): the Vds rating [V] the record states only on retracted provenance, moved
+    // here when vds_rated is left unstated (unstate_retracted_ratings). For the note that names
+    // it; never compared and never a rating. NaN = none withdrawn.
+    double vds_withdrawn = kNaN();
     // Python evidence tier: no stated (positive) Qg OR datasheet unusable. Written as
     // `!(qg_total > 0)` so an absent (NaN) Qg counts as incomplete — `qg_total <= 0` is false
     // for NaN.
@@ -538,6 +542,9 @@ struct MosfetRow : RowBase {
 struct DiodeRow : RowBase {
     // NaN by default (owner 2026-11-15, no defaults); the extractor sets each one it reads.
     double vrrm_rated = kNaN(), if_avg_rated = kNaN(), vf_typ = kNaN();
+    // v34 (ABT #4125): as MosfetRow::vds_withdrawn, for vrrm_rated [V]. Never set for a zener,
+    // whose vrrm_rated is its Vz.
+    double vrrm_withdrawn = kNaN();
     // NOT 0. Most of the catalogue publishes no reverse recovery at all — 15,165 of the
     // 17,888 diode records state neither, and only 719 state a charge — and writing 0 for
     // "not stated" is an in-band sentinel: it is the ideal diode, and the same bits the

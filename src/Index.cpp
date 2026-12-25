@@ -589,6 +589,7 @@ void row_io(Ar& ar, MosfetRow& r) {
     ar.dbl(r.pd_ambient_w);        // v34
     ar.dbl(r.pd_ambient_limit_s);  // v34
     ar.dbl(r.id_pulsed);           // v34 (ABT #4127)
+    ar.dbl(r.vds_withdrawn);       // v34 (ABT #4125)
     io_order_code_facts(ar, r);  // v34, keep last
 }
 
@@ -632,6 +633,7 @@ void row_io(Ar& ar, DiodeRow& r) {
     ar.dbl(r.esd_voltage_contact);     // v27 (ABT #2855: electrical.esdVoltageContact)
     ar.dbl(r.esd_voltage_air);         // v27 (ABT #2855: electrical.esdVoltageAir)
     ar.boolean(r.is_production);
+    ar.dbl(r.vrrm_withdrawn);          // v34 (ABT #4125)
     io_order_code_facts(ar, r);  // v34, keep last
 }
 

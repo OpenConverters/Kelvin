@@ -54,6 +54,7 @@ json base(const json& r) {
 json diode_spec(const json& r) {
     json s = base(r);
     s["vrrm"] = num_at(r, "vrrm_rated");
+    s["vrrm_withdrawn"] = num_at(r, "vrrm_withdrawn");
     s["if_avg"] = num_at(r, "if_avg_rated");
     s["vf"] = num_at(r, "vf_typ");
     s["vf_test_current"] = num_at(r, "vf_test_current");
@@ -83,7 +84,7 @@ json mosfet_spec(const json& r) {
     s["qg"] = num_at(r, "qg_total");
     for (const char* k : {"rds_on", "rds_on_vgs", "qg_vgs", "coss", "coss_vds", "vgs_max",
                           "vgs_threshold_max", "vgs_threshold_typ", "power_dissipation", "rth_jc",
-                          "id_pulsed"})
+                          "id_pulsed", "vds_withdrawn"})
         s[k] = num_at(r, k);
     for (const char* k : {"tj_max", "qrr", "trr", "id_ambient_ta", "id_ambient_a",
                           "id_transient_ta", "id_transient_a", "id_transient_s", "pd_ambient_ta",
@@ -242,4 +243,33 @@ TEST_CASE("ABT #4126: an Rds(on) warn names both values and the conduction loss"
     const json d = rank("mosfet", s, o);
     CHECK(verdict_of(d, "rds_on") == "pass");
     CHECK_FALSE(has_note(d, "higher on-resistance"));
+}
+
+// ABT #4125. The record holds 600 V and 17 ns under a source it has retracted. Old code: "the
+// original's record states no reverse voltage rating", and no word on the trr behind the worse
+// verdict, so the notes and the vrrm_withdrawn premise all fail there.
+TEST_CASE("ABT #4125: a withdrawn rating and a withdrawn trr are named",
+          "[w7-fet2][crossref][diode]") {
+    const json rows = diodes();
+    const json o = diode_spec(rows.at("Vishay|VS-HFA08TA60C-M3"));
+    REQUIRE(o.at("vrrm").is_null());
+    REQUIRE(o.at("vrrm_withdrawn") == 600.0);
+    for (const char* mpn : {"SF1005G", "UG1004G"}) {
+        const json s = diode_spec(rows.at(std::string("Taiwan Semiconductor|") + mpn));
+        REQUIRE(s.at("vrrm_withdrawn").is_null());
+        const json c = rank("diode", o, s);
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "vrrm") == "unverified");
+        CHECK(has_note(c, "the original's reverse voltage rating of 600 V is withdrawn: its only "
+                          "source is retracted (category browse page cited no exact order code"));
+        CHECK_FALSE(has_note(c, "states no reverse voltage rating"));
+        const std::string trr = verdict_of(c, "trr");
+        CHECK((trr == "warn" || trr == "fail"));  // the verdict stands
+        CHECK(has_note(c, "the comparison came out worse and that verdict stands"));
+        CHECK(has_note(c, kelvin::crossref::param_label("trr")));
+    }
+    // As the substitute: the hard rating is withdrawn, not "none".
+    const json b = rank("diode", diode_spec(rows.at("Taiwan Semiconductor|SF1005G")), o);
+    INFO(b.dump(1));
+    CHECK(has_note(b, "the substitute's rating of 600 V is withdrawn"));
 }

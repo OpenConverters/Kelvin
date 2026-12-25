@@ -269,7 +269,9 @@ export const XREF = [
       pd_ambient_w: r.pd_ambient_w ?? null, pd_ambient_limit_s: r.pd_ambient_limit_s ?? null,
       // v34 (ABT #4127): the pulsed drain current, read by the ranker only for a substitute that
       // states no continuous one. Never folded into `id`.
-      id_pulsed: nz(r.id_pulsed) }),
+      id_pulsed: nz(r.id_pulsed),
+      // v34 (ABT #4125): a Vds rating withdrawn with its source: named in a note, never compared.
+      vds_withdrawn: nz(r.vds_withdrawn) }),
     params: [
       { key: 'vds', label: 'Vds', row: 'vds_rated', unit: 'V' },
       { key: 'id', label: 'Id', row: 'id_continuous', unit: 'A' },
@@ -506,7 +508,9 @@ export const XREF = [
     // bridge original's pool is cut to stated bridges at that same edge. A non-bridge original
     // keeps its pool (browse has no exclusion filter); the ranker rejects the bridges in it.
     rangeFilters: (orig) => (orig?.internal_connection === 'bridge' ? { internal_connection: ['bridge'] } : {}),
+    // vrrm_withdrawn: v34 (ABT #4125), a rating withdrawn with its source: named, never compared.
     spec: (r) => ({ ...base(r), vrrm: nz(r.vrrm_rated), if_avg: nz(r.if_avg_rated), vf: nz(r.vf_typ),
+      vrrm_withdrawn: nz(r.vrrm_withdrawn),
       power_dissipation: nz(r.power_dissipation),
       qrr: r.qrr ?? null, trr: r.trr ?? null, technology: r.technology ?? '',
       // The stated die configuration fixes the basis of if_avg (a 'dual' package's

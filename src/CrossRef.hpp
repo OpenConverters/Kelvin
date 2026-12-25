@@ -580,6 +580,36 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
     return {};
 }
 
+// Whether a comparison drawn from `row` rests on a field only retracted provenance states.
+inline bool rests_on_retracted(const std::string& cat, const std::string& name, const json& row) {
+    const auto it = row.find("retracted_fields");
+    if (it == row.end() || !it->is_array() || it->empty()) return false;
+    const auto fields = comparison_source_fields(cat, name, row);
+    for (const json& f : *it)
+        if (f.is_string() &&
+            std::find(fields.begin(), fields.end(), f.get<std::string>()) != fields.end())
+            return true;
+    return false;
+}
+// A rating the row leaves unstated because its only source is retracted (Views.cpp
+// unstate_retracted_ratings) is on record, so a note may not say the record states none (ABT
+// #4125: VS-HFA08TA60C-M3, 600 V). Returns "of 600 V is withdrawn: its only source is retracted
+// (<reason>)", the figure only where the row carries it (<key>_withdrawn), or "" when nothing was
+// withdrawn.
+inline std::string withdrawn_rating_text(const std::string& cat, const std::string& key,
+                                         const json& row) {
+    if (num(row, key.c_str()) || !rests_on_retracted(cat, key, row)) return "";
+    std::string t;
+    if (const auto v = num(row, (key + "_withdrawn").c_str())) {
+        char b[48];
+        std::snprintf(b, sizeof b, "of %g V ", *v);
+        t = b;
+    }
+    const std::string why = str(row, "retraction_reason");
+    return t + "is withdrawn: its only source is retracted" +
+           (why.empty() ? std::string() : " (" + why + ")");
+}
+
 // ── Critical ratings ─────────────────────────────────────────────────────────
 // Directional ratings that PARAM_SPECS leaves out because Heaviside gates them
 // in its stress guardrails (G7 voltage stress, G8 current stress). `hard` means
@@ -2205,8 +2235,15 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
     // Primary ratings the ORIGINAL does not state and the substitute does (owner 2026-11-13,
     // Y2; is_primary_rating): each candidate is capped at minor_review with a note.
     std::vector<std::string> orig_unstated_primary;
+    std::vector<std::string> orig_withdrawn_primary;  // ABT #4125: "<rating> of 600 V is withdrawn..."
     auto orig_unstated = [&](const std::string& key) {
         const std::string l = primary_rating_label(key);
+        if (const std::string w = withdrawn_rating_text(cat, key, original); !w.empty()) {
+            if (std::find(orig_withdrawn_primary.begin(), orig_withdrawn_primary.end(),
+                          l + " " + w) == orig_withdrawn_primary.end())
+                orig_withdrawn_primary.push_back(l + " " + w);
+            return;
+        }
         if (std::find(orig_unstated_primary.begin(), orig_unstated_primary.end(), l) ==
             orig_unstated_primary.end())
             orig_unstated_primary.push_back(l);
@@ -9928,9 +9965,12 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                 {"energy_absorption_2ms", "single-pulse energy rating (2 ms)"}};
             const auto it = kHard.find(r.key);
             hard_rating_unverified = true;
+            const std::string gone = withdrawn_rating_text(cat, r.key, cand);  // ABT #4125
             notes.push_back(std::string("the original states a ") +
                             (it != kHard.end() ? it->second : r.key) +
-                            "; the substitute's record states none — this hard rating is "
+                            (gone.empty() ? std::string("; the substitute's record states none")
+                                          : "; the substitute's rating " + gone) +
+                            " — this hard rating is "
                             "UNVERIFIED, so the swap cannot be a drop-in; confirm it from the "
                             "datasheet");
         }
@@ -12896,26 +12936,26 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
     // The direction cannot then read 'upgrade' or 'equivalent' on unverified evidence.
     bool field_retraction_blind = false;
     if (!cand_retracted) {
-        auto in_list = [](const json& row, const std::vector<std::string>& fields) {
-            auto it = row.find("retracted_fields");
-            if (it == row.end() || !it->is_array()) return false;
-            for (const json& f : *it)
-                if (f.is_string() &&
-                    std::find(fields.begin(), fields.end(), f.get<std::string>()) != fields.end())
-                    return true;
-            return false;
-        };
         const bool orig_whole = flag(original, "provenance_retracted");
         std::vector<std::string> cand_axes, orig_axes;
+        // Axes compared worse (WARN / FAIL) on a retracted figure: named too, verdict and
+        // direction unchanged (ABT #4125; the verdict staying is owner 2026-11-13).
+        std::vector<std::string> cand_worse, orig_worse;
         auto add = [](std::vector<std::string>& v, const std::string& label) {
             if (std::find(v.begin(), v.end(), label) == v.end()) v.push_back(label);
         };
         for (auto& p : params) {
-            if (p.value("verdict", "") != PASS) continue;
+            const std::string verdict = p.value("verdict", "");
+            if (verdict != PASS && verdict != WARN && verdict != FAIL) continue;  // not compared
             const std::string name = p.value("name", "");
-            const bool s = in_list(cand, comparison_source_fields(cat, name, cand));
-            const bool o = !orig_whole && in_list(original, comparison_source_fields(cat, name, original));
+            const bool s = rests_on_retracted(cat, name, cand);
+            const bool o = !orig_whole && rests_on_retracted(cat, name, original);
             if (!s && !o) continue;
+            if (verdict != PASS) {
+                if (s) add(cand_worse, param_label(name));
+                if (o) add(orig_worse, param_label(name));
+                continue;
+            }
             p["verdict"] = UNVERIFIED;
             if (s) add(cand_axes, param_label(name));
             if (o) add(orig_axes, param_label(name));
@@ -12923,8 +12963,8 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
         for (const char* axis : {"footprint", "height_fit"}) {
             if (out.value(axis, "") != "fits") continue;
             const std::string name = std::string(axis) == "footprint" ? "footprint" : "height";
-            const bool s = in_list(cand, comparison_source_fields(cat, name, cand));
-            const bool o = !orig_whole && in_list(original, comparison_source_fields(cat, name, original));
+            const bool s = rests_on_retracted(cat, name, cand);
+            const bool o = !orig_whole && rests_on_retracted(cat, name, original);
             if (!s && !o) continue;
             out[axis] = "unknown";
             if (s) add(cand_axes, name == "footprint" ? "footprint" : "height");
@@ -12950,6 +12990,17 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                             " rest only on a source its record has retracted" + because(original) +
                             " — the comparison against them is unverified; confirm them from the "
                             "datasheet");
+        for (const bool of_cand : {true, false}) {
+            const auto& worse_axes = of_cand ? cand_worse : orig_worse;
+            if (worse_axes.empty()) continue;
+            notes.push_back(std::string(of_cand ? "the substitute's " : "the original's ") +
+                            join(worse_axes) +
+                            (worse_axes.size() == 1 ? " rests" : " rest") +
+                            " only on a source its record has retracted" +
+                            because(of_cand ? cand : original) +
+                            " — the comparison came out worse and that verdict stands, but it is "
+                            "drawn from a withdrawn figure; confirm it from the datasheet");
+        }
         field_retraction_blind = !cand_axes.empty() || !orig_axes.empty();
     }
 
@@ -12991,6 +13042,15 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                         "connector; confirm each from the datasheets");
     }
 
+    // The same cap for a rating the original's record states on a retracted source only: it says
+    // so instead of "states no" (ABT #4125).
+    for (const std::string& w : orig_withdrawn_primary) {
+        demote();
+        notes.push_back("the original's " + w +
+                        ". It was not used, so nothing holds the substitute to the original's "
+                        "requirement there — capped below drop_in; confirm the original's rating "
+                        "from its datasheet before this swap");
+    }
     if (!orig_unstated_primary.empty()) {
         std::string axes;
         for (size_t i = 0; i < orig_unstated_primary.size(); ++i)
@@ -13288,6 +13348,7 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                                     crystal_cl_unverified || igbt_config_unverified ||
                                     rds_on_over_gate_rating ||
                                     !orig_unstated_primary.empty() ||
+                                    !orig_withdrawn_primary.empty() ||  // ABT #4125
                                     !both_unstated_primary.empty() || cand_no_physical_data ||
                                     ac_rating_unverified || varistor_surge_waveform_unstated ||
                                     cand_inferred_only ||

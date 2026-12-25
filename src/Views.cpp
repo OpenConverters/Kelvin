@@ -1760,6 +1760,7 @@ int unstate_retracted_ratings(DiodeRow& r) {
                                                 : "electrical.reverseVoltage";
     int n = 0;
     if (field_retracted(r, src)) {
+        if (r.technology != "zener") r.vrrm_withdrawn = r.vrrm_rated;  // named only (ABT #4125)
         r.vrrm_rated = kNaN();
         ++n;
     }
@@ -1775,6 +1776,7 @@ int unstate_retracted_ratings(DiodeRow& r) {
 
 int unstate_retracted_ratings(MosfetRow& r) {
     if (!field_retracted(r, "electrical.drainSourceVoltage")) return 0;
+    r.vds_withdrawn = r.vds_rated;  // named only (ABT #4125)
     r.vds_rated = kNaN();
     return 1;
 }
