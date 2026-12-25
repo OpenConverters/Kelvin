@@ -6660,6 +6660,13 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             return out;
         };
         std::vector<double> o_mated = mated_of(original), s_mated = mated_of(cand);
+        // An FFC/FPC connector joins a cable to ONE board: there is no board spacing (ABT #4039).
+        // Its figure is its own height above the board, compared by the height rule (the
+        // physical-fit block below); no board-to-board row or note.
+        if (str(original, "family") == "fpcFfc") {
+            o_mated.clear();
+            s_mated.clear();
+        }
         const bool mated_judged = !o_mated.empty() || !s_mated.empty();
         if (mated_judged) {
             if (const auto h = num(original, "stack_height_m"); h && o_mated.empty())
@@ -10425,6 +10432,21 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                     "maximum, and the substitute's stated maximum is " +
                                     mm(*s_hmax) + " mm (nominal " + mm(*s_h) + " mm)");
             }
+        }
+        // ABT #4039: an FFC/FPC connector's matedHeight is its height above the board with the
+        // cable in (TAS 179d9a8: 1,138 records, one figure each, none with a mechanical.height;
+        // all 568 whose description prints a height print this one). Read as the height of a
+        // record that states no other; several different figures name no single height.
+        if (cat == "connector" && str(original, "family") == "fpcFfc") {
+            auto fill = [](std::optional<Dims>& d, const json& rec) {
+                if (d && d->height) return;
+                const auto it = rec.find("mated_heights_m");
+                if (it == rec.end() || !it->is_array() || it->size() != 1) return;
+                if (!d) d = Dims{};
+                d->height = it->front().get<double>();
+            };
+            fill(o_dims, original);
+            fill(s_dims, cand);
         }
         HeightFit hfit = height_fit(o_dims, s_dims);
         // ABT #3080 / #3097 / #3131: the over-voltage note's body claim (gross_over_rating)
