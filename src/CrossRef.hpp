@@ -6144,6 +6144,17 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
             // none and costs the flat warn.
             penalty += opt.gate_weight *
                        warn_penalty(verdict == outcome.verdict ? outcome.warn_depth : std::nullopt);
+            // A MOSFET's higher Rds(on) says so (ABT #4126: IPDQ65R017CFD7A, 17 mohm ->
+            // IXTK120N65X2, 23 mohm, was a bare 'warn' row; the FAIL has its note, ABT #3733).
+            if (cat == "mosfet" && spec.key == "rds_on" && o && s && *s > *o) {
+                char b[280];
+                std::snprintf(b, sizeof b,
+                              "higher on-resistance: %.4g mohm against the original's %.4g mohm "
+                              "(%s) — conduction loss rises in the same proportion at the same "
+                              "current; re-check the losses and the junction temperature",
+                              *s * 1e3, *o * 1e3, signed_pct(100.0 * (*s / *o - 1.0)).c_str());
+                notes.push_back(b);
+            }
         } else if (verdict == PASS && numeric && o && s) {
             // Isat: the like-for-like pair (isat_common above), else the raw figures.
             const auto ro = isat_common ? isat_common->first : o;

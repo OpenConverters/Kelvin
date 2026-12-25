@@ -225,3 +225,21 @@ TEST_CASE("ABT #4127: no upgrade while a higher gate charge is unverified",
     CHECK(verdict_of(d, "qg") == "unverified");
     CHECK(d.at("direction") == "upgrade");
 }
+
+// ABT #4126. 17 mohm -> 23 mohm (+35 %) was a "warn" row with nothing beside it. Old code: no such
+// note, so the first has_note check fails.
+TEST_CASE("ABT #4126: an Rds(on) warn names both values and the conduction loss",
+          "[w7-fet2][crossref][mosfet]") {
+    const json rows = mosfets();
+    const json o = mosfet_spec(rows.at("Infineon|IPDQ65R017CFD7A")),
+               s = mosfet_spec(rows.at("Littelfuse|IXTK120N65X2"));
+    const json c = rank("mosfet", o, s);
+    INFO(c.dump(1));
+    CHECK(verdict_of(c, "rds_on") == "warn");
+    CHECK(has_note(c, "higher on-resistance: 23 mohm against the original's 17 mohm (+35"));
+    CHECK(has_note(c, "conduction loss rises in the same proportion"));
+    // The other way round it is lower: a pass, and no such note.
+    const json d = rank("mosfet", s, o);
+    CHECK(verdict_of(d, "rds_on") == "pass");
+    CHECK_FALSE(has_note(d, "higher on-resistance"));
+}
