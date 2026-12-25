@@ -1253,6 +1253,34 @@ inline std::optional<PotentiometerConfiguration> potentiometer_configuration_fro
     return std::nullopt;
 }
 
+// v34 (ABT #4108): a DAC's output stage, AAS dac electrical.outputType.
+enum class DacOutputType : uint32_t {
+    Unstated = 0,
+    VoltageBuffered = 1,
+    VoltageUnbuffered = 2,
+    Current = 3,
+};
+inline constexpr uint32_t kDacOutputTypeMax = 3;
+
+// The schema's enum string; throws for Unstated.
+inline const char* dac_output_type_name(DacOutputType t) {
+    switch (t) {
+        case DacOutputType::VoltageBuffered: return "voltageBuffered";
+        case DacOutputType::VoltageUnbuffered: return "voltageUnbuffered";
+        case DacOutputType::Current: return "current";
+        case DacOutputType::Unstated: break;
+    }
+    throw std::logic_error("dac_output_type_name: the output type is not stated");
+}
+
+// The output type a schema enum string names; nullopt for any other string (the caller throws).
+inline std::optional<DacOutputType> dac_output_type_from(const std::string& s) {
+    for (uint32_t i = 1; i <= kDacOutputTypeMax; ++i)
+        if (s == dac_output_type_name(static_cast<DacOutputType>(i)))
+            return static_cast<DacOutputType>(i);
+    return std::nullopt;
+}
+
 // A catalogue magnetic (inductor / transformer / coupled-inductor / choke / chip-bead). Every
 // electrical datum is nullable (NaN when the datasheet omits it) — that is deliberate: the
 // magnetic selector RANKS on what is present rather than gating on it, so a part with a null
@@ -1547,6 +1575,12 @@ struct AnalogRow : RowBase {
     double temperature_coefficient = kNaN();  // ppm/K, signed as stated
     PotentiometerConfiguration potentiometer_configuration =
         PotentiometerConfiguration::Unstated;  // electrical.configuration, stated by 9
+    // v34 (ABT #4108): a DAC's speed and output stage, unstated on every other subtype. Of 358 DACs
+    // 291 state the update rate, 300 the settling time and 284 the output type (TAS 179d9a8). The
+    // rate is not `sample_rate`, which is an ADC's: AAS names the two apart.
+    double update_rate = kNaN();    // S/s (electrical.updateRate)
+    double settling_time = kNaN();  // s, to the accuracy the datasheet states
+    DacOutputType dac_output_type = DacOutputType::Unstated;  // electrical.outputType
 };
 
 // A catalogue timing device (quartz crystal / MEMS / XO / TCXO / ...). Browse-only projection

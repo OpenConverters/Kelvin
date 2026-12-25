@@ -539,6 +539,9 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "surge_isolation_voltage" || name == "creepage_m" || name == "clearance_m")
             return {"electrical.isolation"};                                           // #3652
         if (name == "digital_interface") return {"electrical.digitalInterface"};       // #3145
+        if (name == "update_rate") return {"electrical.updateRate"};                   // #4108
+        if (name == "settling_time") return {"electrical.settlingTime"};               // #4108
+        if (name == "dac_output_type") return {"electrical.outputType"};               // #4108
         if (name == "total_resistance") return {"electrical.totalResistance"};         // #4107
         if (name == "wiper_positions") return {"electrical.numberOfPositions"};        // #4107
         if (name == "resistance_tolerance")
@@ -780,6 +783,9 @@ inline const char* analog_primary_axis(const std::string& key, const std::string
     // by the PARAM_SPECS loop; named here for the order within a grade (ABT #2874).
     if (key == "total_resistance" && orig_subtype == "digitalPotentiometer")
         return "end-to-end resistance";
+    // A DAC's speed (ABT #4108), likewise.
+    if (key == "update_rate" && orig_subtype == "dac") return "update rate";
+    if (key == "settling_time" && orig_subtype == "dac") return "settling time";
     return nullptr;
 }
 // Both-unknown primary cap (owner decision 2026-11-14; both_unstated_primary in
@@ -3497,7 +3503,7 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
     bool flexible_termination_lost = false;  // ABT #2783: established WARN, cap major_review
     bool digital_interface_differs = false;  // ABT #3145: established FAIL, cap major_review
     // A primary axis or identity compared outside the PARAM_SPECS loop, stated by one record only
-    // (ABT #4107): what analog_primary_one_sided does, and the direction 'unknown'.
+    // (ABT #4107, #4108): what analog_primary_one_sided does, and the direction 'unknown'.
     bool analog_block_axis_one_sided = false;
     // Set when a stated identity differs; the rejection waits until every analog row and note is
     // written (the supply window's own rule).
@@ -8757,6 +8763,108 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                      potentiometer_configuration_name(o_st ? o_cfg : s_cfg));
         }
     }
+    // A DAC's speed, output stage and architecture (ABT #4108: DAC5681, 1 GS/s and 10.4 ns, took
+    // the SPI AD5666, 10 us, as drop_in; DAC70504, a buffered voltage output, took the current
+    // steering DAC38RF82). Decision 2026-12-25; a DAC original only:
+    //   * a lower update rate or a longer settling time: FAIL as a primary axis (major_review, not
+    //     a rejection: many designs do not use the full rate);
+    //   * a current output against a voltage one: FAIL and rejected. Buffered against unbuffered,
+    //     both voltage outputs, is not that difference: WARN and noted;
+    //   * another conversion architecture: WARN and noted, never the ADC's rejection;
+    //   * stated by one record only: UNVERIFIED and noted. The two speeds are primary axes and the
+    //     output type an identity, so each also takes their rule (owner 2026-11-21, B2): demoted,
+    //     capped at minor_review. No output type is read from an architecture.
+    // Neither: no row.
+    if (cat == "analog" && str(original, "subtype") == "dac") {
+        const auto row = [&](const char* name, const char* verdict) {
+            params.push_back({{"name", name}, {"verdict", verdict}});
+            if (verdict != WARN && verdict != FAIL) return;
+            demote();
+            penalty += opt.gate_weight *
+                       (verdict == FAIL ? kVerdictFailPenalty : kVerdictWarnPenalty);
+        };
+        const auto one_side = [&](const char* name, const char* what, bool original_states,
+                                  const std::string& figure) {
+            row(name, UNVERIFIED);
+            notes.push_back(std::string(original_states ? "the original's " : "the substitute's ") +
+                            what + " is " + figure + "; the " +
+                            (original_states ? "substitute's" : "original's") +
+                            " record states none — confirm it from the datasheet");
+        };
+        struct Speed {
+            const char *key, *what, *unit, *worse_word;
+            Dir better_dir;
+        };
+        for (const Speed& a :
+             {Speed{"update_rate", "update rate", "S/s", "lower", Dir::Higher},
+              Speed{"settling_time", "settling time", "s", "longer", Dir::Lower}}) {
+            const auto o_v = num(original, a.key), s_v = num(cand, a.key);
+            if (o_v && s_v) {
+                const bool behind = (a.better_dir == Dir::Higher ? *s_v < *o_v : *s_v > *o_v) &&
+                                    !same_stated_value(*s_v, *o_v);
+                row(a.key, behind ? FAIL : PASS);
+                if (behind) {
+                    ++worse;
+                    notes.push_back(std::string(a.worse_word) + " " + a.what + ": " +
+                                    analog_si(*s_v, a.unit) + " against the original's " +
+                                    analog_si(*o_v, a.unit) +
+                                    " — check it against the rate the design runs at");
+                } else {
+                    note_direction(a.better_dir, o_v, s_v);
+                }
+            } else if (o_v || s_v) {
+                one_side(a.key, a.what, o_v.has_value(), analog_si(o_v ? *o_v : *s_v, a.unit));
+                demote();
+                analog_block_axis_one_sided = true;
+            }
+        }
+
+        const auto output = [](const json& j) {
+            const auto it = j.find("dac_output_type");
+            if (it == j.end() || it->is_null()) return DacOutputType::Unstated;
+            const auto t = it->is_string() ? dac_output_type_from(it->get<std::string>())
+                                           : std::nullopt;
+            if (!t)
+                throw std::invalid_argument("cross_reference: '" + str(j, "mpn") +
+                                            "' dac_output_type " + it->dump() +
+                                            " is not an AAS DAC output type or null");
+            return *t;
+        };
+        const auto words = [](DacOutputType t) {
+            return t == DacOutputType::Current           ? "a current"
+                   : t == DacOutputType::VoltageBuffered ? "a buffered voltage"
+                                                         : "an unbuffered voltage";
+        };
+        const DacOutputType o_out = output(original), s_out = output(cand);
+        const bool o_st = o_out != DacOutputType::Unstated, s_st = s_out != DacOutputType::Unstated;
+        if (o_st && s_st) {
+            const bool rejects =
+                (o_out == DacOutputType::Current) != (s_out == DacOutputType::Current);
+            row("dac_output_type", rejects ? FAIL : o_out != s_out ? WARN : PASS);
+            if (o_out != s_out)
+                notes.push_back(std::string("output type differs: the original has ") +
+                                words(o_out) + " output, the substitute " + words(s_out) +
+                                " output" +
+                                (rejects ? "" : " — check the load the output drives"));
+            if (rejects) analog_identity_reject = "a different DAC output type";
+        } else if (o_st || s_st) {
+            one_side("dac_output_type", "output", o_st, words(o_st ? o_out : s_out));
+            demote();
+            analog_block_axis_one_sided = true;
+        }
+
+        const std::string o_a = str(original, "architecture"), s_a = str(cand, "architecture");
+        if (!o_a.empty() && !s_a.empty()) {
+            row("architecture", o_a == s_a ? PASS : WARN);
+            if (o_a != s_a)
+                notes.push_back("DAC architecture differs: the original is " + o_a +
+                                ", the substitute " + s_a +
+                                " — compare their accuracy and output behaviour in the "
+                                "datasheets");
+        } else if (!o_a.empty() || !s_a.empty()) {
+            one_side("architecture", "DAC architecture", !o_a.empty(), o_a.empty() ? s_a : o_a);
+        }
+    }
     // ── analog supply window (owner 2026-12-05, ABT #2963) ────────────────────
     // LT1125 (8-44 V) took OPA4397 / OPA4392 / OPA4328 (1.7-5.5 V) at major_review: the table's
     // supply rows only band each end. A substitute that does not cover the original's window
@@ -13369,9 +13477,10 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
     //     #3304; modulator_unproven)                          primary    note, demoted, cap
     //                                                                    major_review, direction
     //                                                                    'unknown'
-    //   digital potentiometer's end-to-end resistance, stated by
-    //     one record only (ABT #4107;
-    //     analog_block_axis_one_sided)                        primary    note, demoted, cap
+    //   digital potentiometer's end-to-end resistance (ABT
+    //     #4107), a DAC's update rate, settling time or output
+    //     type (ABT #4108), stated by one record only
+    //     (analog_block_axis_one_sided)                       primary    note, demoted, cap
     //                                                                    minor_review, direction
     //                                                                    'unknown'
     //   lifecycle: the part says production, all its orderable
@@ -13416,7 +13525,7 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                                     // Insulation class stated by one record only (ABT #4064).
                                     isolation_class_one_sided ||
                                     // An analog primary axis of its own block, one side only
-                                    // (ABT #4107).
+                                    // (ABT #4107, #4108).
                                     analog_block_axis_one_sided ||
                                     // An IGBT's isolated tab on one record only (ABT #3245).
                                     igbt_isolation_one_sided ||
@@ -13510,7 +13619,7 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                                             // (ABT #4064): not shown to be level or ahead.
                                             isolation_class_one_sided ||
                                             // An analog primary axis of its own block, one side
-                                            // only (ABT #4107).
+                                            // only (ABT #4107, #4108).
                                             analog_block_axis_one_sided ||
                                             // A bare modulator against an unstated interface
                                             // (ABT #3304).

@@ -951,6 +951,18 @@ void row_io(Ar& ar, AnalogRow& r) {
             r.potentiometer_configuration = static_cast<PotentiometerConfiguration>(cfg);
         }
     }
+    ar.dbl(r.update_rate);    // v34 (ABT #4108: dac electrical.updateRate)
+    ar.dbl(r.settling_time);  // v34 (ABT #4108: dac electrical.settlingTime)
+    {  // v34 (ABT #4108: dac electrical.outputType, DacOutputType as u32)
+        uint32_t out = static_cast<uint32_t>(r.dac_output_type);
+        ar.u32(out);
+        if constexpr (!Ar::writing) {
+            if (out > kDacOutputTypeMax)
+                throw ShardError(ShardFault::BadValue,
+                                 "kelvin: corrupt shard (DAC output type out of range)");
+            r.dac_output_type = static_cast<DacOutputType>(out);
+        }
+    }
     io_order_code_facts(ar, r);  // v34, keep last
 }
 

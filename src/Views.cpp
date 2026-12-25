@@ -3765,6 +3765,19 @@ std::optional<AnalogRow> extract_analog(const json& env) {
                 r.potentiometer_configuration = *cfg;
             }
         }
+        // A DAC's update rate, settling time and output stage (ABT #4108).
+        if (node->subtype == "dac") {
+            set_if_pos(r.update_rate, get_num(*elec, "updateRate"));
+            set_if_pos(r.settling_time, get_num(*elec, "settlingTime"));
+            if (const json* o = obj_get(*elec, "outputType"); o && !o->is_null()) {
+                const auto t = o->is_string() ? dac_output_type_from(o->get<std::string>())
+                                              : std::nullopt;
+                if (!t)
+                    throw std::invalid_argument(r.mpn + ": electrical.outputType " + o->dump() +
+                                                " is not an AAS DAC output type");
+                r.dac_output_type = *t;
+            }
+        }
         // A converter's INL (ABT #4065), in LSB as the schema defines it.
         set_if_pos(r.integral_nonlinearity, get_num(*elec, "integralNonlinearity"));
         set_if_pos(r.on_resistance, get_num(*elec, "onResistance"));

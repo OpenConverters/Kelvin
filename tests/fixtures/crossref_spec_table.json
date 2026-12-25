@@ -470,6 +470,7 @@
       {"key":"cmti","row":"cmti","kind":"positive"},
       {"key":"configuration","row":"configuration","kind":"truthyOrNull"},
       {"key":"creepage_m","row":"creepage","kind":"positive"},
+      {"key":"dac_output_type","row":"dac_output_type","kind":"orNull"},
       {"key":"data_rate","row":"data_rate","kind":"positive"},
       {"key":"default_output_state","row":"default_output_state","kind":"truthyOrNull"},
       {"key":"digital_interface","row":"digital_interface","kind":"orNull"},
@@ -517,6 +518,7 @@
       {"key":"retraction_reason","row":"provenanceRetractionReason","kind":"orEmpty"},
       {"key":"reverse_channels","row":"reverse_channels","kind":"orNull"},
       {"key":"sample_rate","row":"sample_rate","kind":"positive"},
+      {"key":"settling_time","row":"settling_time","kind":"positive"},
       {"key":"sfdr_db","row":"sfdr","kind":"positive"},
       {"key":"shutdown_pins","row":"shutdown_pins","kind":"orNull"},
       {"key":"slew_rate","row":"slew_rate","kind":"positive"},
@@ -530,6 +532,7 @@
       {"key":"temp_min_C","row":"temp_min_c","kind":"orNull"},
       {"key":"temperature_coefficient","row":"temperature_coefficient","kind":"orNull"},
       {"key":"total_resistance","row":"total_resistance","kind":"positive"},
+      {"key":"update_rate","row":"update_rate","kind":"positive"},
       {"key":"width_m","row":"widthM","kind":"positive"},
       {"key":"wiper_positions","row":"wiper_positions","kind":"positive"}
     ]},

@@ -789,7 +789,11 @@ export const XREF = [
       total_resistance: nz(r.total_resistance), wiper_positions: nz(r.wiper_positions),
       resistance_tolerance: nz(r.resistance_tolerance),
       temperature_coefficient: r.temperature_coefficient ?? null,
-      potentiometer_configuration: r.potentiometer_configuration ?? null }),
+      potentiometer_configuration: r.potentiometer_configuration ?? null,
+      // v34 (ABT #4108): a DAC's update rate (S/s; lower FAILs), settling time (s; longer FAILs)
+      // and output stage (the AAS enum string; current against voltage rejects).
+      update_rate: nz(r.update_rate), settling_time: nz(r.settling_time),
+      dac_output_type: r.dac_output_type ?? null }),
     // For an ADC original the architecture is a hard key too, so an ADC that does not state it
     // is not a verified original (the FAE honesty rule); for a switch or a multiplexer the
     // configuration is. Other subtypes compare neither.
@@ -846,6 +850,9 @@ export const XREF = [
       { key: 'surge_isolation_voltage', label: 'Vsurge', row: 'surge_isolation_voltage', unit: 'V' },
       { key: 'creepage_m', label: 'creepage', row: 'creepage', unit: 'm' },
       { key: 'clearance_m', label: 'clearance', row: 'clearance', unit: 'm' },
+      { key: 'update_rate', label: 'update rate', row: 'update_rate', unit: 'S/s' },
+      { key: 'settling_time', label: 'tsettle', row: 'settling_time', unit: 's' },
+      { key: 'dac_output_type', label: 'DAC out', row: 'dac_output_type', str: true },
       { key: 'total_resistance', label: 'Rab', row: 'total_resistance', unit: 'Ω' },
       { key: 'wiper_positions', label: 'positions', row: 'wiper_positions', unit: '' },
       { key: 'resistance_tolerance', label: 'Rab tol', row: 'resistance_tolerance', unit: '%', scale: 100 },

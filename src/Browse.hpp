@@ -401,6 +401,8 @@ inline const FieldTable<AnalogRow>& fields<AnalogRow>() {
          {"wiper_positions", &AnalogRow::wiper_positions},    // v34 (ABT #4107)
          {"resistance_tolerance", &AnalogRow::resistance_tolerance},        // v34 (ABT #4107)
          {"temperature_coefficient", &AnalogRow::temperature_coefficient},  // v34 (ABT #4107)
+         {"update_rate", &AnalogRow::update_rate},            // v34 (ABT #4108), a DAC's
+         {"settling_time", &AnalogRow::settling_time},        // v34 (ABT #4108), a DAC's
          {"body_length", &AnalogRow::length_m},
          {"body_width", &AnalogRow::width_m},
          {"body_height", &AnalogRow::height_m}},
@@ -536,6 +538,10 @@ inline void scalar_extra_json(const AnalogRow& r, json& o) {
         r.potentiometer_configuration == PotentiometerConfiguration::Unstated
             ? json(nullptr)
             : json(potentiometer_configuration_name(r.potentiometer_configuration));
+    // A DAC's output stage (v34, ABT #4108), null when unstated.
+    o["dac_output_type"] = r.dac_output_type == DacOutputType::Unstated
+                               ? json(nullptr)
+                               : json(dac_output_type_name(r.dac_output_type));
 }
 // The basis a BJT's power rating is stated at (v34, ABT #3739) as the schema's enum string, null
 // when the record states none. Not a filter field.

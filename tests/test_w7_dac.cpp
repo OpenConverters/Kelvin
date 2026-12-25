@@ -287,3 +287,156 @@ TEST_CASE("ABT #4107: each digital-potentiometer axis on its own",
     rheo["potentiometer_configuration"] = "divider";
     CHECK_THROWS_AS(rank(pot, {rheo}), std::invalid_argument);
 }
+
+// ---- ABT #4108 ---------------------------------------------------------------------------------
+// DAC5681 (1 GS/s, 10.4 ns) took AD5666 (10 us) as drop_in / equivalent, DAC70504 took the current
+// steering DAC38RF82 and DAC38RF85 as drop_in and AD5762R as drop_in / upgrade. On the old code no
+// row carries the three fields and a DAC's architecture has no verdict: every check below that
+// reads a verdict finds "".
+TEST_CASE("ABT #4108: a DAC's update rate, settling time and output type are carried",
+          "[w7-dac][abt-4108][analog]") {
+    const json r = rows("w7_4108_dacs.ndjson");
+    CHECK(r.at("DAC5681").at("update_rate") == 1e9);
+    CHECK(r.at("DAC5681").at("settling_time") == 1.04e-8);
+    CHECK(r.at("DAC5681").at("dac_output_type").is_null());
+    CHECK(r.at("AD5666").at("update_rate").is_null());
+    CHECK(r.at("AD5666").at("dac_output_type") == "voltageBuffered");
+    CHECK(r.at("DAC8811").at("dac_output_type") == "current");
+    // The rate is a DAC's own field, never an ADC's sample rate, and the other way round.
+    for (const auto& [mpn, row] : r.items()) {
+        INFO(mpn);
+        CHECK(row.at("sample_rate").is_null());
+    }
+    const json adc = rows("w7_3304_modulators.ndjson").at("AD7701");
+    CHECK(adc.at("sample_rate") == 4000.0);
+    CHECK(adc.at("update_rate").is_null());
+
+    const auto built = kelvin::build_analog_shard(fixture("w7_4108_dacs.ndjson"));
+    CHECK(rows_by_mpn(kelvin::deserialize_analog_shard(kelvin::serialize_shard(built))) == r);
+
+    // An output type outside the schema's enum is refused, never dropped.
+    std::ifstream in(fixture("w7_4108_dacs.ndjson"));
+    std::string line;
+    REQUIRE(std::getline(in, line));
+    json env = json::parse(line);
+    env.at("analog").at("dac").at("manufacturerInfo").at("datasheetInfo").at("electrical")
+        ["outputType"] = "voltage";
+    CHECK_THROWS_AS(kelvin::extract_analog(env), std::invalid_argument);
+}
+
+TEST_CASE("ABT #4108: the ticket's pairs are no longer drop_in",
+          "[w7-dac][abt-4108][crossref][analog]") {
+    const json r = rows("w7_4108_dacs.ndjson");
+    const json slow = one(r, "DAC5681", "AD5666");
+    INFO(slow.dump(1));
+    CHECK(verdict_of(slow, "settling_time") == "fail");
+    CHECK(has_note(slow, "longer settling time: 10 us against the original's 10.4 ns"));
+    CHECK(verdict_of(slow, "update_rate") == "unverified");
+    CHECK(has_note(slow, "the original's update rate is 1 GS/s; the substitute's record states "
+                         "none"));
+    CHECK(verdict_of(slow, "dac_output_type") == "unverified");
+    CHECK(has_note(slow, "the substitute's output is a buffered voltage; the original's record "
+                         "states none"));
+    CHECK(verdict_of(slow, "architecture") == "warn");
+    CHECK(has_note(slow, "the original is currentSteering, the substitute stringDac"));
+    CHECK(slow.at("status") == "partial");
+    CHECK(slow.at("grade") == "major_review");
+
+    // DAC38RF82 / 85 state no output type, so nothing can reject them: a current output is not
+    // read from their architecture.
+    for (const char* s : {"DAC38RF82", "DAC38RF85"}) {
+        const json rf = one(r, "DAC70504", s);
+        INFO(rf.dump(1));
+        CHECK(verdict_of(rf, "update_rate") == "pass");
+        CHECK(verdict_of(rf, "settling_time") == "unverified");
+        CHECK(verdict_of(rf, "dac_output_type") == "unverified");
+        CHECK(has_note(rf, "the original's output is a buffered voltage; the substitute's record "
+                           "states none"));
+        CHECK(verdict_of(rf, "architecture") == "warn");
+        CHECK(rf.at("status") == "partial");
+        CHECK(rf.at("grade") == "minor_review");
+        CHECK(rf.at("direction") != "upgrade");
+        CHECK(rf.at("direction") != "equivalent");
+    }
+
+    const json bip = one(r, "DAC70504", "AD5762R");
+    INFO(bip.dump(1));
+    CHECK(verdict_of(bip, "settling_time") == "fail");
+    CHECK(has_note(bip, "10 us against the original's 5 us"));
+    CHECK(verdict_of(bip, "dac_output_type") == "unverified");
+    CHECK(bip.at("grade") == "major_review");
+    CHECK(bip.at("direction") != "upgrade");
+    CHECK(bip.at("direction") != "equivalent");
+}
+
+TEST_CASE("ABT #4108: a current output against a voltage one is rejected, a slower DAC is not",
+          "[w7-dac][abt-4108][crossref][analog]") {
+    const json r = rows("w7_4108_dacs.ndjson");
+    // DAC8551 (buffered voltage) against DAC8811 (multiplying, current), both ways, 16 bits both.
+    for (const auto& [o, s] : {std::pair{"DAC8551", "DAC8811"}, std::pair{"DAC8811", "DAC8551"}}) {
+        const json c = one(r, o, s);
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "dac_output_type") == "fail");
+        CHECK(c.at("status") == "no_substitute");
+        CHECK(has_note(c, "output type differs"));
+        CHECK(has_note(c, "a current output"));
+        // What it was graded on is still there.
+        CHECK(verdict_of(c, "update_rate") != "");
+        CHECK(verdict_of(c, "architecture") == "warn");
+    }
+    // TLV5606 (102 kS/s, 3 us) -> TLC5615 (75 kS/s, 12.5 us), both buffered string DACs.
+    const json slow = one(r, "TLV5606", "TLC5615");
+    INFO(slow.dump(1));
+    CHECK(verdict_of(slow, "update_rate") == "fail");
+    CHECK(has_note(slow, "lower update rate: 75 kS/s against the original's 102 kS/s"));
+    CHECK(verdict_of(slow, "settling_time") == "fail");
+    CHECK(verdict_of(slow, "dac_output_type") == "pass");
+    CHECK(verdict_of(slow, "architecture") == "pass");
+    CHECK(slow.at("status") != "no_substitute");
+    CHECK(slow.at("grade") != "drop_in");
+    CHECK(slow.at("grade") != "minor_review");
+    const json fast = one(r, "TLC5615", "TLV5606");
+    CHECK(verdict_of(fast, "update_rate") == "pass");
+    CHECK(verdict_of(fast, "settling_time") == "pass");
+}
+
+// DAC8551 (200 kS/s, 10 us, buffered voltage, string) against itself with ONE value replaced.
+TEST_CASE("ABT #4108: each DAC axis on its own", "[w7-dac][abt-4108][crossref][analog]") {
+    const json r = rows("w7_4108_dacs.ndjson");
+    const json orig = analog_spec(r.at("DAC8551"));
+    const auto with = [&](const char* key, const json& v) {
+        json sub = orig;
+        sub["mpn"] = "DAC8551 with one value replaced";
+        sub[key] = v;
+        return rank(orig, {sub}).at("candidates").at(0);
+    };
+    const json base = with("update_rate", 200e3);
+    INFO(base.dump(1));
+    CHECK(base.at("status") == "recommended");
+    CHECK(base.at("direction") == "equivalent");
+    CHECK(base.at("grade") != "major_review");
+
+    for (const json& c : {with("update_rate", 199e3), with("settling_time", 11e-6)}) {
+        CHECK(c.at("status") == "partial");
+        CHECK(c.at("grade") == "major_review");
+        CHECK(c.at("direction") == "downgrade");
+    }
+    for (const char* key : {"update_rate", "settling_time", "dac_output_type"}) {
+        const json c = with(key, nullptr);
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, key) == "unverified");
+        CHECK(c.at("status") == "partial");
+        CHECK(c.at("grade") == "minor_review");
+        CHECK(c.at("direction") == "unknown");
+    }
+    // Two voltage outputs, one buffered and one not: a note, not a rejection.
+    const json unbuffered = with("dac_output_type", "voltageUnbuffered");
+    CHECK(verdict_of(unbuffered, "dac_output_type") == "warn");
+    CHECK(has_note(unbuffered, "a buffered voltage output, the substitute an unbuffered voltage"));
+    CHECK(unbuffered.at("grade") == "minor_review");
+    const json arch = with("architecture", "r2r");
+    CHECK(verdict_of(arch, "architecture") == "warn");
+    CHECK(arch.at("status") == "partial");
+    CHECK(arch.at("grade") == "minor_review");
+    CHECK_THROWS_AS(with("dac_output_type", "voltage"), std::invalid_argument);
+}
