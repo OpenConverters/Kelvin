@@ -3470,6 +3470,7 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
     bool isolation_class_one_sided = false;  // ABT #4064: primary, cap minor_review
     bool flexible_termination_lost = false;  // ABT #2783: established WARN, cap major_review
     bool digital_interface_differs = false;  // ABT #3145: established FAIL, cap major_review
+    bool modulator_unproven = false;  // ABT #3304: a bare modulator, no interface to match, cap major
     // The supply range among them (ABT #3347): the direction is then unproven too, see
     // out["direction"].
     bool analog_supply_unverified = false;
@@ -8158,7 +8159,11 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
     //     different class of part, and the note says so;
     //   * the substitute offers all of the original's: PASS;
     //   * some of them only: which one the design uses is not known, UNVERIFIED and noted;
-    //   * stated by one record only: UNVERIFIED and noted; no cap.
+    //   * stated by one record only: UNVERIFIED and noted; no cap, except
+    //   * a substitute stating nothing but a modulator's bitstream against an original that states
+    //     no interface (decision 2026-12-25, ABT #3304: AD7701 took ADS1203 and ADS1202 as
+    //     drop_in): still UNVERIFIED and noted, but demoted, capped at major_review, and the
+    //     direction 'unknown' if it read 'upgrade' / 'equivalent' (modulator_unproven).
     // Neither: no row. No interface is ever read from a pin name or a part number.
     if (cat == "analog") {
         auto interfaces = [](const json& j) -> uint32_t {
@@ -8226,6 +8231,10 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                                  : "") +
                             "; the " + (o_i ? "substitute's" : "original's") +
                             " record states none — confirm it from the datasheet");
+            if (!o_i && bare_modulator(s_i)) {
+                demote();
+                modulator_unproven = true;
+            }
         }
     }
     // The sample rate and the CMRR stated by one record only (ABT #4067: ADC3581, 10 MS/s, took
@@ -13177,6 +13186,11 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
     //     flexible_termination_lost)                          established WARN, cap major_review
     //   analog digital interface, none of the original's on the substitute
     //     (ABT #3145; digital_interface_differs)              established FAIL, cap major_review
+    //   analog substitute stating only a modulator's bitstream,
+    //     the original no interface (decided 2026-12-25, ABT
+    //     #3304; modulator_unproven)                          primary    note, demoted, cap
+    //                                                                    major_review, direction
+    //                                                                    'unknown'
     //   lifecycle: the part says production, all its orderable
     //     codes say otherwise (decided 2026-12-25, ABT #4012;
     //     lifecycle_contradiction)                            primary    note, demoted, cap
@@ -13235,6 +13249,8 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                                  flexible_termination_lost ||
                                  // Different digital interfaces (ABT #3145).
                                  digital_interface_differs ||
+                                 // A bare modulator against an unstated interface (ABT #3304).
+                                 modulator_unproven ||
                                  // A bare die against an unstated package (ABT #3763).
                                  bare_die_unstated,
                              hfit);
@@ -13307,6 +13323,9 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                                             // An insulation class stated by one record only
                                             // (ABT #4064): not shown to be level or ahead.
                                             isolation_class_one_sided ||
+                                            // A bare modulator against an unstated interface
+                                            // (ABT #3304).
+                                            modulator_unproven ||
                                             // An IGBT's isolated tab stated by one record only
                                             // (ABT #3245).
                                             igbt_isolation_one_sided ||

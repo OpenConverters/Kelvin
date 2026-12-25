@@ -240,6 +240,7 @@ if (KELVIN_BUILD_TESTS AND NOT EMSCRIPTEN AND KELVIN_TOP)
         tests/test_w7_order.cpp
         tests/test_w7_isat.cpp
         tests/test_w7_case.cpp
+        tests/test_w7_dac.cpp
         tests/test_review_index.cpp
         tests/test_review_exact.cpp
         tests/test_review_engine.cpp
