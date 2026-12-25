@@ -90,6 +90,9 @@ export const XREF = [
       // 'interferenceSuppression'), null when unstated. Two different stated applications are
       // major_review; one stated by a single record caps the pair below drop_in.
       application: r.application ?? null,
+      // v34 (Alf 2026-12-25, ABT #4134): MAS part.numberOfWindings, null when unstated. Common-mode
+      // chokes only: two stated counts that differ are rejected.
+      number_of_windings: nz(r.number_of_windings),
       ...magneticCurves(r) }),
     params: [
       { key: 'value', label: 'L', row: 'inductance', unit: 'H' },
@@ -1013,6 +1016,8 @@ const BEAD_VARIANT = {
     automotive: r.automotive || null,
     // v33 (owner 2026-12-21, ABT #3649): MAS part.application, as on the inductor model.
     application: r.application ?? null,
+    // v34 (Alf 2026-12-25, ABT #4134): the winding count, for a signal CMC ranked by this model.
+    number_of_windings: nz(r.number_of_windings),
     ...magneticCurves(r) }),
   params: [
     { key: 'impedance_100mhz', label: 'Z@100M', row: 'impedance_100mhz', unit: 'Ω' },
@@ -1053,10 +1058,14 @@ const CMC_IMPEDANCE_VARIANT = { ...BEAD_VARIANT }
 const CABLE_CORE_VARIANT = {
   ...BEAD_VARIANT,
   spec: (r) => ({ ...BEAD_VARIANT.spec(r),
-    cable_max_diameter_m: nz(r.cable_max_diameter), number_turns: nz(r.number_turns) }),
+    cable_max_diameter_m: nz(r.cable_max_diameter), number_turns: nz(r.number_turns),
+    // v34 (Alf 2026-12-25, ABT #4138): 'solidRing' / 'snapOn' / 'split' / 'screwable', null when
+    // unstated. Two different forms warn (at most minor_review).
+    mounting_form: r.mounting_form ?? null }),
   params: [
     { key: 'cable_max_diameter_m', label: 'cable Ø max', row: 'cable_max_diameter', unit: 'm' },
     { key: 'number_turns', label: 'passes', row: 'number_turns', unit: '' },
+    { key: 'mounting_form', label: 'form', row: 'mounting_form', str: true },
     ...BEAD_VARIANT.params,
   ],
 }

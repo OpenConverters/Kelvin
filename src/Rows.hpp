@@ -1107,6 +1107,38 @@ struct VaristorRow : RowBase {
     double diameter_min = kNaN();
 };
 
+// v34 (Alf 2026-12-25, ABT #4138): how a cable core is mounted on the cable, MAS cableCore
+// electrical.mountingForm (solidRing / snapOn / split / screwable). Unstated is its own value,
+// never read as any of the four; another string is a data error (the extractor throws).
+enum class CableCoreMountingForm : uint32_t {
+    Unstated = 0,
+    SolidRing = 1,
+    SnapOn = 2,
+    Split = 3,
+    Screwable = 4,
+};
+inline constexpr uint32_t kCableCoreMountingFormMax =
+    static_cast<uint32_t>(CableCoreMountingForm::Screwable);
+
+// The schema's enum string for a stated form; throws for Unstated (there is no string).
+inline const char* cable_core_mounting_form_name(CableCoreMountingForm f) {
+    switch (f) {
+        case CableCoreMountingForm::SolidRing: return "solidRing";
+        case CableCoreMountingForm::SnapOn: return "snapOn";
+        case CableCoreMountingForm::Split: return "split";
+        case CableCoreMountingForm::Screwable: return "screwable";
+        case CableCoreMountingForm::Unstated: break;
+    }
+    throw std::logic_error("cable_core_mounting_form_name: the mounting form is not stated");
+}
+// The form a schema string names, or none for any other string.
+inline std::optional<CableCoreMountingForm> cable_core_mounting_form(const std::string& s) {
+    for (const auto f : {CableCoreMountingForm::SolidRing, CableCoreMountingForm::SnapOn,
+                         CableCoreMountingForm::Split, CableCoreMountingForm::Screwable})
+        if (s == cable_core_mounting_form_name(f)) return f;
+    return std::nullopt;
+}
+
 // v33 (owner 2026-12-21, ABT #3649): MAS magneticDatasheetPart.application (schemas/magnetic.json
 // -> utils.json#/$defs/application, MAS 41f5ddc): the application class the maker states for the
 // part. Unstated is its own value, never read as any of the three. An application string other
@@ -1411,6 +1443,13 @@ struct MagneticRow : RowBase {
     // v34 (Alf 2026-12-24, ABT #2779): the record's typical (nominal) DCR, whether or not it also
     // states a maximum, so the cross-reference can compare typical with typical. NaN = none.
     double dcr_typical = kNaN();
+    // v34 (Alf 2026-12-25, ABT #4134): MAS part.numberOfWindings as stated, NaN when unstated
+    // (never derived from the turns ratios or the device type). The cross-reference compares it
+    // for common-mode chokes: a two-winding choke does not replace a three-phase one.
+    double number_of_windings = kNaN();
+    // v34 (Alf 2026-12-25, ABT #4138): a cable core's mounting form (see CableCoreMountingForm);
+    // Unstated for every other device type.
+    CableCoreMountingForm mounting_form = CableCoreMountingForm::Unstated;
     // v22 (owner 2026-11-14, price): the record's distributor unit costs as a JSON array of
     // {distributor, unitCost, currency[, moq]}; empty when the record states none.
     std::string price_quotes;

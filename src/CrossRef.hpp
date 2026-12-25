@@ -407,6 +407,8 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "shielded") return {"part.shielded"};
         if (name == "automotive_grade") return {"part.automotive"};  // v29 (ABT #3199)
         if (name == "application") return {"part.application"};     // v33 (ABT #3649)
+        if (name == "number_of_windings") return {"part.numberOfWindings"};  // v34 (ABT #4134)
+        if (name == "mounting_form") return {"electrical.mountingForm"};     // v34 (ABT #4138)
         return {};
     }
     if (cat == "connector") {
@@ -2464,6 +2466,12 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
     // code (same PARAM_SPECS row and hard-param set) but the owner's decision names
     // magnetics, so a bead keeps the unweighed treatment.
     bool magnetic_rated_absent = false;
+    // ... and the substitute's record states no saturation current either (Alf 2026-12-25, ABT
+    // #4135): nothing on record says what current it carries, so the grade is capped at
+    // major_review. IHDM1008BCEV3R3M30 (70 A) listed four chips stating no current at all as
+    // minor_review, above SPM12565VT-3R3M-D, major_review for the Isat it does state. An Isat
+    // read off the record's own L(I) curve counts as stated. Magnetics only, as above.
+    bool magnetic_no_current_data = false;
     // A magnetic's saturation current stated by NEITHER record (see the PARAM_SPECS loop): the
     // axis the match turns on was never compared, so 'upgrade' / 'equivalent' would be a claim
     // about a comparison not made — the direction is 'unknown' (owner, 2026-11-13).
@@ -3959,15 +3967,37 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
         if (rb.applies) {
             if (!rb.note.empty()) notes.push_back(rb.note);
             curve_override["rated_current"] = {rb.outcome, rb.orig_at, rb.sub_at};
+        } else if (cat == "magnetic") {
+            // One record states the temperature rise of its rated current, the other a rated
+            // current with none (Alf 2026-12-25, ABT #4137): compared as stated, with a note.
+            // CDRH30D14RNP-2R2NC (1.62 A at 40 K) took VLS3010CX-2R2M-1 (2.43 A) with no word.
+            const auto op = magcurve::read_rated_points(original),
+                       sp = magcurve::read_rated_points(cand);
+            const auto oi = num(original, "rated_current"), si = num(cand, "rated_current");
+            if (op.has_value() != sp.has_value() && oi && si) {
+                const auto& p = op ? *op : *sp;
+                std::string at;
+                for (std::size_t i = 0; i < p.rise.size(); ++i)
+                    at += (at.empty() ? "" : ", ") + magcurve::fmt(p.current[i], "A") + " at " +
+                          magcurve::fmt(p.rise[i], "K");
+                notes.push_back(std::string("the ") + (op ? "original's" : "substitute's") +
+                                " rated current is stated at a temperature rise (" + at +
+                                "); the " + (op ? "substitute's" : "original's") +
+                                " record states none for its " +
+                                magcurve::fmt(op ? *si : *oi, "A") +
+                                " — the two may not be rated on the same basis; confirm the "
+                                "rise from the datasheet");
+            }
         }
         // DCR on the kind of value both records state (Alf 2026-12-24, ABT #2779, dcr::
         // like_for_like): the verdict, the direction, the penalties and the 'also behind' note
         // all read this pair.
         const auto dc = dcr::like_for_like(original, cand);
-        if (dc.basis == dcr::Basis::Typical)
+        if (dc.basis == dcr::Basis::Typical) {
             curve_override["dcr"] = {compare_numeric(spec_for("dcr"), dc.orig, dc.sub), dc.orig,
                                      dc.sub};
-        else if (dc.basis == dcr::Basis::Different)
+            if (dc.shown_is_maximum) notes.push_back(dcr::typical_basis_note(dc));
+        } else if (dc.basis == dcr::Basis::Different)
             notes.push_back(dcr::different_basis_note(dc));
     }
     auto hz = [](double f) {
@@ -5993,7 +6023,8 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
             (spec.key == "rated_current" || spec.key == "dcr" || spec.key == "srf") &&
             detail::present(original, spec.key) && !detail::present(cand, spec.key)) {
             if (cat == "magnetic" && spec.key == "rated_current") {
-                // See magnetic_rated_absent: penalty + note, no demotion, no cap.
+                // See magnetic_rated_absent: penalty + note, no demotion, no cap, unless the
+                // substitute states no saturation current either (magnetic_no_current_data).
                 magnetic_rated_absent = true;
                 penalty += opt.gate_weight * kVerdictFailPenalty;
                 const auto o_ir = detail::jnum(original, spec.key);
@@ -6005,6 +6036,15 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                                 "substitute is ahead or behind is unknown; ranked below "
                                 "candidates that state it — confirm it from the datasheet "
                                 "before this swap");
+                if (!detail::present(cand, "rated_current_points") &&
+                    !detail::present(cand, "saturation_current") &&
+                    !detail::present(cand, "saturation_points")) {
+                    magnetic_no_current_data = true;
+                    demote();
+                    notes.push_back("the substitute's record states neither a rated nor a "
+                                    "saturation current, so nothing on record shows it carries "
+                                    "the original's current; capped at major review");
+                }
             } else {
                 magnetic_unweighed.push_back(param_label(spec.key));
             }
@@ -6794,7 +6834,7 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
     // above the nominal (tolerance_minus_pct / tolerance_plus_pct, v22); nothing is read from
     // a part-number letter. The original states a band and the substitute none -> UNVERIFIED
     // with a note, no cap (a secondary axis, as the capacitance band). The original states
-    // none -> not compared.
+    // none -> not compared; if the substitute states one, a note (Alf 2026-12-25, ABT #4137).
     if (cat == "magnetic") {
         auto wider_side = [&](const json& p) -> std::optional<double> {
             const auto m = num(p, "tolerance_minus_pct"), pl = num(p, "tolerance_plus_pct");
@@ -6838,6 +6878,50 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                                 "; the substitute's record states no inductance band — "
                                 "confirm its tolerance from the datasheet");
             }
+        } else if (!ot && st) {
+            notes.push_back("the substitute guarantees its inductance to " + band_text(cand) +
+                            "; the original's record states no inductance band, so the two were "
+                            "not compared — confirm the original's tolerance from its datasheet");
+        }
+    }
+
+    // ── common-mode choke winding count (Alf 2026-12-25, ABT #4134) ───────────
+    // MAS part.numberOfWindings as the records state it. A two-winding choke has no path for the
+    // third conductor of a three-phase one: 744253200 (3) took 744252220 (2) as a drop_in.
+    //   both stated and different  -> rejected, reason given;  equal -> PASS
+    //   stated on one side only    -> UNVERIFIED + note, no demotion and no cap
+    //   stated on neither          -> a note, no row
+    // Common-mode chokes only, on either ranking model: a transformer's or a coupled inductor's
+    // winding count has no decided rule and is not read here.
+    if ((cat == "magnetic" || cat == "chipBead") &&
+        str(original, "device_type") == "commonModeChoke") {
+        const auto on = num(original, "number_of_windings"), sn = num(cand, "number_of_windings");
+        auto count = [](double n) {
+            char b[32];
+            std::snprintf(b, sizeof b, "%g winding%s", n, n == 1.0 ? "" : "s");
+            return std::string(b);
+        };
+        if (on && sn) {
+            const bool same = *on == *sn;
+            params.push_back({{"name", "number_of_windings"}, {"verdict", same ? PASS : FAIL}});
+            if (!same) {
+                notes.push_back("the substitute is a common-mode choke with " + count(*sn) +
+                                ", the original has " + count(*on) +
+                                " — it does not carry the same number of conductors");
+                return reject("a different number of windings: the choke does not carry the "
+                              "original's conductors");
+            }
+        } else if (on || sn) {
+            params.push_back({{"name", "number_of_windings"}, {"verdict", UNVERIFIED}});
+            notes.push_back(std::string("the ") + (on ? "original" : "substitute") +
+                            " is a common-mode choke with " + count(on ? *on : *sn) + "; the " +
+                            (on ? "substitute's" : "original's") +
+                            " record states no winding count — confirm from the datasheet that "
+                            "both carry the same number of conductors");
+        } else {
+            notes.push_back("neither record states how many windings the common-mode choke has — "
+                            "confirm from both datasheets that they carry the same number of "
+                            "conductors (single-phase or three-phase)");
         }
     }
 
@@ -7000,6 +7084,10 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
     // Not stated by the substitute while the original states it -> UNVERIFIED + note, capped
     // at minor_review. Stated by the substitute only -> UNVERIFIED + note, no cap (the owner's
     // rule covers the substitute-missing case only). Stated by neither -> nothing (no cap).
+    //   mounting_form (mountingForm; Alf 2026-12-25, ABT #4138): a closed ring is threaded on
+    //     before the connector is fitted, a snap-on / split / screwable core goes on a finished
+    //     cable. Both stated and different -> WARN, demoted, warn penalty, a note (at most
+    //     minor_review); equal -> PASS; stated on one side only -> a note, no row and no cap.
     if ((cat == "chipBead" || cat == "magnetic") && str(original, "device_type") == "cableCore") {
         auto mm = [](double m) {
             char b[32];
@@ -7060,6 +7148,49 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
             }
         } else if (on || sn) {
             one_sided("number_turns", "number of cable passes", on, passes(on ? *on : *sn));
+        }
+        auto form = [](const json& j) {
+            const auto it = j.find("mounting_form");
+            if (it == j.end() || it->is_null()) return CableCoreMountingForm::Unstated;
+            const auto f = it->is_string() ? cable_core_mounting_form(it->get<std::string>())
+                                           : std::nullopt;
+            if (!f)
+                throw std::invalid_argument("cross_reference: '" + str(j, "mpn") +
+                                            "' mounting_form " + it->dump() +
+                                            " is not solidRing / snapOn / split / screwable or "
+                                            "null");
+            return *f;
+        };
+        auto form_label = [](CableCoreMountingForm f) {
+            switch (f) {
+                case CableCoreMountingForm::SolidRing: return std::string("closed ring");
+                case CableCoreMountingForm::SnapOn: return std::string("snap-on core");
+                case CableCoreMountingForm::Split: return std::string("split core");
+                case CableCoreMountingForm::Screwable: return std::string("screw-mounted core");
+                case CableCoreMountingForm::Unstated: break;
+            }
+            throw std::logic_error("cross_reference: mounting form label asked for an unstated one");
+        };
+        const CableCoreMountingForm of = form(original), sf = form(cand);
+        const bool of_st = of != CableCoreMountingForm::Unstated;
+        const bool sf_st = sf != CableCoreMountingForm::Unstated;
+        if (of_st && sf_st) {
+            params.push_back({{"name", "mounting_form"}, {"verdict", of == sf ? PASS : WARN}});
+            if (of != sf) {
+                demote();
+                penalty += opt.gate_weight * kVerdictWarnPenalty;
+                notes.push_back("mounting form differs: the original is a " + form_label(of) +
+                                ", the substitute a " + form_label(sf) +
+                                " — it goes on the cable, and is held there, differently (a closed "
+                                "ring only fits before the connector is on); check the assembly");
+            }
+        } else if (of_st || sf_st) {
+            notes.push_back(std::string("mounting form stated by one record only: the ") +
+                            (of_st ? "original" : "substitute") + " is a " +
+                            form_label(of_st ? of : sf) + "; the " +
+                            (of_st ? "substitute's" : "original's") +
+                            " record states none — confirm from the datasheet that both go on the "
+                            "cable the same way");
         }
     }
 
@@ -11240,7 +11371,13 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
             }
             const bool outline_dims_contradict =
                 outline_contradicted != OutlineContradicted::None;
-            if (magnetic_case ? magnetic_case_codes_differ(oc, sc)
+            // Two magnetics whose lands are both drawn are graded from the lands below, however
+            // the cases are written (Alf 2026-12-25, ABT #4136): one 2.0 x 1.6 mm Murata body was
+            // different_case (major_review) as "0806 (2016 Metric)" and overflows (redesign) with
+            // no code, against a 1.6 x 0.8 mm original. Beads keep the code comparison.
+            const bool magnetic_lands_known = cat == "magnetic" && o_dims && s_dims &&
+                                              has_land(*o_dims) && has_land(*s_dims);
+            if (magnetic_case ? !magnetic_lands_known && magnetic_case_codes_differ(oc, sc)
                               : ((!oc.empty() && !sc.empty() &&
                                   ((case_ids.first != case_ids.second &&
                                     (!generic_side || !contradicted_side.empty()) &&
@@ -13563,6 +13700,11 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
     //     (owner 2026-11-13; magnetic_rated_absent)           primary    note + FAIL penalty,
     //                                                                    direction 'unknown',
     //                                                                    no cap
+    //   magnetic rated current and Isat both absent from
+    //     the substitute, rated current stated by the
+    //     original (Alf 2026-12-25, ABT #4135;
+    //     magnetic_no_current_data)                           primary    as above, demoted, cap
+    //                                                                    major_review
     //   magnetic Isat stated by NEITHER record (owner
     //     2026-11-13)                                         both-unst. UNVERIFIED row + note,
     //                                                                    no penalty; capped
@@ -13732,6 +13874,8 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                                  timebase_tech_major || bead_impedance_far ||
                                  // Two stated, different applications (ABT #3649).
                                  magnetic_application_differs ||
+                                 // No current on the substitute's record (ABT #4135).
+                                 magnetic_no_current_data ||
                                  // A lower insulation class (ABT #4064).
                                  isolation_class_lower ||
                                  // A flexible termination lost (ABT #2783).
@@ -13865,6 +14009,9 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
     // stated waveform: grade and verdict unchanged, ranked after the others of its tier
     // (owner 2026-12-08, ABT #3090; see cross_reference).
     if (varistor_surge_below_unweighed) out["surge_below_original_unweighed"] = true;
+    // A magnetic with no current on record against an original that states one: last inside
+    // major_review (Alf 2026-12-25, ABT #4135; see cross_reference).
+    if (magnetic_no_current_data) out["no_current_data"] = true;
     // A magnetic / bead rated more than 100x the original's current (Alf 2026-12-21, ABT #3736;
     // see magnetic_rated_current_far): capped at major_review, a worse grade stands.
     if (magnetic_rated_current_far) {
@@ -13932,7 +14079,8 @@ inline bool original_states_rating(const std::string& category, const json& orig
 // original states passes (or warns) first, then any UNVERIFIED, then any FAILED last. A row
 // counts only when the ORIGINAL states that rating: a rating the original leaves unstated is
 // unverified for every candidate alike, and must not reorder them. A candidate with both an
-// unverified and a failed primary rating is in the failed tier. Decided on verdicts only.
+// unverified and a failed primary rating is in the failed tier. Decided on verdicts only. A
+// magnetic with no current on record goes after all three (ABT #4135; see cross_reference).
 enum class PrimaryRatingTier { AllPass = 0, Unverified = 1, Failed = 2 };
 inline PrimaryRatingTier primary_rating_tier(const std::string& category, const json& original,
                                              const json& scored) {
@@ -14042,6 +14190,15 @@ inline json cross_reference(const std::string& category, const json& original,
         std::vector<bool> surge_below(scored.size());
         for (size_t i = 0; i < scored.size(); ++i)
             surge_below[i] = scored[i].value("surge_below_original_unweighed", false);
+        // Ahead of the tiers, a magnetic whose record states no current at all (Alf 2026-12-25,
+        // ABT #4135): inside major_review, the grade it is capped at, it ranks after the parts
+        // that state one, a failed one included, so missing data never outranks a known
+        // shortfall. For IHDM1008BCEV3R3M30 the cap alone left four such chips in the tier of
+        // SPM12565VT-3R3M-D, ahead of it on penalty.
+        std::vector<bool> no_current(scored.size());
+        for (size_t i = 0; i < scored.size(); ++i)
+            no_current[i] = scored[i].value("no_current_data", false) &&
+                            scored[i].at("grade").get_ref<const std::string&>() == "major_review";
         std::map<std::tuple<bool, bool, std::string>, std::vector<size_t>> slots;
         for (size_t i = 0; i < scored.size(); ++i) {
             const json& c = scored[i];
@@ -14057,6 +14214,7 @@ inline json cross_reference(const std::string& category, const json& original,
                              [&](size_t a, size_t b) {
                                  if (bias_mismatch[a] != bias_mismatch[b])
                                      return !bias_mismatch[a];
+                                 if (no_current[a] != no_current[b]) return !no_current[a];
                                  if (tier[a] != tier[b]) return tier[a] < tier[b];
                                  return !surge_below[a] && surge_below[b];
                              });
