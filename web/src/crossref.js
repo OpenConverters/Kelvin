@@ -652,6 +652,9 @@ export const XREF = [
       max_continuous_ac_voltage: nz(r.max_continuous_ac_voltage),
       energy_absorption: nz(r.energy_absorption),
       energy_absorption_2ms: nz(r.energy_absorption_2ms),  // v34 (ABT #4024)
+      // v34 (ABT #4023): which figure the disc's diameter (length_m) is, 'nominal' / 'maximum' /
+      // 'minimum' or null, and the minimum stated beside it: different kinds do not compare.
+      diameter_kind: r.diameter_kind ?? null, diameter_min: nz(r.diameter_min),
       // v25 (Qarlos r32/r33): the impulse the surge current is rated at ('' = not stated) and
       // the current the clamping voltage is measured at; the ranker compares each rating only
       // on a common basis. The operating range, raw (0 degC is a stated value).

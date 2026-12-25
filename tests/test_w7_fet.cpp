@@ -99,6 +99,8 @@ json varistor_spec(const json& r) {
     s["temp_min_C"] = raw(r, "temp_min_c");
     s["temp_max_C"] = raw(r, "temp_max_c");
     s["technology"] = r.value("technology", "");
+    s["diameter_kind"] = raw(r, "diameter_kind");
+    s["diameter_min"] = num_at(r, "diameter_min");
     return s;
 }
 
@@ -377,6 +379,85 @@ TEST_CASE("ABT #4023: a disc varistor's diameter is one land axis, read at its m
     CHECK(verdict_of(c, "footprint") == "unverified");
     CHECK(has_note(c, "width not stated"));
     CHECK_FALSE(has_note(c, "one case size larger"));
+}
+
+// ABT #4023, second part. Bourns states a nominal disc size, Ruilongyuan and YAGEO a maximum. Old
+// code compared the two figures as one: 20 mm nominal against 23 mm maximum read "about one case
+// size larger" on the board and "taller" above it.
+TEST_CASE("ABT #4023: a nominal disc diameter is not ranked against a maximum one",
+          "[w7-fet][qarlos-4023][crossref][varistor]") {
+    const json rows = varistors();
+    const json &mov20 = rows.at("Bourns|MOV-20D201K"),
+               &mov7 = rows.at("Bourns|MOV-07D201K"),
+               &lry20 = rows.at("Shenzhen Ruilongyuan Electronics Co.Ltd|20D201K"),
+               &kk20 = rows.at("YAGEO|201KK20J"), &kk14 = rows.at("YAGEO|201KK14"),
+               &kd10 = rows.at("YAGEO|201KD10");
+    CHECK(mov20.at("diameter_kind") == "nominal");
+    CHECK(mov20.at("diameter_min").is_null());
+    CHECK(lry20.at("diameter_kind") == "maximum");
+    CHECK(kd10.at("diameter_kind") == "maximum");
+    CHECK(kd10.at("diameter_min") == 0.01);
+    CHECK(rows.at("Littelfuse|V130SM10").at("diameter_kind").is_null());  // states no diameter
+
+    {  // Nominal 20 -> maximum 23, both standing (tht): neither land nor height is ordered.
+        const json c = rank("varistor", varistor_spec(mov20), varistor_spec(lry20));
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "footprint") == "unverified");
+        CHECK(verdict_of(c, "height") == "unverified");
+        CHECK(has_note(c, "the original's disc diameter is stated as a nominal of 20 mm and the "
+                          "substitute's as a maximum of 23 mm"));
+        CHECK_FALSE(has_note(c, "one case size larger"));
+        CHECK_FALSE(has_note(c, "taller than the original"));
+    }
+    {  // The same pair the other way round.
+        const json c = rank("varistor", varistor_spec(lry20), varistor_spec(mov20));
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "footprint") == "unverified");
+        CHECK(verdict_of(c, "height") == "unverified");
+        CHECK(has_note(c, "a maximum of 23 mm and the substitute's as a nominal of 20 mm"));
+    }
+    {  // No mount stated by YAGEO: one land axis, no height to compare.
+        const json c = rank("varistor", varistor_spec(mov20), varistor_spec(kk20));
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "footprint") == "unverified");
+        CHECK(has_note(c, "different kinds of figure"));
+        CHECK_FALSE(has_note(c, "one case size larger"));
+    }
+    {  // Nominal 20 is above the original's maximum 16.5: certainly larger, the verdict stays.
+        const json c = rank("varistor", varistor_spec(kk14), varistor_spec(mov20));
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "footprint") == "warn");
+        CHECK(has_note(c, "one case size larger"));
+        CHECK_FALSE(has_note(c, "different kinds of figure"));
+    }
+    {  // 10 to 12.5 mm against nominal 7: larger even at 10 mm (+43 %), so one size larger. The
+       // old code graded the maximum (+79 %), a FAIL the records do not prove.
+        const json c = rank("varistor", varistor_spec(mov7), varistor_spec(kd10));
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "footprint") == "warn");
+        CHECK(has_note(c, "a maximum of 12.5 mm (minimum 10 mm)"));
+        CHECK(has_note(c, "one case size larger"));
+    }
+    {  // The reverse: nominal 7 against 10 to 12.5 mm is smaller even at 10 mm (-30 %).
+        const json c = rank("varistor", varistor_spec(kd10), varistor_spec(mov7));
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "footprint") == "warn");
+        CHECK(has_note(c, "smaller body than the original (7 mm long, width not stated vs 10 mm"));
+    }
+    {  // Maximum 16.5 is below nominal 20: certainly smaller, the verdict stays.
+        const json c = rank("varistor", varistor_spec(mov20), varistor_spec(kk14));
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "footprint") == "warn");
+        CHECK(has_note(c, "smaller body than the original"));
+        CHECK_FALSE(has_note(c, "different kinds of figure"));
+    }
+    {  // Maximum against maximum compares as before: 16.5 -> 23 mm.
+        const json c = rank("varistor", varistor_spec(kk14), varistor_spec(kk20));
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "footprint") == "warn");
+        CHECK(has_note(c, "one case size larger"));
+        CHECK_FALSE(has_note(c, "different kinds of figure"));
+    }
 }
 
 

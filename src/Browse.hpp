@@ -535,6 +535,14 @@ inline void scalar_extra_json(const BjtRow& r, json& o) {
                                        ? json(nullptr)
                                        : json(power_basis_name(r.power_dissipation_basis));
 }
+// Which figure a varistor's body diameter is (v34, ABT #4023) by name, null when the record states
+// no diameter, and the minimum diameter (m) stated beside it. Not filter fields.
+inline void scalar_extra_json(const VaristorRow& r, json& o) {
+    o["diameter_kind"] = r.diameter_kind == DiameterKind::Unstated
+                             ? json(nullptr)
+                             : json(diameter_kind_name(r.diameter_kind));
+    o["diameter_min"] = present(r.diameter_min) ? json(r.diameter_min) : json(nullptr);
+}
 // A resistor's stated derating curve (v18) as two parallel arrays, or null when the record
 // states none — never an empty curve, which would read as "derates to nothing".
 inline void scalar_extra_json(const ResistorRow& r, json& o) {

@@ -430,6 +430,8 @@
       {"key":"case_code","row":"caseCode","kind":"orEmpty"},
       {"key":"clamping_current","row":"clamping_current","kind":"positive"},
       {"key":"clamping_voltage","row":"clamping_voltage","kind":"positive"},
+      {"key":"diameter_kind","row":"diameter_kind","kind":"orNull"},
+      {"key":"diameter_min","row":"diameter_min","kind":"positive"},
       {"key":"energy_absorption","row":"energy_absorption","kind":"positive"},
       {"key":"energy_absorption_2ms","row":"energy_absorption_2ms","kind":"positive"},
       {"key":"height_m","row":"heightM","kind":"positive"},

@@ -1313,6 +1313,63 @@ inline std::optional<Dims> dims_of(const json& p, const std::string& category) {
     return partial();
 }
 
+// ── Varistor disc diameters by kind of figure (ABT #4023) ───────────────────
+// Littelfuse and Bourns records state a disc's nominal size, YAGEO and Ruilongyuan its maximum. A
+// 20 mm nominal set against a 23 mm maximum read "one case size larger", which neither record
+// supports. Rule (2026-12-25): figures of the same kind compare as they are; figures of different
+// kinds that are not the same are UNVERIFIED, except where they still prove the order (a nominal
+// above the other's maximum, or below its stated minimum).
+struct DiscDiameter {
+    DiameterKind kind;
+    double value;                   // the figure length_m carries, m
+    std::optional<double> minimum;  // the minimum stated beside it, m
+};
+
+// Nothing when the row states no kind (its body is not stated by a diameter, or a spec without the
+// key): the size compare is then unchanged.
+inline std::optional<DiscDiameter> disc_diameter(const json& p) {
+    const auto it = p.find("diameter_kind");
+    if (it == p.end() || it->is_null()) return std::nullopt;
+    const auto kind = it->is_string() ? diameter_kind_from(it->get<std::string>()) : std::nullopt;
+    if (!kind)
+        throw std::invalid_argument("cross_reference: '" + str(p, "mpn") + "' diameter_kind " +
+                                    it->dump() + " is not nominal / maximum / minimum or null");
+    const auto value = num(p, "length_m");
+    if (!value || *value <= 0) return std::nullopt;
+    return DiscDiameter{*kind, *value, num(p, "diameter_min")};
+}
+
+inline std::string disc_said(const DiscDiameter& d) {
+    std::string s = std::string("a ") + diameter_kind_name(d.kind) + " of " + mm(d.value) + " mm";
+    if (d.kind != DiameterKind::Minimum && d.minimum)
+        s += " (minimum " + mm(*d.minimum) + " mm)";
+    return s;
+}
+
+enum class DiscOrder {
+    AsStated,    // the stated figures compare as they are
+    AtMinimum,   // the disc stated by a maximum is larger even at its stated minimum: compare that
+    Unverified,  // different kinds, and neither is proven larger
+};
+
+inline DiscOrder compare_discs(const DiscDiameter& o, const DiscDiameter& s) {
+    if (o.kind == s.kind || same_stated_value(o.value, s.value)) return DiscOrder::AsStated;
+    // The least and the most each record allows its disc to be.
+    auto least = [](const DiscDiameter& d) {
+        return d.kind == DiameterKind::Maximum ? d.minimum : std::optional<double>(d.value);
+    };
+    auto most = [](const DiscDiameter& d) {
+        return d.kind == DiameterKind::Minimum ? std::nullopt : std::optional<double>(d.value);
+    };
+    auto above = [](const std::optional<double>& a, const std::optional<double>& b) {
+        return a && b && *a > *b && !same_stated_value(*a, *b);
+    };
+    const bool s_larger = above(least(s), most(o)), o_larger = above(least(o), most(s));
+    if (!s_larger && !o_larger) return DiscOrder::Unverified;
+    return (s_larger ? s : o).kind == DiameterKind::Maximum ? DiscOrder::AtMinimum
+                                                            : DiscOrder::AsStated;
+}
+
 // One capacitor's side of the case gate (capacitor_case_identities): its case string, series,
 // technology, whether its letter may be read as a chip case (never for a leaded body: the
 // leaded_body rule dims_of applies), and the body its record DRAWS — length_m / width_m as
@@ -11082,7 +11139,39 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                 }
             }
         }
-        FootprintTier tier = footprint_tier(o_dims, s_dims, strict_case);
+        // Two varistor discs whose diameters are different kinds of figure (ABT #4023;
+        // compare_discs): their size order is unverified, unless the figures prove it.
+        std::string disc_kinds;  // both figures and their kinds, set when unverified
+        bool disc_heights = false;
+        if (cat == "varistor" && o_dims && s_dims) {
+            const auto od = disc_diameter(original), sd = disc_diameter(cand);
+            // Only when the diameter is what the size compare below reads.
+            if (od && sd && o_dims->length == od->value && s_dims->length == sd->value) {
+                const DiscOrder order = compare_discs(*od, *sd);
+                if (order == DiscOrder::Unverified) {
+                    disc_kinds = "the original's disc diameter is stated as " + disc_said(*od) +
+                                 " and the substitute's as " + disc_said(*sd) +
+                                 ", different kinds of figure that do not show which disc is larger";
+                    // A standing disc is as tall as its diameter.
+                    disc_heights = o_dims->height == od->value && s_dims->height == sd->value;
+                } else if (order == DiscOrder::AtMinimum) {
+                    // Larger even at its smallest: graded on that proven difference. (Of two
+                    // different kinds, at most one is a maximum.)
+                    const bool s_max = sd->kind == DiameterKind::Maximum;
+                    const DiscDiameter& d = s_max ? *sd : *od;
+                    Dims& dims = s_max ? *s_dims : *o_dims;
+                    for (auto* axis : {&dims.length, &dims.width, &dims.height})
+                        if (*axis == d.value) *axis = *d.minimum;
+                    notes.push_back("the original's disc diameter is stated as " + disc_said(*od) +
+                                    " and the substitute's as " + disc_said(*sd) +
+                                    ": sizes are compared at the " +
+                                    (s_max ? "substitute's" : "original's") +
+                                    " minimum, the difference the records prove");
+                }
+            }
+        }
+        FootprintTier tier = disc_kinds.empty() ? footprint_tier(o_dims, s_dims, strict_case)
+                                                : FootprintTier::Unknown;
         // Same standard chip code on both records: a drawing a few percent off the original's
         // is the same land, not a larger case (see kSameChipCodeBodySpread).
         bool same_code_spread = false;
@@ -11142,6 +11231,8 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                            ? kUndersizeWeight *
                                  std::max(0.0, 1.0 - compare_land(*o_dims, *s_dims).lin)
                            : kFitAreaWeight * compare_land(*o_dims, *s_dims).area)
+                : !disc_kinds.empty()
+                    ? kUnknownDimPenalty
                     : footprint_penalty(o_dims, s_dims, strict_case);
             // Same ladder rule as the case-code gate above: a body the compare has
             // ESTABLISHED not to match the pads (smaller than them, or overhanging
@@ -11211,7 +11302,10 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                 // states NONE; printing it beside a row that lists a height (or a
                 // length) overstates the gap and buries the fact that the stated
                 // axis matches (ABT #499). What is missing is named instead.
-                if (!s_dims || (!has_any_land(*s_dims) && !s_dims->height)) {
+                if (!disc_kinds.empty()) {
+                    notes.push_back(disc_kinds + " — footprint fit is UNVERIFIED, compare the two "
+                                                 "outline drawings");
+                } else if (!s_dims || (!has_any_land(*s_dims) && !s_dims->height)) {
                     notes.push_back(
                         "mechanical dimensions unavailable for the substitute — footprint fit "
                         "could not be verified; confirm it fits the original's land pattern");
@@ -11586,13 +11680,22 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
             fill(o_dims, original);
             fill(s_dims, cand);
         }
-        HeightFit hfit = height_fit(o_dims, s_dims);
+        HeightFit hfit = disc_heights ? HeightFit::Unknown : height_fit(o_dims, s_dims);
+        // Standing discs with diameters of different kinds (ABT #4023): the height is that same
+        // diameter, so it is unverified too. Noted, no demotion or cap, as any unverified height.
+        if (disc_heights && !out.contains("height_fit")) {
+            out["height_fit"] = "unknown";
+            params.push_back({{"name", "height"}, {"verdict", UNVERIFIED}});
+            notes.push_back("a standing disc is as tall as its diameter, and " + disc_kinds +
+                            " — vertical clearance is UNVERIFIED");
+        }
         // ABT #3080 / #3097 / #3131: the over-voltage note's body claim (gross_over_rating)
         // holds only for a body the records show to be bigger: a land past the original's
         // (the footprint tier's own tolerance) or a taller body (height_fit's bands).
         // ABT #3407 / #3353: the same for a resistor and a magnetic (chip bead included).
         if (!over_rating_body_notes.empty()) {
-            const FootprintTier body_tier = footprint_tier(o_dims, s_dims);
+            const FootprintTier body_tier = disc_kinds.empty() ? footprint_tier(o_dims, s_dims)
+                                                               : FootprintTier::Unknown;
             over_rating_body_bigger = hfit == HeightFit::Taller ||
                                       hfit == HeightFit::MuchTaller ||
                                       // A crossed land (longer on one axis, much shorter on the

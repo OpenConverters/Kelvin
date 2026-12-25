@@ -2893,6 +2893,22 @@ std::optional<VaristorRow> extract_varistor(const json& env) {
         r.width_m = kNaN();
         if (!drawn("height")) r.height_m = kNaN();
     }
+    // Which figure that diameter is (v34, ABT #4023), in the resolver's own MAXIMUM order. The
+    // same object fill_dimensions reads: the nested drawing's first, then mechanical's.
+    if (mech) {
+        const json* nested = obj_get(*mech, "dimensions");
+        const json* dia = nullptr;
+        if (nested && pos(resolve_field(*nested, "diameter", PEAS::DimensionalValues::MAXIMUM)))
+            dia = obj_get(*nested, "diameter");
+        else if (pos(resolve_field(*mech, "diameter", PEAS::DimensionalValues::MAXIMUM)))
+            dia = obj_get(*mech, "diameter");
+        if (dia && dia->is_object()) {
+            r.diameter_kind = get_num(*dia, "maximum")   ? DiameterKind::Maximum
+                              : get_num(*dia, "nominal") ? DiameterKind::Nominal
+                                                         : DiameterKind::Minimum;
+            if (auto lo = get_num(*dia, "minimum"); pos(lo)) r.diameter_min = *lo;
+        }
+    }
     r.varistor_voltage = *vnom;
     // Unstated stays NaN (owner 2026-11-15): unknown, never 0.
     if (auto x = get_num(*elec, "clampingVoltage"); pos(x)) r.clamping_voltage = *x;

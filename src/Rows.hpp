@@ -1044,6 +1044,30 @@ struct BjtRow : RowBase {
     bool no_thermal() const { return !present(tj_max); }
 };
 
+// v34 (ABT #4023): which figure of the record's diameter (a PEAS dimensionWithTolerance) a varistor
+// row's body diameter is. Littelfuse and Bourns state a nominal disc size, YAGEO and Ruilongyuan a
+// maximum: two different figures of one body. Unstated: the record states no diameter object.
+enum class DiameterKind : uint32_t { Unstated = 0, Nominal = 1, Maximum = 2, Minimum = 3 };
+inline constexpr uint32_t kDiameterKindMax = static_cast<uint32_t>(DiameterKind::Minimum);
+
+// The figure's name; throws for Unstated (there is no string).
+inline const char* diameter_kind_name(DiameterKind k) {
+    switch (k) {
+        case DiameterKind::Nominal: return "nominal";
+        case DiameterKind::Maximum: return "maximum";
+        case DiameterKind::Minimum: return "minimum";
+        case DiameterKind::Unstated: break;
+    }
+    throw std::logic_error("diameter_kind_name: the row's diameter kind is not stated");
+}
+
+// The kind a name stands for; nullopt for any other string (the caller throws).
+inline std::optional<DiameterKind> diameter_kind_from(const std::string& s) {
+    for (uint32_t i = 1; i <= kDiameterKindMax; ++i)
+        if (s == diameter_kind_name(static_cast<DiameterKind>(i))) return static_cast<DiameterKind>(i);
+    return std::nullopt;
+}
+
 struct VaristorRow : RowBase {
     // NaN = not stated (owner 2026-11-15): a 0 default showed a missing clamping voltage,
     // surge current, Vdc or capacitance as "0" in browse rows and on cards. The varistor
@@ -1065,6 +1089,11 @@ struct VaristorRow : RowBase {
     // v34 (ABT #4024): RAS electrical.energyAbsorption2ms (J, one 2 ms rectangular pulse). A
     // different pulse from energy_absorption's 10/1000 us: never compared or merged with it.
     double energy_absorption_2ms = kNaN();
+    // v34 (ABT #4023): the figure length_m is when the body is stated by its diameter, and the
+    // minimum diameter (m) the record states beside it (NaN = none), which is what can still
+    // prove a disc larger than another maker's nominal size.
+    DiameterKind diameter_kind = DiameterKind::Unstated;
+    double diameter_min = kNaN();
 };
 
 // v33 (owner 2026-12-21, ABT #3649): MAS magneticDatasheetPart.application (schemas/magnetic.json
