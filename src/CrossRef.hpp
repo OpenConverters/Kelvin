@@ -10127,7 +10127,13 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                 "the land pattern from both datasheets");
             } else if (const auto o_pins = cat == "analog" ? num(original, "pinout_pins")
                                                             : std::optional<double>();
-                       o_pins && stated_lead_count(cand) && *stated_lead_count(cand) < *o_pins) {
+                       o_pins && stated_lead_count(cand) &&
+                       (*stated_lead_count(cand) < *o_pins ||
+                        *stated_lead_count(cand) > *o_pins + 1)) {
+                // More leads than the original's pinout is another package too (ABT #4066:
+                // ADS42JB49, pins 1..64, took the 144-ball AD9652 and the 196-ball AD9684 as
+                // "confirm the pads"). One extra is not flagged: an exposed pad may be numbered
+                // as a pin of its own (65 against 64).
                 // An established package change with no land on record (ABT #3125: ADS9810,
                 // whose record states no package but a pinout running 1..56, took the 48-Lead
                 // LQFP LTC2335-18 as drop_in with the footprint UNVERIFIED). A package with
