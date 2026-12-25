@@ -50,6 +50,7 @@
 #include "CrossRefParams.hpp"
 #include "CrossRefScore.hpp"
 #include "OptionCheck.hpp"
+#include "OrderCodeFacts.hpp"  // what the orderable codes state (v34, ABT #4012, #3642)
 #include "Rows.hpp"  // MagneticApplication (v33, ABT #3649)
 #include "TerminalForm.hpp"
 
@@ -907,7 +908,50 @@ inline bool states_physical_data(const json& p) {
         if (!str(p, k).empty()) return true;
     for (const char* k : {"length_m", "width_m", "height_m", "lead_pitch_m"})
         if (num(p, k)) return true;
+    // Packages stated on the orderable codes only (ABT #3642).
+    if (const auto it = p.find("order_code_packages"); it != p.end() && !it->empty()) return true;
     return false;
+}
+
+// A spec's list of strings (order_code_statuses / order_code_packages). Empty when the spec has no
+// such key; anything but an array of strings is a caller error.
+inline std::vector<std::string> string_list(const json& p, const char* key) {
+    std::vector<std::string> out;
+    const auto it = p.find(key);
+    if (it == p.end() || it->is_null()) return out;
+    if (!it->is_array())
+        throw std::invalid_argument(std::string("cross_reference: '") + key + "' is not a list");
+    for (const json& v : *it) {
+        if (!v.is_string())
+            throw std::invalid_argument(std::string("cross_reference: '") + key +
+                                        "' holds an entry that is not a string");
+        out.push_back(v.get<std::string>());
+    }
+    return out;
+}
+
+// The package a part's orderable codes state, consulted only when the part itself states no case
+// and no package (ABT #3642). `spec` is the spec to compare with, set only when the codes add
+// something to it: the one outline they agree on as its case_code, and the mount every package
+// reads as when the part states none.
+struct OrderCodePackage {
+    OrderCodeOutline outline;
+    std::optional<json> spec;
+};
+inline OrderCodePackage order_code_package(const std::string& cat, const json& p) {
+    OrderCodePackage r;
+    if (!str(p, "case_code").empty() || !str(p, "package").empty()) return r;
+    r.outline = order_code_outline(cat, string_list(p, "order_code_packages"));
+    using Kind = OrderCodeOutline::Kind;
+    if (r.outline.kind == Kind::None) return r;
+    r.spec = p;
+    if (r.outline.kind == Kind::One) (*r.spec)["case_code"] = r.outline.package;
+    // Only for the families whose mount gate reads package strings at all. One package the gate
+    // classifies by itself keeps its name in the gate's notes.
+    if (mount_gate_applies(cat) && cat != "connector" && str(p, "mount").empty() &&
+        !r.outline.mount.empty() && mount_class("", r.outline.package).empty())
+        (*r.spec)["mount"] = r.outline.mount == "smd" ? "smt" : "tht";
+    return r;
 }
 
 inline bool is_hard_param(const std::string& cat, const std::string& key) {
@@ -2021,8 +2065,13 @@ inline std::optional<std::string> fail_shortfall_note(const ParamSpec& spec, con
 }
 
 // Score one candidate against the original. Returns a per-candidate JSON verdict.
-inline json score_candidate(const std::string& cat, const json& original, const json& cand,
-                            const Options& opt) {
+inline json score_candidate(const std::string& cat, const json& original_stated,
+                            const json& cand_stated, const Options& opt) {
+    // A package only the orderable codes state joins the spec here (ABT #3642).
+    const OrderCodePackage o_order = order_code_package(cat, original_stated),
+                           s_order = order_code_package(cat, cand_stated);
+    const json& original = o_order.spec ? *o_order.spec : original_stated;
+    const json& cand = s_order.spec ? *s_order.spec : cand_stated;
     json out;
     out["mpn"] = str(cand, "mpn");
     // Optional caller-supplied identity, echoed verbatim. Two vendors can ship
@@ -2062,6 +2111,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     bool power_basis_unverified = false;
     // SMD vs through-hole could not be established for this pair (compare_mount Unknown).
     bool mount_unverified = false;
+    // The part says production, every one of its orderable codes says otherwise (ABT #4012).
+    bool lifecycle_contradiction = false;
     // A bare die against a record stating no package, case or mount (ABT #3763): WARN, capped
     // at major_review.
     bool bare_die_unstated = false;
@@ -10472,6 +10523,76 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         // compare, where a 'fits' is turned into 'unknown'). Neither side stating a count is
         // not this rule (missing on both sides, owner 2026-11-12); both stating it and
         // different is ABT #2680's different case.
+        // ── a package stated only on the orderable codes (ABT #3642) ──────────────
+        // MCP6472 (MSOP, SOIC and TDFN codes) and ADC3549 ("VQFNP (RTD)" on every code) were told
+        // "no case or package". Rules (decided 2026-12-25):
+        //   * every code names one outline: it is the part's case (order_code_package). For the
+        //     families with no case alias table (analog, timing) it is weighed by
+        //     package_outline_match, so TI's "SOIC (D)" is never a different case from "SOIC";
+        //     the other families read it through their own table, in the gates below;
+        //   * the codes name several, or some name none: UNVERIFIED, and the note lists them.
+        // Two bodies both DRAWN in the records are compared as before. An original stating
+        // nothing about its land keeps the N1b rule (no candidate is capped for it).
+        {
+            using Kind = OrderCodeOutline::Kind;
+            const bool several =
+                o_order.outline.kind == Kind::Several || s_order.outline.kind == Kind::Several;
+            const bool from_codes =
+                o_order.outline.kind != Kind::None || s_order.outline.kind != Kind::None;
+            auto drawn_land = [](const std::optional<Dims>& d) {
+                return d && has_land(*d) && !d->land_from_table;
+            };
+            const std::string oc = str(original, "case_code"), sc = str(cand, "case_code");
+            const bool no_alias_table = cat == "analog" || cat == "timeBase";
+            if (from_codes && !out.contains("footprint") &&
+                !(drawn_land(o_dims) && drawn_land(s_dims))) {
+                auto said = [](const OrderCodePackage& p, const std::string& code) {
+                    if (p.outline.kind != Kind::None)
+                        return p.outline.listed + " (from its orderable codes)";
+                    return code.empty() ? std::string("no package stated") : code;
+                };
+                const std::string both =
+                    "original: " + said(o_order, oc) + "; substitute: " + said(s_order, sc);
+                std::optional<OutlineMatch> match;
+                if (!several && no_alias_table && !oc.empty() && !sc.empty() &&
+                    !generic_package_names_no_land(oc) && !generic_package_names_no_land(sc))
+                    match = package_outline_match(cat, oc, sc, stated_lead_count(original),
+                                                  stated_lead_count(cand));
+                // Whatever the packages, two pinouts of different length are not one land.
+                else if (several && cat == "analog" &&
+                         lead_counts_differ(stated_lead_count(original), stated_lead_count(cand)))
+                    match = OutlineMatch::Different;
+                if (match == OutlineMatch::Different) {
+                    out["footprint"] = "different_case";
+                    params.push_back({{"name", "footprint"}, {"verdict", WARN}});
+                    demote();
+                    penalty += opt.footprint_weight * kEstablishedFootprintMismatchPenalty;
+                    const auto ol = stated_lead_count(original), sl = stated_lead_count(cand);
+                    char leads[80] = "";
+                    if (ol && sl && *ol != *sl)
+                        std::snprintf(leads, sizeof leads, ", %g leads against %g", *ol, *sl);
+                    notes.push_back("different package/case (" + both + ")" + leads +
+                                    " — different land pattern; a substitute to re-lay-out, not a "
+                                    "drop-in (verify pads/pinout)");
+                } else if (several || match == OutlineMatch::NotEstablished) {
+                    out["footprint"] = "unknown";
+                    params.push_back({{"name", "footprint"}, {"verdict", UNVERIFIED}});
+                    penalty += opt.footprint_weight * kUnknownDimPenalty;
+                    if (o_order.outline.kind == Kind::None && oc.empty() &&
+                        str(original, "package").empty() && !(o_dims && has_any_land(*o_dims)))
+                        footprint_unstated_both = true;
+                    else
+                        demote();
+                    notes.push_back(
+                        (several ? std::string("the orderable codes do not settle on one package (")
+                                 : std::string("the two package names do not establish the same "
+                                               "outline (")) +
+                        both +
+                        ") — footprint fit is UNVERIFIED; confirm the package of the code you "
+                        "order from the datasheet");
+                }
+            }
+        }
         std::optional<int> timing_pads_one_sided_o, timing_pads_one_sided_s;
         bool timing_pads_unverified = false;
         // ABT #4025: the same body by both records' stated length and width, neither case string
@@ -12443,8 +12564,48 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             throw std::invalid_argument("cross_reference: substitute '" + str(cand, "mpn") +
                                         "' has a 'lifecycle_status' that is neither a string "
                                         "nor null");
-        const std::string st = ls->is_string() ? ls->get<std::string>() : std::string();
-        if (st.empty()) {
+        std::string st = ls->is_string() ? ls->get<std::string>() : std::string();
+        // The orderable codes' own statuses (decided 2026-12-25, ABT #4012; the four readings are
+        // read_order_code_lifecycle's). IKD15N60RF states no part status and "nrnd" on its codes:
+        // it was a drop_in with "status not stated". IPF013N04NF2S says production while its one
+        // code is nrnd: no lifecycle row at all.
+        //   * one status shared by the codes: the part's own, through the rows below, and said;
+        //   * different ones: never production, so the conservative WARN, with the mix named;
+        //   * "production" on some codes and nothing on the others: UNVERIFIED, no cap, as for
+        //     any status not stated;
+        //   * production against codes that all say otherwise: UNVERIFIED, capped at minor_review.
+        const LifecycleReading codes =
+            read_order_code_lifecycle(st, string_list(cand, "order_code_statuses"));
+        std::string mix;
+        for (const auto& s : codes.stated) mix += (mix.empty() ? "" : ", ") + s;
+        if (codes.kind == OrderCodeLifecycle::FromCodes) {
+            st = codes.status;
+            if (st != "production")
+                notes.push_back("the substitute's record states no status for the part itself; '" +
+                                st + "' is what its orderable codes state");
+        }
+        if (codes.kind == OrderCodeLifecycle::CodesDiffer) {
+            params.push_back({{"name", "lifecycle"}, {"verdict", WARN}});
+            demote();
+            penalty += opt.gate_weight * kVerdictWarnPenalty;
+            notes.push_back("the substitute's orderable codes have different statuses (" + mix +
+                            ") and its record states none for the part itself — confirm the "
+                            "status of the code you order");
+        } else if (codes.kind == OrderCodeLifecycle::PartlyProduction) {
+            params.push_back({{"name", "lifecycle"}, {"verdict", UNVERIFIED}});
+            penalty += opt.gate_weight * kVerdictWarnPenalty;
+            notes.push_back("status not stated for every orderable code: some of the substitute's "
+                            "codes are in production, the others state no status — confirm the "
+                            "status of the code you order");
+        } else if (codes.kind == OrderCodeLifecycle::Contradiction) {
+            params.push_back({{"name", "lifecycle"}, {"verdict", UNVERIFIED}});
+            demote();
+            penalty += opt.gate_weight * kVerdictWarnPenalty;
+            lifecycle_contradiction = true;
+            notes.push_back("the substitute's record contradicts itself: the part is marked "
+                            "production, but every one of its orderable codes is not (" + mix +
+                            ") — confirm with the manufacturer that it can still be ordered");
+        } else if (st.empty()) {
             params.push_back({{"name", "lifecycle"}, {"verdict", UNVERIFIED}});
             penalty += opt.gate_weight * kVerdictWarnPenalty;
             notes.push_back("status not stated: the substitute's record names no lifecycle "
@@ -12915,6 +13076,10 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     //     flexible_termination_lost)                          established WARN, cap major_review
     //   analog digital interface, none of the original's on the substitute
     //     (ABT #3145; digital_interface_differs)              established FAIL, cap major_review
+    //   lifecycle: the part says production, all its orderable
+    //     codes say otherwise (decided 2026-12-25, ABT #4012;
+    //     lifecycle_contradiction)                            primary    note, demoted, cap
+    //                                                                    minor_review
     // Identity rows of a connector, the land, and the ratings in the owner's list are
     // primary; every other axis is secondary.
     // * primary, but never had a one-sided cap: "primary axes keep their caps" keeps what
@@ -12955,7 +13120,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                     // An IGBT's isolated tab on one record only (ABT #3245).
                                     igbt_isolation_one_sided ||
                                     // An IGBT's clamp stated by the original only (ABT #3641).
-                                    igbt_clamp_unverified;
+                                    igbt_clamp_unverified ||
+                                    // Production against its own codes (ABT #4012).
+                                    lifecycle_contradiction;
     out["grade"] = grade_for(status, tier, any_warn, any_fail, primary_unverified,
                              missing_required_data || connector_identity_gaps_major ||
                                  timebase_tech_major || bead_impedance_far ||

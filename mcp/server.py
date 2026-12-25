@@ -863,7 +863,7 @@ _CANDIDATE_FIELDS = frozenset({
 # part and the ones a browse matched; matchedBy / matchedOrderCode say how part_details
 # identified it (_exact_hits). Identity, not specs: they travel as `_`-keys on the candidate.
 _ROW_INTERNALS = ("lineno", "line", "srcOffset", "srcLength", "orderCodes", "matchedOrderCodes",
-                  "matchedBy", "matchedOrderCode")
+                  "matchedBy", "matchedOrderCode", "orderCodeStatuses", "orderCodePackages")
 
 
 def _no_nulls(obj: dict) -> dict:

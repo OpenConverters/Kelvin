@@ -529,6 +529,18 @@ void io_base(Ar& ar, RowBase& r) {
     ar.strvec(r.order_codes);                // v28 (Alf 2026-12-06, orderableCodes)
 }
 
+// v34 (ABT #4012, #3642): what the orderable codes state, the last field of every row. Nothing
+// is written for a row without order codes; one word says which of the two lists follow.
+template <class Ar>
+void io_order_code_facts(Ar& ar, RowBase& r) {
+    if (r.order_codes.empty()) return;
+    uint32_t has = (r.order_code_statuses.empty() ? 0u : 1u) |
+                   (r.order_code_packages.empty() ? 0u : 2u);
+    ar.u32(has);
+    if (has & 1u) ar.strvec(r.order_code_statuses);
+    if (has & 2u) ar.strvec(r.order_code_packages);
+}
+
 template <class Ar>
 void row_io(Ar& ar, MosfetRow& r) {
     io_base(ar, r);
@@ -568,6 +580,7 @@ void row_io(Ar& ar, MosfetRow& r) {
     ar.dbl(r.pd_ambient_ta);       // v34
     ar.dbl(r.pd_ambient_w);        // v34
     ar.dbl(r.pd_ambient_limit_s);  // v34
+    io_order_code_facts(ar, r);  // v34, keep last
 }
 
 template <class Ar>
@@ -610,6 +623,7 @@ void row_io(Ar& ar, DiodeRow& r) {
     ar.dbl(r.esd_voltage_contact);     // v27 (ABT #2855: electrical.esdVoltageContact)
     ar.dbl(r.esd_voltage_air);         // v27 (ABT #2855: electrical.esdVoltageAir)
     ar.boolean(r.is_production);
+    io_order_code_facts(ar, r);  // v34, keep last
 }
 
 template <class Ar>
@@ -661,6 +675,7 @@ void row_io(Ar& ar, CapacitorRow& r) {
             r.termination = static_cast<CapacitorTermination>(termination);
         }
     }
+    io_order_code_facts(ar, r);  // v34, keep last
 }
 
 template <class Ar>
@@ -685,6 +700,7 @@ void row_io(Ar& ar, ResistorRow& r) {
     ar.str(r.internal_connection);       // v22 (RAS 3ba21f6)
     ar.dbl(r.max_overload_voltage);      // v33 (ABT #3737)
     ar.str(r.qualification);  // NEW FIELD (ABT #3327), needs the next format version
+    io_order_code_facts(ar, r);  // v34, keep last
 }
 
 template <class Ar>
@@ -711,6 +727,7 @@ void row_io(Ar& ar, IgbtRow& r) {
     ar.boolean(r.isolated_package_stated);  // next format after v33 (ABT #3245)
     ar.dbl(r.isolation_voltage);            // next format after v33 (ABT #3245)
     ar.dbl(r.clamp_voltage);                // next format after v33 (ABT #3641)
+    io_order_code_facts(ar, r);  // v34, keep last
 }
 
 template <class Ar>
@@ -752,6 +769,7 @@ void row_io(Ar& ar, BjtRow& r) {
             r.power_dissipation_basis = static_cast<PowerBasis>(basis);
         }
     }
+    io_order_code_facts(ar, r);  // v34, keep last
 }
 
 template <class Ar>
@@ -771,6 +789,7 @@ void row_io(Ar& ar, VaristorRow& r) {
     ar.dbl(r.temp_max_c);                 // v25
     ar.boolean(r.is_production);
     ar.dbl(r.energy_absorption_2ms);      // v34 (ABT #4024)
+    io_order_code_facts(ar, r);  // v34, keep last
 }
 
 template <class Ar>
@@ -825,6 +844,7 @@ void row_io(Ar& ar, MagneticRow& r) {
         }
     }
     ar.boolean(r.is_production);
+    io_order_code_facts(ar, r);  // v34, keep last
 }
 
 template <class Ar>
@@ -897,6 +917,7 @@ void row_io(Ar& ar, AnalogRow& r) {
     ar.dbl(r.surge_isolation_voltage);  // v34 (ABT #3652: electrical.isolation.surgeVoltage)
     ar.dbl(r.creepage);                 // v34 (ABT #3652: electrical.isolation.creepage)
     ar.dbl(r.clearance);                // v34 (ABT #3652: electrical.isolation.clearance)
+    io_order_code_facts(ar, r);  // v34, keep last
 }
 
 template <class Ar>
@@ -924,6 +945,7 @@ void row_io(Ar& ar, TimingRow& r) {
     ar.dbl(r.resonant_impedance);   // v30 (ABT #3426: electrical.resonantImpedance)
     ar.boolean(r.is_production);
     ar.dbl(r.pull_range);           // v34 (ABT #3652: electrical.pullRange)
+    io_order_code_facts(ar, r);  // v34, keep last
 }
 
 template <class Ar>
@@ -961,6 +983,7 @@ void row_io(Ar& ar, ConnectorRow& r) {
     ar.dbl(r.wire_awg_max);      // v34
     ar.boolean(r.wire_area_unusable);  // v34
     ar.boolean(r.wire_awg_unusable);   // v34
+    io_order_code_facts(ar, r);  // v34, keep last
 }
 
 template <class Ar>
@@ -971,6 +994,7 @@ void row_io(Ar& ar, ControllerRow& r) {
     ar.strvec(r.topologies);
     ar.boolean(r.integrated_fet);
     ar.boolean(r.integrated_driver);
+    io_order_code_facts(ar, r);  // v34, keep last
 }
 
 // ---- curve sets (v23: the curve shard's records) ---------------------------
