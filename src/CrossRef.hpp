@@ -435,6 +435,8 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "anti_parallel_diode") return {"part.antiParallelDiode"};  // R7 (ABT #3089)
         if (name == "isolated_package") return {"part.isolatedPackage"};    // ABT #3245
         if (name == "isolation_voltage") return {"part.isolationVoltage"};  // ABT #3245
+        if (name == "clamp_voltage")
+            return {"electrical.collectorEmitterClampVoltage"};  // ABT #3641
         if (name == "process") return {"part.technology"};
         return {};
     }
@@ -3113,6 +3115,55 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                             (oi ? "substitute's" : "original's") +
                             " record does not say whether its is isolated — confirm from the "
                             "datasheet before mounting it on a shared or grounded heatsink");
+        }
+    }
+    // The built-in collector-emitter clamp of an ignition IGBT (SAS electrical
+    // .collectorEmitterClampVoltage; ABT #3641: STGB18N40LZ-1, internally clamped, took the
+    // unclamped AUIRGSL30B60K as a drop-in). The coil's energy is absorbed at that voltage, so it
+    // is not a rating to exceed but a value to match (rule R1, 2026-12-08, conservative):
+    //   * both state one: the same value PASSes, any other, higher or lower, WARNs with a note;
+    //   * the original only: UNVERIFIED with a note, demoted, capped at minor_review, the
+    //     direction 'unknown' if it read 'upgrade' / 'equivalent' (igbt_clamp_unverified): the
+    //     part's defining function is not shown to be there;
+    //   * the substitute only: UNVERIFIED with a note, demoted;
+    //   * neither: no row. Never inferred from a part number or a series.
+    bool igbt_clamp_unverified = false;
+    if (cat == "igbt") {
+        const auto oc = num(original, "clamp_voltage"), sc = num(cand, "clamp_voltage");
+        char b[400];
+        if (oc && sc) {
+            const bool same = same_stated_value(*oc, *sc);
+            params.push_back({{"name", "clamp_voltage"}, {"verdict", same ? PASS : WARN}});
+            if (!same) {
+                demote();
+                penalty += opt.gate_weight * kVerdictWarnPenalty;
+                std::snprintf(b, sizeof b,
+                              "built-in collector-emitter clamp at %g V against the original's "
+                              "%g V — the voltage at which the load's energy is absorbed "
+                              "changes; check the coil, the clamp energy and the other parts "
+                              "on that node",
+                              *sc, *oc);
+                notes.push_back(b);
+            }
+        } else if (oc || sc) {
+            params.push_back({{"name", "clamp_voltage"}, {"verdict", UNVERIFIED}});
+            demote();
+            if (oc) {
+                igbt_clamp_unverified = true;
+                std::snprintf(b, sizeof b,
+                              "the original clamps its own collector-emitter voltage at %g V; the "
+                              "substitute's record states no built-in clamp — without one an "
+                              "inductive load can drive it into avalanche; confirm it from the "
+                              "datasheet before this swap",
+                              *oc);
+            } else {
+                std::snprintf(b, sizeof b,
+                              "the substitute clamps its own collector-emitter voltage at %g V; "
+                              "the original's record states no built-in clamp — check that the "
+                              "circuit never reaches that voltage in normal operation",
+                              *sc);
+            }
+            notes.push_back(b);
         }
     }
     // Si / SiC / GaN differ in gate-drive requirements — a driver redesign, not
@@ -11929,6 +11980,10 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     //     (ABT #3245; igbt_isolation_one_sided)               primary    note, demoted, cap
     //                                                                    minor_review, direction
     //                                                                    'unknown'
+    //   IGBT built-in clamp stated by the original only
+    //     (ABT #3641; igbt_clamp_unverified)                  primary    note, demoted, cap
+    //                                                                    minor_review, direction
+    //                                                                    'unknown'
     // Identity rows of a connector, the land, and the ratings in the owner's list are
     // primary; every other axis is secondary.
     // * primary, but never had a one-sided cap: "primary axes keep their caps" keeps what
@@ -11967,7 +12022,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                     // Insulation class stated by one record only (ABT #4064).
                                     isolation_class_one_sided ||
                                     // An IGBT's isolated tab on one record only (ABT #3245).
-                                    igbt_isolation_one_sided;
+                                    igbt_isolation_one_sided ||
+                                    // An IGBT's clamp stated by the original only (ABT #3641).
+                                    igbt_clamp_unverified;
     out["grade"] = grade_for(status, tier, any_warn, any_fail, primary_unverified,
                              missing_required_data || connector_identity_gaps_major ||
                                  timebase_tech_major || bead_impedance_far ||
@@ -12049,6 +12106,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                             // An IGBT's isolated tab stated by one record only
                                             // (ABT #3245).
                                             igbt_isolation_one_sided ||
+                                            // An IGBT's clamp stated by the original only
+                                            // (ABT #3641).
+                                            igbt_clamp_unverified ||
                                             // A supply range on one record only (ABT #3347): a
                                             // part that may not run on the rail is not shown to
                                             // be level or ahead (HMC674LC3C for TL391B-Q1).

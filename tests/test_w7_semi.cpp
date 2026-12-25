@@ -71,6 +71,7 @@ json igbt_spec(const json& r) {
                                 ? json(r.at("isolated_package").get<bool>())
                                 : json(nullptr);
     s["isolation_voltage"] = num_at(r, "isolation_voltage");  // ABT #3245
+    s["clamp_voltage"] = num_at(r, "clamp_voltage");  // ABT #3641
     s["ic_points_tc"] = raw(r, "ic_points_tc");
     s["ic_points_a"] = raw(r, "ic_points_a");
     s["tj_max"] = raw(r, "tj_max");
@@ -234,5 +235,53 @@ TEST_CASE("ABT #3245: an IGBT's isolated mounting tab is compared",
         CHECK(c.at("grade") != "minor_review");
         // A non-isolated original asks for nothing: an isolated substitute passes.
         CHECK(verdict_of(rank(rs, "IXYH10N170CV1", "IXYF30N170CV1"), "isolated_package") == "pass");
+    }
+}
+
+// ABT #3641 (Qarlos r45-r50). The clamp voltage was never extracted. No TAS record states it yet
+// (0 of 2,200 on 179d9a8), so the verbatim pair must stay silent on it; the in-test copies add
+// ONLY electrical.collectorEmitterClampVoltage. 390 V is the typical clamp the ticket quotes for
+// STGB18N40LZ; the substitute's 390 / 430 V are in-test probes, not datasheet values.
+TEST_CASE("ABT #3641: an ignition IGBT's built-in clamp is compared",
+          "[w7][abt-3641][crossref][igbt]") {
+    const char* file = "w7_3641_igbt_clamp.ndjson";
+    const char *o = "STGB18N40LZ-1", *s = "AUIRGSL30B60K";
+    auto clamp = [](double v) {
+        return json{{"electrical", {{"collectorEmitterClampVoltage", v}}}};
+    };
+    {  // Verbatim: stated by neither.
+        const json rs = rows(file, 2);
+        REQUIRE(rs.at(o).at("clamp_voltage").is_null());
+        const json c = rank(rs, o, s);
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "clamp_voltage").empty());
+        CHECK_FALSE(has_note(c, "built-in clamp"));
+    }
+    {  // The original clamped, the substitute states no clamp: never a drop-in.
+        const json rs = rows(file, 2, {{o, clamp(390.0)}});
+        REQUIRE(rs.at(o).at("clamp_voltage") == 390.0);
+        const json c = rank(rs, o, s);
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "clamp_voltage") == "unverified");
+        CHECK(has_note(c, "the substitute's record states no built-in clamp"));
+        CHECK(c.at("status") != "recommended");
+        CHECK(c.at("grade") != "drop_in");
+        CHECK(c.at("direction") != "upgrade");
+        CHECK(c.at("direction") != "equivalent");
+    }
+    {  // The substitute only: unverified with a note.
+        const json c = rank(rows(file, 2, {{s, clamp(390.0)}}), o, s);
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "clamp_voltage") == "unverified");
+        CHECK(has_note(c, "the original's record states no built-in clamp"));
+    }
+    {  // Both clamped: the same voltage passes in silence, another one WARNs with both values.
+        const json same = rank(rows(file, 2, {{o, clamp(390.0)}, {s, clamp(390.0)}}), o, s);
+        INFO(same.dump(1));
+        CHECK(verdict_of(same, "clamp_voltage") == "pass");
+        const json diff = rank(rows(file, 2, {{o, clamp(390.0)}, {s, clamp(430.0)}}), o, s);
+        INFO(diff.dump(1));
+        CHECK(verdict_of(diff, "clamp_voltage") == "warn");
+        CHECK(has_note(diff, "clamp at 430 V against the original's 390 V"));
     }
 }

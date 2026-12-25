@@ -360,6 +360,7 @@
       {"key":"anti_parallel_diode","row":"anti_parallel_diode","gate":"anti_parallel_diode_stated","kind":"gatedIsTrue"},
       {"key":"box_axes_ambiguous","row":"boxAxesAmbiguous","kind":"isTrue"},
       {"key":"case_code","row":"caseCode","kind":"orEmpty"},
+      {"key":"clamp_voltage","row":"clamp_voltage","kind":"positive"},
       {"key":"eoff","row":"eoff","kind":"positive"},
       {"key":"eon","row":"eon","kind":"positive"},
       {"key":"gate_voltage_max","row":"gate_voltage_max","kind":"positive"},

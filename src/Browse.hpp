@@ -248,6 +248,7 @@ inline const FieldTable<IgbtRow>& fields<IgbtRow>() {
          {"qg", &IgbtRow::qg},                              // ABT #4011
          {"eon", &IgbtRow::eon},                            // ABT #4011
          {"isolation_voltage", &IgbtRow::isolation_voltage},  // ABT #3245
+         {"clamp_voltage", &IgbtRow::clamp_voltage},          // ABT #3641
          {"body_length", &IgbtRow::length_m},
          {"body_width", &IgbtRow::width_m},
          {"body_height", &IgbtRow::height_m}},

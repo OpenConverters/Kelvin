@@ -884,6 +884,10 @@ struct IgbtRow : RowBase {
     bool isolated_package_stated = false;
     // V RMS for 1 minute (part.isolationVoltage), tab to terminals. NaN when unstated.
     double isolation_voltage = kNaN();
+    // Next format after v33 (ABT #3641): V, the voltage the built-in collector-gate clamp of an
+    // ignition IGBT limits the collector to (electrical.collectorEmitterClampVoltage). NaN when
+    // the record states no clamp: unknown, never "unclamped".
+    double clamp_voltage = kNaN();
     bool no_thermal() const { return !present(tj_max); }
 };
 

@@ -575,6 +575,8 @@ export const XREF = [
       // the tab isolation voltage (Vrms).
       isolated_package: r.isolated_package_stated === true ? r.isolated_package === true : null,
       isolation_voltage: nz(r.isolation_voltage),
+      // ABT #3641: the built-in collector-emitter clamp of an ignition IGBT (V).
+      clamp_voltage: nz(r.clamp_voltage),
       // Every stated Ic with its case temperature (ABT #3183), raw arrays or null.
       ic_points_tc: r.ic_points_tc ?? null, ic_points_a: r.ic_points_a ?? null,
       // Raw, NOT through nz(): 0 degC would be a stated value. Absent -> null.
@@ -594,6 +596,7 @@ export const XREF = [
       { key: 'anti_parallel_diode', label: 'diode', row: 'anti_parallel_diode', statedRow: 'anti_parallel_diode_stated' },
       { key: 'isolated_package', label: 'isolated tab', row: 'isolated_package', statedRow: 'isolated_package_stated' },
       { key: 'isolation_voltage', label: 'Viso', row: 'isolation_voltage', unit: 'V' },
+      { key: 'clamp_voltage', label: 'Vclamp', row: 'clamp_voltage', unit: 'V' },
     ],
   },
   {

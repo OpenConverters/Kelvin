@@ -1676,6 +1676,7 @@ inline std::string param_label(const std::string& key) {
         {"eon", "turn-on energy Eon"},                         // ABT #4011
         {"isolated_package", "isolated mounting tab"},         // ABT #3245
         {"isolation_voltage", "tab isolation voltage"},        // ABT #3245
+        {"clamp_voltage", "built-in collector-emitter clamp voltage"},  // ABT #3641
         {"hfe_min", "minimum DC current gain (hFE)"},
         {"transition_frequency", "transition frequency (fT)"},
         {"vcbo", "collector-base voltage rating (Vcbo)"},

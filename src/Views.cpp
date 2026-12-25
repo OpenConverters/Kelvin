@@ -2495,6 +2495,9 @@ std::optional<IgbtRow> extract_igbt(const json& env) {
         r.gate_voltage_max = *vge;
     if (auto qg = get_num(*refs->elec, "totalGateCharge"); pos(qg)) r.qg = *qg;
     if (auto eon = get_num(*refs->elec, "turnOnEnergy"); pos(eon)) r.eon = *eon;
+    // Built-in collector-emitter clamp (ABT #3641). Unstated stays NaN: unknown, never 0.
+    if (auto vcl = get_num(*refs->elec, "collectorEmitterClampVoltage"); pos(vcl))
+        r.clamp_voltage = *vcl;
     // Built-in anti-parallel diode as stated (rule R7, ABT #3089); an absent flag stays "not
     // stated", never "no diode".
     if (const json* d = obj_get(*refs->part, "antiParallelDiode")) {

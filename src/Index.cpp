@@ -692,6 +692,7 @@ void row_io(Ar& ar, IgbtRow& r) {
     ar.boolean(r.isolated_package);         // next format after v33 (ABT #3245)
     ar.boolean(r.isolated_package_stated);  // next format after v33 (ABT #3245)
     ar.dbl(r.isolation_voltage);            // next format after v33 (ABT #3245)
+    ar.dbl(r.clamp_voltage);                // next format after v33 (ABT #3641)
 }
 
 template <class Ar>
