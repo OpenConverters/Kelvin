@@ -110,3 +110,27 @@ TEST_CASE("Bourns CR-A-AS is an anti-sulfur series", "[w7-pass2][abt4169]") {
     // The other Bourns "CR" chips are not named for it.
     CHECK_FALSE(kelvin::crossref::sulfur_resistant_by_design("CR-A", "CR0402AFX-6800GLF"));
 }
+
+// Before: 4.7 mm against 4.5 mm on two "1808" records was a footprint WARN, "about one case size
+// larger", one_size_larger and minor_review.
+TEST_CASE("one chip code drawn a few percent larger is one land on ceramic capacitors",
+          "[w7-pass2][abt4164]") {
+    const auto r = specs("capacitor");
+    const json c = rank_one("capacitor", r.at("1808Y3K00151MXT"), r.at("C1808C151KHRAC7800"));
+    CHECK(verdict_of(c, "footprint") == "pass");
+    CHECK(c.at("footprint") == "fits");
+    CHECK_FALSE(has_note(c, "one case size larger"));
+    CHECK(has_note(c, "both records state the chip size 1808"));
+    CHECK(c.at("penalty").get<double>() < 1.0);  // the 3.0 rung is gone
+
+    // Over 10 % on an axis (KEMET's 4.57 x 2.3 mm drawing of 1808) still warns.
+    const json wide = rank_one("capacitor", r.at("1808J1000102FCR"), r.at("C1808P102J1GMC"));
+    CHECK(verdict_of(wide, "footprint") == "warn");
+    CHECK(has_note(wide, "one case size larger"));
+    CHECK_FALSE(has_note(wide, "both records state the chip size"));
+
+    // Ceramic chips only: the same bodies on another technology keep the warning (in-test variant).
+    json o = r.at("1808Y3K00151MXT"), s = r.at("C1808C151KHRAC7800");
+    o["technology"] = s["technology"] = "film-polyester";
+    CHECK(verdict_of(rank_one("capacitor", o, s), "footprint") == "warn");
+}

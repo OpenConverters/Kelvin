@@ -11581,9 +11581,17 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
         FootprintTier tier = disc_kinds.empty() ? footprint_tier(o_dims, s_dims, strict_case)
                                                 : FootprintTier::Unknown;
         // Same standard chip code on both records: a drawing a few percent off the original's
-        // is the same land, not a larger case (see kSameChipCodeBodySpread).
+        // is the same land, not a larger case (see kSameChipCodeBodySpread). Resistors, and two
+        // ceramic chip capacitors (ABT #4164: Syfer draws 1808 as 4.5 x 2.0 mm, KEMET as 4.7 x
+        // 2.0 mm; a leaded body's code is not its land), which also get a note with both bodies.
+        const bool ceramic_chips = cat == "capacitor" &&
+                                   str(original, "technology").rfind("ceramic", 0) == 0 &&
+                                   str(cand, "technology").rfind("ceramic", 0) == 0 &&
+                                   capacitor_case_side(original).letter_ok &&
+                                   capacitor_case_side(cand).letter_ok;
         bool same_code_spread = false;
-        if (cat == "resistor" && tier == FootprintTier::OneSizeLarger && o_dims && s_dims &&
+        if ((cat == "resistor" || ceramic_chips) && tier == FootprintTier::OneSizeLarger &&
+            o_dims && s_dims &&
             same_standard_chip_code(str(original, "case_code"), str(cand, "case_code")) &&
             compare_land(*o_dims, *s_dims).overflow <= kSameChipCodeBodySpread) {
             tier = FootprintTier::Fits;
@@ -11669,6 +11677,13 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
             // different outcomes used to carry the same sentence, so an engineer
             // could not tell a part that overhangs the pads from one that no longer
             // covers them (ABT #513).
+            if (same_code_spread && ceramic_chips)
+                notes.push_back("both records state the chip size " +
+                                canonical_chip_case(str(cand, "case_code")) +
+                                "; the substitute's body is drawn slightly larger (" +
+                                land_mm(*s_dims) + " vs " + land_mm(*o_dims) +
+                                "), within what makers' drawings of one size differ by: the same "
+                                "land, not a larger case");
             if (small_body_spread)
                 notes.push_back("body slightly larger than the original's (" + land_mm(*s_dims) +
                                 " vs " + land_mm(*o_dims) +
