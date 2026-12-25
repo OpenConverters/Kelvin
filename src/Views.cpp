@@ -3748,6 +3748,8 @@ std::optional<TimingRow> extract_timing(const json& env) {
         set_if_pos(r.rms_phase_jitter, get_num(*elec, "rmsPhaseJitter"));
         // A ceramic resonator's maximum resonant impedance, ohm (ABT #3426); NaN when unstated.
         set_if_pos(r.resonant_impedance, get_num(*elec, "resonantImpedance"));
+        // A controlled oscillator's absolute pull range, +/- fraction (ABT #3652); NaN when unstated.
+        set_if_pos(r.pull_range, get_num(*elec, "pullRange"));
         // v22: the programmable span. Both ends or neither (the schema requires both); a
         // range whose minimum exceeds its maximum states no span and is left unset.
         if (const json* fr = obj_get(*elec, "frequencyRange")) {
@@ -3885,6 +3887,25 @@ std::optional<ConnectorRow> extract_connector(const json& env) {
         set_if_pos(r.levels, get_num(*fd, "levels"));
         // A board-to-board pair's mated stack height, m (ABT #3102); NaN when unstated.
         set_if_pos(r.stack_height, get_num(*fd, "stackHeight"));
+        // The conductors the wire side accepts (ABT #3652). A range that is reversed, or whose
+        // end is no wire size, says nothing: both its ends stay unstated and the row is marked.
+        // The AWG ends are not swapped back: which end the record got wrong is not on record.
+        if (const json* w = obj_get(*fd, "wireGaugeRange")) {
+            const auto a_lo = get_num(*w, "minimumArea"), a_hi = get_num(*w, "maximumArea");
+            r.wire_area_unusable = (a_lo && !(*a_lo > 0)) || (a_hi && !(*a_hi > 0)) ||
+                                   (a_lo && a_hi && *a_lo > *a_hi);
+            if (!r.wire_area_unusable) {
+                if (a_lo) r.wire_area_min = *a_lo;
+                if (a_hi) r.wire_area_max = *a_hi;
+            }
+            const auto g_lo = get_num(*w, "minimumAwg"), g_hi = get_num(*w, "maximumAwg");
+            r.wire_awg_unusable = (g_lo && !is_awg_size(*g_lo)) || (g_hi && !is_awg_size(*g_hi)) ||
+                                  (g_lo && g_hi && *g_lo > *g_hi);
+            if (!r.wire_awg_unusable) {
+                if (g_lo) r.wire_awg_min = *g_lo;
+                if (g_hi) r.wire_awg_max = *g_hi;
+            }
+        }
     }
     // The mated stack height with each listed counterpart, m (ABT #3284): the distinct figures,
     // ascending. An entry that states none adds nothing.

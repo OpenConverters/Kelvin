@@ -1595,6 +1595,12 @@ inline const std::vector<ParamSpec>& params_for(const std::string& category) {
         // two figures are compared as stated.
         {"rms_phase_jitter", D::Lower, std::numeric_limits<double>::infinity(), std::nullopt,
          false, false, nullptr},
+        // A controlled oscillator's absolute pull range (TDAS electrical.pullRange, +/- fraction;
+        // ABT #3652). The loop that steers it must reach every frequency the original could, so
+        // equal or higher passes and ANY lower value WARNs (tol_factor 0: no FAIL floor), with a
+        // note naming both figures (CrossRef.hpp). Stated by one record only -> UNVERIFIED with a
+        // note, no cap; stated by neither -> no row. The same shape as rms_phase_jitter above.
+        {"pull_range", D::Higher, 0.0, std::nullopt, false, false, nullptr},
         // An active oscillator runs from the board's rail, and the board's rail is
         // whatever the ORIGINAL's stated supply range allows: Kelvin cannot see which
         // voltage inside it the design actually uses. So the substitute's range must

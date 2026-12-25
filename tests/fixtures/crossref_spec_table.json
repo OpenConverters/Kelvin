@@ -249,6 +249,7 @@
       {"key":"output_type","row":"output_type","kind":"truthyOrNull"},
       {"key":"provenance_inferred_only","row":"provenanceInferredOnly","kind":"isTrue"},
       {"key":"provenance_retracted","row":"provenanceRetracted","kind":"isTrue"},
+      {"key":"pull_range","row":"pull_range","kind":"positive"},
       {"key":"resonant_impedance","row":"resonant_impedance","kind":"positive"},
       {"key":"retracted_fields","row":"provenanceRetractedFields","kind":"arrayOrEmpty"},
       {"key":"retraction_reason","row":"provenanceRetractionReason","kind":"orEmpty"},
@@ -304,7 +305,13 @@
       {"key":"temp_max_C","row":"temp_max_c","kind":"verbatim"},
       {"key":"temp_min_C","row":"temp_min_c","kind":"verbatim"},
       {"key":"termination","row":"termination","kind":"truthyOrNull"},
-      {"key":"width_m","row":"widthM","kind":"positive"}
+      {"key":"width_m","row":"widthM","kind":"positive"},
+      {"key":"wire_area_max","row":"wire_area_max","kind":"positive"},
+      {"key":"wire_area_min","row":"wire_area_min","kind":"positive"},
+      {"key":"wire_area_unusable","row":"wire_area_unusable","kind":"isTrue"},
+      {"key":"wire_awg_max","row":"wire_awg_max","kind":"orNull"},
+      {"key":"wire_awg_min","row":"wire_awg_min","kind":"orNull"},
+      {"key":"wire_awg_unusable","row":"wire_awg_unusable","kind":"isTrue"}
     ]},
     "diode": {"family": "diode", "category": "diode", "fields": [
       {"key":"box_axes_ambiguous","row":"boxAxesAmbiguous","kind":"isTrue"},

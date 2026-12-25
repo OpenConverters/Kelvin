@@ -1433,6 +1433,12 @@ struct TimingRow : RowBase {
     // since it was ported, but no row filled it, so it never ran (owner 2026-11-13, S3). NaN
     // when unstated; a stated 0 is left unset like the supply voltages (set_if_pos).
     double current_consumption = kNaN();
+    // v34 (ABT #3652): electrical.pullRange — how far a voltage- or digitally-controlled oscillator
+    // can be pulled off its nominal frequency (TDAS: the absolute pull range, stored as the +/-
+    // half-band magnitude, a dimensionless fraction, 1 ppm = 1e-6). Stated by 1,067 oscillator
+    // records (TAS 179d9a8). Not carried, a VCXO came back for one with a wider pull with
+    // nothing said. NaN when unstated.
+    double pull_range = kNaN();
     // v30 (ABT #3426): electrical.resonantImpedance, ohm — a ceramic resonator's maximum resonant
     // impedance, its ESR-equivalent (TDAS). Stated by 682 of the 700 ceramic-resonator records
     // (2026-12-13) and by no other technology; none of them states equivalentSeriesResistance.
@@ -1444,6 +1450,10 @@ struct TimingRow : RowBase {
 // A catalogue connector. Browse-only projection of connector.manufacturerInfo.datasheetInfo
 // (electrical.ratedCurrentPerContact/ratedVoltage, mechanical.positions/pitch,
 // environmental.operatingTemperature, familyDetails, part).
+// An AWG size as the standard numbers them (ASTM B258): a whole number from 4/0 (-3) to 56. A
+// catalogue figure outside that (2178, 2.7174; ABT #3652) is a parsing error, not a wire.
+inline bool is_awg_size(double awg) { return awg >= -3.0 && awg <= 56.0 && awg == std::floor(awg); }
+
 struct ConnectorRow : RowBase {
     double rated_current = kNaN();  // A per contact
     // v23 (owner 2026-11-15): the measured curves live in the family's curve shard
@@ -1539,6 +1549,21 @@ struct ConnectorRow : RowBase {
     // familyDetails.stackHeight. Not carried, 0.4-0.5 mm-pitch plugs came back 'recommended' for
     // Molex 5024306012 (1.0 mm mated) with no word about the board spacing. Empty when unstated.
     std::vector<double> mated_heights;
+    // v34 (ABT #3652): familyDetails.wireGaugeRange — the conductors the wire side accepts, on a
+    // terminalBlock / wireToBoard / wireToWire record; 31,438 state one (TAS 179d9a8). Not
+    // carried, Molex 399200305 (10-35 mm2) came back for WAGO 2636-1355 (0.75-16 mm2) with nothing
+    // said. Each end is NaN when unstated (4,449 records state a maximum area only).
+    //   wire_area_*: m2. wire_awg_*: the AWG NUMBER, so wire_awg_min is the THICKEST wire (the
+    //   records' own convention: minimumAwg 22, maximumAwg 28). 0 and below are real sizes
+    //   (1/0 = 0, 4/0 = -3). The two are never converted into each other.
+    double wire_area_min = kNaN();
+    double wire_area_max = kNaN();
+    double wire_awg_min = kNaN();
+    double wire_awg_max = kNaN();
+    // The record states a range in that unit that cannot be one (reversed, or an end that is no wire size): both its
+    // ends are then left unstated above, and the cross-reference says so.
+    bool wire_area_unusable = false;
+    bool wire_awg_unusable = false;
     bool is_production = false;
 };
 
