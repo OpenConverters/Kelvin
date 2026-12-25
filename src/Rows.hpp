@@ -396,6 +396,11 @@ struct RowBase {
     // never derived from the MPN. read_orderable_codes (Views.hpp) fills it and throws a
     // typed MalformedOrderableCodes on a malformed list.
     std::vector<std::string> order_codes;
+    // v34 (ABT #4012, #3642) — the distinct orderableCodes[].status and [].package of those
+    // codes, as printed and in record order, with "" as one entry when some code states none.
+    // Empty when no code states one. A summary, not one entry per code, to keep the shard small.
+    std::vector<std::string> order_code_statuses;
+    std::vector<std::string> order_code_packages;
 };
 
 struct MosfetRow : RowBase {

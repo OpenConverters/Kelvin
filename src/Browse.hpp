@@ -1158,6 +1158,10 @@ json browse_rows(const Shard<Row>& shard, const json& query) {
                 if (!hit.empty()) o["matchedOrderCodes"] = std::move(hit);
             }
         }
+        // v34: the distinct statuses and packages those codes state, "" among them when some code
+        // states none; absent when no code states one (ABT #4012, #3642).
+        if (!r.order_code_statuses.empty()) o["orderCodeStatuses"] = r.order_code_statuses;
+        if (!r.order_code_packages.empty()) o["orderCodePackages"] = r.order_code_packages;
         // manufacturerInfo.status as stated, null when the record states none (v24, owner
         // 2026-11-15): the cross-reference tells "status not stated" from a stated
         // non-production status, which is_production cannot. Not "status": that name is the

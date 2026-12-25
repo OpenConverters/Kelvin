@@ -108,6 +108,10 @@ struct MalformedOrderableCodes : std::runtime_error {
         CodeMissing,       // an entry has no `code`
         CodeNotAString,    // `code` is not a string
         CodeBlank,         // `code` holds no non-space character (PEAS pattern \S)
+        StatusNotAString,  // `status` is stated and is not a string
+        StatusBlank,
+        PackageNotAString,  // `package` is stated and is not a string
+        PackageBlank,
     };
     Reason reason;
     std::string mpn;   // the record's MPN
@@ -126,6 +130,13 @@ struct MalformedOrderableCodes : std::runtime_error {
 // malformed one.
 std::vector<std::string> read_orderable_codes(const json& manufacturer_info,
                                               const std::string& mpn);
+// The distinct values of one field of those entries, in record order, with "" as one entry when
+// some code states none (RowBase order_code_statuses / order_code_packages, v34). Empty when no
+// code states the field. Throws MalformedOrderableCodes on a non-string or blank value. The list
+// must have passed read_orderable_codes.
+enum class OrderCodeField { Status, Package };
+std::vector<std::string> read_order_code_field(const json& manufacturer_info,
+                                               const std::string& mpn, OrderCodeField field);
 
 // Extractors. Locator fields (lineno/src_offset/src_length) are left default; the caller sets them.
 std::optional<MosfetRow> extract_mosfet(const json& env);

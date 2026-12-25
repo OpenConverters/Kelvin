@@ -1081,6 +1081,11 @@ export function base(r) {
     // manufacturerInfo.status as stated (null = not stated; v24, owner 2026-11-15): the ranker
     // reads null as 'status not stated' (UNVERIFIED), a stated non-production status as a WARN.
     lifecycle_status: r.lifecycleStatus,
+    // v34: the distinct statuses / packages the part's orderable codes state ('' among them when
+    // some code states none). The ranker consults them when the part itself states no status
+    // (ABT #4012) or no case (ABT #3642).
+    order_code_statuses: Array.isArray(r.orderCodeStatuses) ? r.orderCodeStatuses : [],
+    order_code_packages: Array.isArray(r.orderCodePackages) ? r.orderCodePackages : [],
     // Every provenance entry of the record is retracted: the ranker treats its data as
     // unverified (ABT #2035).
     provenance_retracted: r.provenanceRetracted === true,
