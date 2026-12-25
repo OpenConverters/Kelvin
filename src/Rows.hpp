@@ -1360,6 +1360,13 @@ struct AnalogRow : RowBase {
     // set of digital_interface_bit; 0 = not stated. Stated by 51 ADC and 46 DAC records (TAS
     // 179d9a8), and by the digital potentiometers.
     uint32_t digital_interface = 0;
+    // v34 (ABT #3652): the insulation of an isolation barrier (PEAS isolationRating
+    // electrical.isolation), NaN when unstated: the maximum surge isolation voltage (surgeVoltage,
+    // V) and the external creepage and clearance (m). Of 358 digital isolators 245 state the
+    // surge voltage, 248 the creepage and 212 the clearance (TAS 179d9a8).
+    double surge_isolation_voltage = kNaN();
+    double creepage = kNaN();
+    double clearance = kNaN();
 };
 
 // A catalogue timing device (quartz crystal / MEMS / XO / TCXO / ...). Browse-only projection

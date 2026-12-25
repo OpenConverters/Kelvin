@@ -506,6 +506,8 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "isolation_class") return {"electrical.isolation"};                // #4064
         if (name == "output_current") return {"electrical.outputCurrent"};             // #3731
         if (name == "integral_nonlinearity") return {"electrical.integralNonlinearity"};  // #4065
+        if (name == "surge_isolation_voltage" || name == "creepage_m" || name == "clearance_m")
+            return {"electrical.isolation"};                                           // #3652
         if (name == "digital_interface") return {"electrical.digitalInterface"};       // #3145
         if (name == "on_resistance") return {"electrical.onResistance"};
         if (name == "architecture") return {"electrical.architecture"};
@@ -7692,6 +7694,51 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                 "kV/us; the original's record states none",
                           (o_c ? *o_c : *s_c) / 1e9);
             notes.push_back(std::string(b) + " — confirm it from the datasheet");
+        }
+    }
+    // A digital isolator's surge isolation voltage, creepage and clearance (ABT #3652: ADUM6424A,
+    // 8000 V and 8.3 mm, took ISOW7844DWE, 6250 V and 8 mm, with no word). Rule R1: higher is
+    // better; a lower figure is a WARN (demoted, the warn penalty, a regression) with a note
+    // naming both — the withstand voltage above is the FAIL of the barrier. One side unstated is
+    // UNVERIFIED and noted; no cap. Isolator originals only, as for the CMTI and the withstand
+    // voltage.
+    if (cat == "analog" && str(original, "subtype") == "digitalIsolator") {
+        struct BarrierAxis {
+            const char *key, *what, *unit;
+            double scale;
+            const char* check;
+        };
+        for (const BarrierAxis& a :
+             {BarrierAxis{"surge_isolation_voltage", "surge isolation voltage", "V", 1.0,
+                          "check the surge the barrier must survive (the design's overvoltage "
+                          "category and safety standard) against it"},
+              BarrierAxis{"creepage_m", "creepage distance", "mm", 1e3,
+                          "check the creepage the design's working voltage, pollution degree and "
+                          "safety standard require against it"},
+              BarrierAxis{"clearance_m", "clearance distance", "mm", 1e3,
+                          "check the clearance the design's overvoltage category, altitude and "
+                          "safety standard require against it"}}) {
+            const auto o_v = num(original, a.key), s_v = num(cand, a.key);
+            char b[256];
+            if (o_v && s_v && *s_v < *o_v && !same_stated_value(*s_v, *o_v)) {
+                params.push_back({{"name", a.key}, {"verdict", WARN}});
+                demote();
+                penalty += opt.gate_weight * kVerdictWarnPenalty;
+                ++worse;
+                std::snprintf(b, sizeof b, "lower %s: %g %s against the original's %g %s", a.what,
+                              *s_v * a.scale, a.unit, *o_v * a.scale, a.unit);
+                notes.push_back(std::string(b) + " — " + a.check);
+            } else if (o_v && s_v) {
+                params.push_back({{"name", a.key}, {"verdict", PASS}});
+                note_direction(Dir::Higher, o_v, s_v);
+            } else if (o_v || s_v) {
+                params.push_back({{"name", a.key}, {"verdict", UNVERIFIED}});
+                std::snprintf(b, sizeof b, "the %s %s is %g %s; the %s record states none",
+                              o_v ? "original's" : "substitute's", a.what,
+                              (o_v ? *o_v : *s_v) * a.scale, a.unit,
+                              o_v ? "substitute's" : "original's");
+                notes.push_back(std::string(b) + " — confirm it from the datasheet");
+            }
         }
     }
     // The insulation class (Alf 2026-12-24, ABT #4064: ISOW7741DFMR, reinforced, took ISOW7741BDFMR,

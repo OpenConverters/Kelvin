@@ -382,6 +382,9 @@ inline const FieldTable<AnalogRow>& fields<AnalogRow>() {
          {"cmti", &AnalogRow::cmti},                          // v27 (ABT #3171)
          {"output_current", &AnalogRow::output_current},      // ABT #3731
          {"integral_nonlinearity", &AnalogRow::integral_nonlinearity},  // v34 (ABT #4065), LSB
+         {"surge_isolation_voltage", &AnalogRow::surge_isolation_voltage},  // v34 (ABT #3652)
+         {"creepage", &AnalogRow::creepage},                  // v34 (ABT #3652)
+         {"clearance", &AnalogRow::clearance},                // v34 (ABT #3652)
          {"body_length", &AnalogRow::length_m},
          {"body_width", &AnalogRow::width_m},
          {"body_height", &AnalogRow::height_m}},

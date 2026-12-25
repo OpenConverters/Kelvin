@@ -3549,6 +3549,10 @@ std::optional<AnalogRow> extract_analog(const json& env) {
             set_if_pos(r.isolation_duration_s, resolve_field(*iso, "withstandVoltageDuration"));
             // Common-mode transient immunity (ABT #3171), V/s.
             set_if_pos(r.cmti, resolve_field(*iso, "cmti"));
+            // The surge isolation voltage (V), creepage and clearance (m) (ABT #3652).
+            set_if_pos(r.surge_isolation_voltage, resolve_field(*iso, "surgeVoltage"));
+            set_if_pos(r.creepage, resolve_field(*iso, "creepage"));
+            set_if_pos(r.clearance, resolve_field(*iso, "clearance"));
             // The insulation class (ABT #4064), the schema's enum. Absent or null stays
             // Unstated; any other value is a data error, never a guess.
             if (const json* cls = obj_get(*iso, "isolationType"); cls && !cls->is_null()) {

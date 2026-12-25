@@ -316,3 +316,40 @@ TEST_CASE("ABT #2874: a comparator 10x or more faster is noted and not counted a
     // The slower way round is the table's own FAIL, untouched.
     CHECK(verdict_of(rank(faster, {orig}).at("candidates").at(0), "propagation_delay") == "fail");
 }
+
+// ---- ABT #3652, the isolation-barrier item -----------------------------------------------------
+// On the old code none of the three is on the row: every verdict below reads "".
+TEST_CASE("ABT #3652: an isolator's surge voltage, creepage and clearance are carried",
+          "[w7][abt-3652][analog]") {
+    const json r = rows("w7_3652_isolators.ndjson");
+    CHECK(r.at("ADUM6424A").at("surge_isolation_voltage") == 8000.0);
+    CHECK(r.at("ADUM6424A").at("creepage") == 0.0083);
+    CHECK(r.at("ADUM6424A").at("clearance").is_null());
+    CHECK(r.at("ISOW7844DWE").at("surge_isolation_voltage") == 6250.0);
+    CHECK(r.at("ISOW7844DWE").at("creepage") == 0.008);
+    CHECK(r.at("ISOW7844DWE").at("clearance") == 0.008);
+    const auto built = kelvin::build_analog_shard(fixture("w7_3652_isolators.ndjson"));
+    CHECK(rows_by_mpn(kelvin::deserialize_analog_shard(kelvin::serialize_shard(built))) == r);
+}
+
+TEST_CASE("ABT #3652: a lower surge voltage or creepage warns, a one-sided figure is noted",
+          "[w7][abt-3652][crossref][analog]") {
+    const json r = rows("w7_3652_isolators.ndjson");
+    const json c = one(r, "ADUM6424A", "ISOW7844DWE");
+    INFO(c.dump(1));
+    CHECK(verdict_of(c, "surge_isolation_voltage") == "warn");
+    CHECK(has_note(c, "lower surge isolation voltage: 6250 V against the original's 8000 V"));
+    CHECK(verdict_of(c, "creepage_m") == "warn");
+    CHECK(has_note(c, "lower creepage distance: 8 mm against the original's 8.3 mm"));
+    CHECK(verdict_of(c, "clearance_m") == "unverified");
+    CHECK(has_note(c, "the substitute's clearance distance is 8 mm; the original's record states "
+                      "none"));
+    CHECK(c.at("status") == "partial");
+    CHECK(c.at("direction") != "upgrade");
+    CHECK(c.at("direction") != "equivalent");
+    // The other way round both are met.
+    const json back = one(r, "ISOW7844DWE", "ADUM6424A");
+    CHECK(verdict_of(back, "surge_isolation_voltage") == "pass");
+    CHECK(verdict_of(back, "creepage_m") == "pass");
+    CHECK(verdict_of(back, "clearance_m") == "unverified");
+}

@@ -1697,6 +1697,9 @@ inline std::string param_label(const std::string& key) {
         {"output_current", "rated output current"},
         {"integral_nonlinearity", "integral nonlinearity (INL)"},  // v34 (ABT #4065)
         {"digital_interface", "digital interface"},                // v34 (ABT #3145)
+        {"surge_isolation_voltage", "surge isolation voltage"},    // v34 (ABT #3652)
+        {"creepage_m", "creepage distance"},                       // v34 (ABT #3652)
+        {"clearance_m", "clearance distance"},                     // v34 (ABT #3652)
         {"isolation_class", "insulation class"},             // v33 (ABT #4064)
         {"endurance_h", "rated endurance"},
     };

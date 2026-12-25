@@ -855,6 +855,9 @@ void row_io(Ar& ar, AnalogRow& r) {
             throw ShardError(ShardFault::BadValue,
                              "kelvin: corrupt shard (digital interface out of range)");
     }
+    ar.dbl(r.surge_isolation_voltage);  // v34 (ABT #3652: electrical.isolation.surgeVoltage)
+    ar.dbl(r.creepage);                 // v34 (ABT #3652: electrical.isolation.creepage)
+    ar.dbl(r.clearance);                // v34 (ABT #3652: electrical.isolation.clearance)
 }
 
 template <class Ar>
