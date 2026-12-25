@@ -699,6 +699,10 @@ inline std::optional<double> stated_lead_count(const json& p) {
     if (const auto n = num(p, "pinout_pins")) return n;
     return package_stated_lead_count(str(p, "case_code"));
 }
+// A comparator this many times faster than the original, or more, is a different speed class (ABT
+// #2874: HMC974, 88 ps, for the 700 ns LM293-N), not a better one: noted, and never counted as a
+// gain. Rule of 2026-12-25 (coordinating session, non-magnetic).
+inline constexpr double kComparatorSpeedClassRatio = 10.0;
 inline const char* analog_primary_axis(const std::string& key, const std::string& orig_subtype) {
     if (key == "supply_min_V" || key == "supply_max_V") return "supply range";
     if (key == "rail_to_rail_input" && orig_subtype == "operationalAmplifier")
@@ -4362,6 +4366,14 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     bool capacitor_life_unweighed = false;
     // Two stated dielectric codes that differ and have no known order (ABT #3354).
     bool dielectric_order_unknown = false;
+    // A comparator at least kComparatorSpeedClassRatio times faster (ABT #2874).
+    const bool comparator_speed_class_differs = [&] {
+        if (cat != "analog" || str(original, "subtype") != "comparator") return false;
+        const auto o = num(original, "propagation_delay"), s = num(cand, "propagation_delay");
+        if (!o || !s || *o <= 0 || *s <= 0) return false;
+        const double scaled = *s * kComparatorSpeedClassRatio;
+        return scaled < *o || same_stated_value(scaled, *o);
+    }();
     // ── PARAM_SPECS verdicts (the shared Heaviside table) ────────────────────
     for (const ParamSpec& spec : params_for(cat)) {
         // Where this row's notes start: a FAIL that reaches the end of the row with none of its
@@ -5674,7 +5686,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                 if (is_hard_param(cat, spec.key)) isat_basis_blind = true;
             } else if (verdict == WARN || verdict == FAIL) {
                 ++worse;
-            } else if (!(rds_on_lead_unproven && od && sd && *sd < *od)) {
+            } else if (!(rds_on_lead_unproven && od && sd && *sd < *od) &&
+                       !(comparator_speed_class_differs && spec.key == "propagation_delay")) {
                 note_direction(spec.dir, od, sd);
             }
         }
@@ -7340,6 +7353,22 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                 params.push_back({{"name", "shutdown_pins"}, {"verdict", PASS}});
             }
         }
+    }
+    // A comparator of another speed class (ABT #2874; comparator_speed_class_differs): the delay
+    // row passes, the direction does not count it, and the note says why it matters. Note only:
+    // no demotion, no cap.
+    if (comparator_speed_class_differs) {
+        const double o_d = *num(original, "propagation_delay"),
+                     s_d = *num(cand, "propagation_delay");
+        char b[256];
+        std::snprintf(b, sizeof b,
+                      "much faster comparator: %g ns propagation delay against the original's %g "
+                      "ns (%.3gx)",
+                      s_d * 1e9, o_d * 1e9, o_d / s_d);
+        notes.push_back(std::string(b) +
+                        " — a different speed class, not counted as better: confirm its supply, "
+                        "output levels and input range, and that the layout and hysteresis keep "
+                        "it from oscillating on slow or noisy inputs");
     }
     // The digital interface (ABT #3145: AD7933, parallel, took the serial ADS7863A, and MAX1204,
     // serial, took the I2C TLA2528, with no word; ABT #3304: ADS1203, a bare delta-sigma
@@ -12149,11 +12178,20 @@ inline bool known_category(const std::string& c) {
 //              connector rated_current_A, rated_voltage_V; varistor clamping_voltage,
 //              peak_surge_current, max_continuous_dc_voltage, max_continuous_ac_voltage,
 //              energy_absorption; resistor power_rating
-// analog and timeBase have no primary set and are never reordered.
+//   analog     the axes the grade treats as primary for the ORIGINAL's subtype
+//              (analog_primary_axis), and the gain-bandwidth product (analog_gbw_unverified);
+//              ABT #2874, orders_on_analog_primary
+// timeBase has no primary set and is never reordered.
 inline bool orders_on_primary_rating(const std::string& category, const std::string& name) {
     if (category == "magnetic")
         return name == "dcr" || name == "rated_current" || name == "saturation_current";
     return is_primary_rating(category, name);
+}
+// ABT #2874: HMC974 and ADCMP563, no supply range on record, ranked above LM293PT and LM393WDT,
+// whose 2-36 V matches LM293-N's, all at minor_review. An analog part's primary axes depend on
+// the original's subtype, so they are not in is_primary_rating's per-category sets.
+inline bool orders_on_analog_primary(const json& original, const std::string& name) {
+    return name == "gbw" || analog_primary_axis(name, str(original, "subtype")) != nullptr;
 }
 // Whether the ORIGINAL states the rating its row is read from: the scalar under the row's own
 // name, or the rating table the row reads in its place (a magnetic's saturation_points; a
@@ -12180,7 +12218,9 @@ inline PrimaryRatingTier primary_rating_tier(const std::string& category, const 
     PrimaryRatingTier tier = PrimaryRatingTier::AllPass;
     for (const json& p : scored.at("params")) {
         const std::string name = p.at("name").get<std::string>();
-        if (!orders_on_primary_rating(category, name)) continue;
+        if (!(category == "analog" ? orders_on_analog_primary(original, name)
+                                   : orders_on_primary_rating(category, name)))
+            continue;
         const std::string v = p.at("verdict").get<std::string>();
         if (v != UNVERIFIED && v != FAIL) continue;
         if (!original_states_rating(category, original, name)) continue;

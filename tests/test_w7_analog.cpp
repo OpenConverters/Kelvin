@@ -276,3 +276,43 @@ TEST_CASE("ABT #3304: a modulator's bitstream is a different class from a host i
     modulator["digital_interface"] = json::array({"bitstream"});
     CHECK_THROWS_AS(rank(host, {modulator}), std::invalid_argument);
 }
+
+// ---- ABT #2874 ---------------------------------------------------------------------------------
+// LM293-N (2-36 V, 700 ns). HMC974 (88 ps) and ADCMP563 (700 ps) state no supply; ST's LM293PT and
+// LM393WDT state the same 2-36 V. The old order is ADCMP563, HMC974, LM293PT, LM393WDT, all
+// minor_review (v33 binary, 2026-12-25).
+TEST_CASE("ABT #2874: within a grade, an analog part whose primary ratings pass ranks above one "
+          "whose primary ratings are unknown",
+          "[w7][abt-2874][crossref][analog]") {
+    const json r = rows("w7_2874_comparators.ndjson");
+    const json x = xref(r, "LM293-N", {"ADCMP563", "HMC974", "LM293PT", "LM393WDT"});
+    INFO(x.dump(1));
+    std::vector<std::string> order;
+    for (const auto& c : x.at("candidates")) {
+        CHECK(c.at("grade") == "minor_review");
+        order.push_back(c.at("mpn"));
+    }
+    CHECK(order == std::vector<std::string>{"LM293PT", "LM393WDT", "ADCMP563", "HMC974"});
+}
+
+TEST_CASE("ABT #2874: a comparator 10x or more faster is noted and not counted as better",
+          "[w7][abt-2874][crossref][analog]") {
+    const json r = rows("w7_2874_comparators.ndjson");
+    const json hmc = one(r, "LM293-N", "HMC974");
+    INFO(hmc.dump(1));
+    CHECK(verdict_of(hmc, "propagation_delay") == "pass");
+    CHECK(has_note(hmc, "a different speed class, not counted as better"));
+    // The same record with only its delay replaced: 700 ns against 70 ns (exactly 10x) and 140 ns.
+    const json orig = analog_spec(r.at("LM293-N"));
+    json fast = orig, faster = orig;
+    fast["propagation_delay"] = 140e-9;
+    faster["propagation_delay"] = 70e-9;
+    const json in_class = rank(orig, {fast}).at("candidates").at(0);
+    CHECK(in_class.at("direction") == "upgrade");
+    CHECK_FALSE(has_note(in_class, "speed class"));
+    const json other_class = rank(orig, {faster}).at("candidates").at(0);
+    CHECK(other_class.at("direction") == "equivalent");
+    CHECK(has_note(other_class, "a different speed class"));
+    // The slower way round is the table's own FAIL, untouched.
+    CHECK(verdict_of(rank(faster, {orig}).at("candidates").at(0), "propagation_delay") == "fail");
+}
