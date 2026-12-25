@@ -721,6 +721,19 @@ void row_io(Ar& ar, BjtRow& r) {
     ar.str(r.internal_connection);   // v29
     ar.boolean(r.darlington);        // v30 (ABT #3032: part.darlington)
     ar.boolean(r.darlington_stated); // v30
+    ar.dbl(r.input_voltage_max);          // v34 (ABT #4026: electrical.inputVoltageMax)
+    ar.dbl(r.input_reverse_voltage_max);  // v34 (ABT #4026)
+    ar.dbl(r.package_power_dissipation);  // v34 (ABT #3652: packagePowerDissipation)
+    {  // v34 (ABT #3739: electrical.powerDissipationBasis, PowerBasis as u32)
+        uint32_t basis = static_cast<uint32_t>(r.power_dissipation_basis);
+        ar.u32(basis);
+        if constexpr (!Ar::writing) {
+            if (basis > kPowerBasisMax)
+                throw ShardError(ShardFault::BadValue,
+                                 "kelvin: corrupt shard (power rating basis out of range)");
+            r.power_dissipation_basis = static_cast<PowerBasis>(basis);
+        }
+    }
 }
 
 template <class Ar>

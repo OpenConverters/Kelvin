@@ -891,6 +891,31 @@ struct IgbtRow : RowBase {
     bool no_thermal() const { return !present(tj_max); }
 };
 
+// v34 (ABT #3739): the thermal condition a power rating is stated at, SAS bjt.json
+// electrical.powerDissipationBasis: a 20 W at Tc and a 1.35 W at Ta are different ratings.
+// Unstated is its own value, never read as a basis. A string other than the schema's three is a
+// data error (the extractor throws).
+enum class PowerBasis : uint32_t { Unstated = 0, Case = 1, Ambient = 2, Board = 3 };
+inline constexpr uint32_t kPowerBasisMax = static_cast<uint32_t>(PowerBasis::Board);
+
+// The schema's enum string for a stated basis; throws for Unstated (there is no string).
+inline const char* power_basis_name(PowerBasis b) {
+    switch (b) {
+        case PowerBasis::Case: return "case";
+        case PowerBasis::Ambient: return "ambient";
+        case PowerBasis::Board: return "board";
+        case PowerBasis::Unstated: break;
+    }
+    throw std::logic_error("power_basis_name: the power rating's basis is not stated");
+}
+
+// The basis a schema enum string names; nullopt for any other string (the caller throws).
+inline std::optional<PowerBasis> power_basis_from(const std::string& s) {
+    for (uint32_t i = 1; i <= kPowerBasisMax; ++i)
+        if (s == power_basis_name(static_cast<PowerBasis>(i))) return static_cast<PowerBasis>(i);
+    return std::nullopt;
+}
+
 struct BjtRow : RowBase {
     // NaN = not stated (owner 2026-11-15): a 0 default showed a missing hFE or Pd as "0" in
     // browse rows and on cards. Vceo and Ic are required by the extractor, so always set.
@@ -949,6 +974,20 @@ struct BjtRow : RowBase {
     // per-transistor values; the cross-reference grades both as identities.
     std::string die_configuration, internal_connection;
     bool is_production = false;
+    // v34 (ABT #4026): the absolute maximum input voltages of a pre-biased transistor, SAS bjt.json
+    // electrical.inputVoltageMax (forward) and electrical.inputReverseVoltageMax, V, magnitudes for
+    // an NPN and a PNP alike (the schema stores them so). NaN when unstated (unknown, never 0).
+    // 590 records state both at top level and 209 identical duals per transistor (TAS 179d9a8).
+    double input_voltage_max = kNaN();
+    double input_reverse_voltage_max = kNaN();
+    // v34 (ABT #3652): the total power of a multi-die PACKAGE with every die conducting, W, SAS
+    // bjt.json datasheetInfo.packagePowerDissipation (legal only beside dies[]).
+    // power_dissipation above stays the per-transistor rating. NaN when unstated; never derived
+    // from the per-transistor figure. 247 of the 249 identical duals state it (TAS 179d9a8).
+    double package_power_dissipation = kNaN();
+    // v34 (ABT #3739): the basis power_dissipation is stated at. Two ratings are compared only on
+    // the same stated basis (CrossRef.hpp).
+    PowerBasis power_dissipation_basis = PowerBasis::Unstated;
     bool no_thermal() const { return !present(tj_max); }
 };
 

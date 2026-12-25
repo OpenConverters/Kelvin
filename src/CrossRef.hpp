@@ -446,8 +446,12 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "hfe_min") return {"electrical.dcCurrentGain"};
         if (name == "transition_frequency") return {"electrical.transitionFrequency"};
         if (name == "vcbo") return {"electrical.collectorBaseVoltage"};
+        if (name == "input_voltage_max") return {"electrical.inputVoltageMax"};  // #4026
+        if (name == "input_reverse_voltage_max") return {"electrical.inputReverseVoltageMax"};
+        if (name == "package_power_dissipation") return {"packagePowerDissipation"};  // #3652
         if (name == "hfe_max") return {"electrical.dcCurrentGain"};
-        if (name == "power_dissipation") return {"electrical.powerDissipation"};
+        if (name == "power_dissipation")
+            return {"electrical.powerDissipation", "electrical.powerDissipationBasis"};  // #3739
         if (name == "vce_sat" || name == "vce_sat_basis") return {"electrical.saturationVoltage"};
         if (name == "tj_max") return {"thermal.junctionTemperatureMax"};
         if (name == "polarity") return {"part.subType"};
@@ -2958,8 +2962,10 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             if (it == j.end() || !it->is_boolean()) return std::nullopt;
             return it->get<bool>();
         };
+        // darlington:false says nothing about how many transistors the package holds, and the note
+        // does not either (ABT #4027: BC857BDW1T1G holds two).
         auto kind = [](bool d) {
-            return std::string(d ? "a Darlington transistor" : "a single transistor (not a Darlington)");
+            return std::string(d ? "a Darlington transistor" : "not a Darlington");
         };
         const auto od = darlington(original), sd = darlington(cand);
         if (od && sd) {
@@ -4212,6 +4218,23 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                           "original's current from its datasheet",
                           *ov, si_o, *sv, si_s);
             notes.push_back(buf);
+            // A BJT: say so when the two points already order the parts, as Vce(sat) only rises
+            // with the current: MMBTA28, 1.5 V at 0.1 A, against DSS4160T, 0.28 V at 1 A. A note
+            // only, the row stays UNVERIFIED (decision 2026-12-24, ABT #4028): each figure is
+            // stated at its own base current, which no record gives.
+            if (cat == "bjt" && oi && si) {
+                const bool behind = *si < *oi && *sv >= *ov, ahead = *si > *oi && *sv <= *ov;
+                if (behind || ahead) {
+                    std::snprintf(buf, sizeof buf,
+                                  "the substitute's Vce(sat) is already %s at a %s collector "
+                                  "current (%g V at %g A against %g V at %g A): expect it %s at "
+                                  "the original's current, unless the two base currents, which "
+                                  "the records do not state, say otherwise",
+                                  behind ? "no lower" : "no higher", behind ? "lower" : "higher",
+                                  *sv, *si, *ov, *oi, behind ? "higher" : "lower");
+                    notes.push_back(buf);
+                }
+            }
         }
     }
 
@@ -4234,6 +4257,13 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // 0.1 A and 2000 at 1 mA).
     bool hfe_basis_unverified = false;
     HfeGap hfe_gap = HfeGap::None;
+    // The substitute's MINIMUM gain is above the original's MAXIMUM, on a common basis, with no
+    // maximum on the substitute's record (decision 2026-12-24, ABT #4028: BC556ABU, hFE 110-220,
+    // took ZXTP722MA, hFE >= 300, as unverified). Its maximum is at least its minimum, so the
+    // hfe_max row is proven higher: the WARN two stated maximums get. The other proven direction,
+    // a substitute maximum below the original's minimum, needs nothing here: a record that states
+    // a gain states its minimum, which is lower still, and the hfe_min row grades it.
+    bool hfe_max_proven_higher = false;
     if (cat == "bjt") {
         const auto ov = num(original, "hfe_min"), sv = num(cand, "hfe_min");
         const auto oi = num(original, "hfe_ic"), si = num(cand, "hfe_ic");
@@ -4261,6 +4291,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             else if (!same_basis && *sv < *ov / kHfeGapRatio)
                 hfe_gap = HfeGap::FarBelow;  // a common basis already FAILs it (the table band)
         }
+        const auto o_max = num(original, "hfe_max");
+        hfe_max_proven_higher =
+            same_basis && sv && o_max && !num(cand, "hfe_max") && *sv > *o_max;
         if (hfe_gap != HfeGap::None) {
             const bool above = hfe_gap == HfeGap::FarAbove;
             char buf[320];
@@ -4517,6 +4550,28 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // A capacitor's rated endurance on the rated (upper category) temperature (ABT #2676).
     const bool endurance_basis_unverified =
         cat == "capacitor" && basis_differs("endurance_h", "temp_max_C");
+    // A BJT's power rating on the thermal condition it is stated at (Alf 2026-12-21 and 2026-12-25,
+    // ABT #3739: MJE722, 1.25 W in free air, took KSD1692YS, 15 W with the case held, as a pass).
+    // Two ratings are compared only when both records state the SAME basis; different bases, or
+    // one not stated by either record, leave the row UNVERIFIED with a note naming both ratings
+    // (below), no penalty, no demotion and no cap. 'board' and 'ambient' are different bases.
+    // Unlike basis_differs above, two unstated bases are NOT read as a common one. A spec without
+    // the key is a basis not stated.
+    auto power_basis = [](const json& j) -> PowerBasis {
+        const auto it = j.find("power_dissipation_basis");
+        if (it == j.end() || it->is_null()) return PowerBasis::Unstated;
+        const auto b = it->is_string() ? power_basis_from(it->get<std::string>()) : std::nullopt;
+        if (!b)
+            throw std::invalid_argument("cross_reference: '" + str(j, "mpn") +
+                                        "' power_dissipation_basis " + it->dump() +
+                                        " is not case / ambient / board or null");
+        return *b;
+    };
+    const PowerBasis o_power_basis = cat == "bjt" ? power_basis(original) : PowerBasis::Unstated;
+    const PowerBasis s_power_basis = cat == "bjt" ? power_basis(cand) : PowerBasis::Unstated;
+    const bool bjt_power_basis_unverified =
+        cat == "bjt" && num(original, "power_dissipation") && num(cand, "power_dissipation") &&
+        (o_power_basis == PowerBasis::Unstated || o_power_basis != s_power_basis);
     // The original states a rated endurance and the substitute's record does not: no demotion
     // and no cap, but 'upgrade' / 'equivalent' would claim a life comparison that was never
     // made, so the direction reads 'unknown' (owner 2026-11-30, KEMET PEH536SCG3680M3).
@@ -4542,6 +4597,17 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         if (cat == "analog" && spec.key == "isolation_voltage_V" &&
             str(original, "subtype") != "digitalIsolator")
             continue;
+        // The input terminal and its limits exist on a pre-biased transistor only (ABT #4026).
+        // Against a stated plain BJT the configuration row has already failed, and "the record
+        // states no input limit" would ask for a rating that part cannot have.
+        if (cat == "bjt" &&
+            (spec.key == "input_voltage_max" || spec.key == "input_reverse_voltage_max")) {
+            auto stated_plain = [](const json& j) {
+                const auto it = j.find("prebiased");
+                return it != j.end() && it->is_boolean() && !it->get<bool>();
+            };
+            if (stated_plain(original) || stated_plain(cand)) continue;
+        }
         // A difference amplifier's fixed gain (owner 2026-11-21, B12) is compared for a
         // difference-amplifier original only.
         if (cat == "analog" && spec.key == "fixed_gain" &&
@@ -4620,6 +4686,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                 (spec.key == "vce_sat" && vce_sat_basis_unverified) ||
                                 (spec.key == "hfe_min" && hfe_basis_unverified) ||
                                 (spec.key == "hfe_max" && hfe_basis_unverified) ||
+                                (cat == "bjt" && spec.key == "power_dissipation" &&
+                                 bjt_power_basis_unverified) ||
                                 (cat == "analog" && spec.key == "snr_db" &&
                                  snr_basis_unverified) ||
                                 (cat == "capacitor" && spec.key == "endurance_h" &&
@@ -4693,6 +4761,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             : vz_grade_same       ? ParamOutcome(PASS)
             : ripple_blind        ? ParamOutcome(UNVERIFIED)
             : hfe_gap_row         ? ParamOutcome(hfe_gap == HfeGap::FarAbove ? WARN : FAIL)
+            : hfe_max_proven_higher && spec.key == "hfe_max" ? ParamOutcome(WARN)  // #4028
             : coss_blind          ? ParamOutcome(UNVERIFIED)
             // Proven above the original's by the two stated points, the size unknown (#4028).
             : cat == "varistor" && spec.key == "clamping_voltage" &&
@@ -5942,8 +6011,18 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // A BJT's power dissipation rating, stated by the original and not by the substitute (ABT
     // #3294): whether the substitute carries the heat is not known, so 'upgrade' and
     // 'equivalent' read 'unknown', as for direction_blind. No cap.
-    const bool bjt_power_unweighed = cat == "bjt" && num(original, "power_dissipation") &&
-                                     !num(cand, "power_dissipation");
+    // The package total of a dual likewise (ABT #3652).
+    // Two ratings not on a common stated basis likewise (ABT #3739), with one limit: the SAME
+    // figure at no stated basis on either record leaves the direction alone. That is a part
+    // against its own copy, which the fuzz invariant holds to 'equivalent'.
+    const bool bjt_power_unweighed =
+        cat == "bjt" &&
+        ((bjt_power_basis_unverified &&
+          !(o_power_basis == s_power_basis &&
+            same_stated_value(*num(original, "power_dissipation"),
+                              *num(cand, "power_dissipation")))) ||
+         (num(original, "power_dissipation") && !num(cand, "power_dissipation")) ||
+         (num(original, "package_power_dissipation") && !num(cand, "package_power_dissipation")));
     bool analog_speed_unweighed = false;
     // The original's gain-bandwidth product is not on the substitute's record (ABT #3432:
     // LM224PT, 1.3 MHz, took ADA4084-4S and OP484S as drop_in): an amplifier is chosen on it, so
@@ -7223,6 +7302,21 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                 notes.push_back(std::string(b) +
                                 " — re-verify the junction temperature and the heatsinking at "
                                 "the original's operating point");
+            } else if (bjt_power_basis_unverified) {
+                // Both stated, not on one stated basis (ABT #3739).
+                auto at = [](PowerBasis p) {
+                    return p == PowerBasis::Unstated
+                               ? std::string("basis not stated")
+                               : "basis: " + std::string(power_basis_name(p));
+                };
+                char b[240];
+                std::snprintf(b, sizeof b,
+                              "power dissipation ratings not on a common stated basis: the "
+                              "substitute's %g W (%s) against the original's %g W (%s)",
+                              *s_p, at(s_power_basis).c_str(), *o_p, at(o_power_basis).c_str());
+                notes.push_back(std::string(b) +
+                                " — a rating with the case held at a temperature is far above one "
+                                "in free air or on a board; confirm both from the datasheets");
             } else if (v == UNVERIFIED && o_p && !s_p) {
                 char b[160];
                 std::snprintf(b, sizeof b,
@@ -7237,6 +7331,39 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                               "the original's record states none",
                               *s_p);
                 notes.push_back(std::string(b) + " — confirm it from the datasheet");
+            }
+        }
+        // The total power of a dual BJT's package (package_power_dissipation in kBjt; ABT #3652,
+        // rule R1 2026-12-08: PEMB13, 0.3 W, took MUN5133DW1T1G, 0.25 W, with no word). Named as
+        // the ratings above; stated by one record only is UNVERIFIED and noted, no demotion and
+        // no cap (the direction: bjt_power_unweighed); neither, no row.
+        if (cat == "bjt") {
+            const auto o_t = num(original, "package_power_dissipation"),
+                       s_t = num(cand, "package_power_dissipation");
+            const std::string v = verdict_of("package_power_dissipation");
+            char b[240];
+            if (v == WARN && o_t && s_t) {
+                std::snprintf(b, sizeof b,
+                              "lower package power dissipation rating (all transistors "
+                              "conducting): %g W against the original's %g W (%s)",
+                              *s_t, *o_t, signed_pct(100.0 * (*s_t / *o_t - 1.0)).c_str());
+                notes.push_back(std::string(b) +
+                                " — re-verify the junction temperature with every transistor "
+                                "loaded");
+            } else if (v == UNVERIFIED && o_t.has_value() != s_t.has_value()) {
+                if (o_t)
+                    std::snprintf(b, sizeof b,
+                                  "the original's package power dissipation rating (all "
+                                  "transistors conducting) is %g W; the substitute's record "
+                                  "states none",
+                                  *o_t);
+                else
+                    std::snprintf(b, sizeof b,
+                                  "package power dissipation rating (all transistors conducting) "
+                                  "stated by the substitute only (%g W); the original's record "
+                                  "states none",
+                                  *s_t);
+                notes.push_back(std::string(b) + " — confirm it from the datasheets");
             }
         }
         // A BJT's collector-base voltage rating V_CBO (vcbo in kBjt; ABT #3093, rule R1
@@ -7268,6 +7395,40 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                   *s_v);
                 notes.push_back(std::string(b) + " — confirm it from the datasheets");
             }
+            // A pre-biased transistor's absolute maximum input voltages (input_voltage_max /
+            // input_reverse_voltage_max in kBjt; ABT #4026, rule R1 2026-12-08: BCR553, 20 V, took
+            // PDTB123ET, 12 V, with no word). As Vcbo above: a WARN is already counted worse and
+            // penalised by the table loop, so only name both limits; one stated by one record
+            // only is UNVERIFIED and noted, no demotion and no cap; neither, no row.
+            for (const bool reverse : {false, true}) {
+                const char* key = reverse ? "input_reverse_voltage_max" : "input_voltage_max";
+                const char* what = reverse ? "maximum reverse input voltage"
+                                           : "maximum input voltage";
+                const auto o_i = num(original, key), s_i = num(cand, key);
+                const std::string iv = verdict_of(key);
+                char ib[240];
+                if (iv == WARN && o_i && s_i) {
+                    std::snprintf(ib, sizeof ib, "lower %s: %g V against the original's %g V",
+                                  what, *s_i, *o_i);
+                    notes.push_back(std::string(ib) +
+                                    (reverse ? " — check the reverse voltage the drive can apply "
+                                               "to the input against it"
+                                             : " — check the highest level that drives the input "
+                                               "against it"));
+                } else if (iv == UNVERIFIED && o_i.has_value() != s_i.has_value()) {
+                    if (o_i)
+                        std::snprintf(ib, sizeof ib,
+                                      "the original's %s is %g V; the substitute's record states "
+                                      "none",
+                                      what, *o_i);
+                    else
+                        std::snprintf(ib, sizeof ib,
+                                      "%s stated by the substitute only (%g V); the original's "
+                                      "record states none",
+                                      what, *s_i);
+                    notes.push_back(std::string(ib) + " — confirm it from the datasheets");
+                }
+            }
             // The stated maximum DC current gain (hfe_max in kBjt; ABT #3187, rule R1
             // 2026-12-08). A WARN is already counted worse and penalised by the table loop; name
             // both gain ranges. Stated by one record only: UNVERIFIED and noted, naming the side.
@@ -7289,6 +7450,15 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                               "higher maximum DC current gain: hFE %s against the original's %s "
                               "(a different gain group)",
                               range(s_l, *s_h).c_str(), range(o_l, *o_h).c_str());
+                notes.push_back(std::string(hb) +
+                                " — check any circuit that relies on the gain's upper bound "
+                                "(bias point, base-current limiting, gain-set stages)");
+            } else if (hv == WARN && o_h && s_l) {  // hfe_max_proven_higher (ABT #4028)
+                std::snprintf(hb, sizeof hb,
+                              "higher DC current gain group: hFE >= %g against the original's %s; "
+                              "the substitute's record states no maximum, but its minimum is "
+                              "already above the original's maximum",
+                              *s_l, range(o_l, *o_h).c_str());
                 notes.push_back(std::string(hb) +
                                 " — check any circuit that relies on the gain's upper bound "
                                 "(bias point, base-current limiting, gain-set stages)");
@@ -12255,6 +12425,19 @@ inline PrimaryRatingTier primary_rating_tier(const std::string& category, const 
     return tier;
 }
 
+// A BJT whose bias network is established as not the original's (decision 2026-12-24, ABT #4029):
+// plain against pre-biased (configuration), or a stated R1 / R2 that differs. Decided on the
+// verdicts only; an UNVERIFIED network is not a mismatch.
+inline bool bjt_bias_mismatch(const json& scored) {
+    for (const json& p : scored.at("params")) {
+        const std::string& name = p.at("name").get_ref<const std::string&>();
+        if ((name == "configuration" || name == "bias_r1" || name == "bias_r2") &&
+            p.at("verdict").get_ref<const std::string&>() == FAIL)
+            return true;
+    }
+    return false;
+}
+
 // The place of a grade in the list, best first. An unknown grade is a bug here, never "last".
 inline int grade_rank(const std::string& grade) {
     if (grade == "drop_in") return 0;
@@ -12297,6 +12480,14 @@ inline json cross_reference(const std::string& category, const json& original,
     // each other, each in its penalty order.
     {
         std::vector<PrimaryRatingTier> tier(scored.size());
+        // Ahead of the tiers, a pre-biased BJT's network (decision 2026-12-24, ABT #4029): inside
+        // one grade a part with another R1 / R2 ranks after the parts whose network matches.
+        // PDTA123TMB (2.2 kOhm, R2 open) listed ten parts with a fitted R2 before DDTA123TUA,
+        // the same network at 0.2 W against 0.25 W. Grades, verdicts and penalties are untouched.
+        std::vector<bool> bias_mismatch(scored.size());
+        if (category == "bjt")
+            for (size_t i = 0; i < scored.size(); ++i)
+                bias_mismatch[i] = bjt_bias_mismatch(scored[i]);
         // Inside a tier, the surge figure is a tie-break (owner 2026-12-08, ABT #3090): with
         // the surge waveform unstated the row stays UNVERIFIED (A3/A8) for every candidate,
         // but a varistor that states a LOWER figure than the original's (5 kA against 25 kA)
@@ -12318,6 +12509,8 @@ inline json cross_reference(const std::string& category, const json& original,
             std::vector<size_t> order = at;
             std::stable_sort(order.begin(), order.end(),
                              [&](size_t a, size_t b) {
+                                 if (bias_mismatch[a] != bias_mismatch[b])
+                                     return !bias_mismatch[a];
                                  if (tier[a] != tier[b]) return tier[a] < tier[b];
                                  return !surge_below[a] && surge_below[b];
                              });

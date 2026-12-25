@@ -2586,9 +2586,15 @@ std::optional<BjtRow> extract_bjt(const json& env) {
     r.vceo_rated = *vceo;
     r.ic_continuous = *ic;
     // dcCurrentGain: {minimum,maximum} or scalar -> the guaranteed MINIMUM gain.
-    // Unstated stays NaN (owner 2026-11-15): unknown, never 0.
-    if (auto h = resolve_field(*elec, "dcCurrentGain", PEAS::DimensionalValues::MINIMUM); pos(h))
-        r.hfe_min = *h;
+    // Unstated stays NaN (owner 2026-11-15): unknown, never 0. An object that states no minimum
+    // has none: the resolver would hand back its nominal or its maximum, and the cross-reference
+    // draws proofs from this bound (ABT #4028). No record is stored so today (TAS 179d9a8: all
+    // 4,971 stated gains carry a minimum).
+    if (const json* g = obj_get(*elec, "dcCurrentGain");
+        g && (!g->is_object() || obj_get(*g, "minimum")))
+        if (auto h = resolve_field(*elec, "dcCurrentGain", PEAS::DimensionalValues::MINIMUM);
+            pos(h))
+            r.hfe_min = *h;
     // The stated MAXIMUM gain (v27, ABT #3187): read only when dcCurrentGain is an object that
     // states a maximum, so the resolver cannot hand back a nominal or a minimum as one.
     if (const json* g = obj_get(*elec, "dcCurrentGain"); g && g->is_object() &&
@@ -2598,6 +2604,18 @@ std::optional<BjtRow> extract_bjt(const json& env) {
             pos(h))
             r.hfe_max = *h;
     if (auto pd = get_num(*elec, "powerDissipation"); pos(pd)) r.power_dissipation = *pd;
+    // The basis that rating is stated at (v34, ABT #3739), the schema's enum. Absent or null stays
+    // Unstated; any other value is a data error, never a guess.
+    if (const json* b = obj_get(*elec, "powerDissipationBasis"); b && !b->is_null()) {
+        const auto stated = b->is_string() ? power_basis_from(b->get<std::string>()) : std::nullopt;
+        if (!stated)
+            throw std::invalid_argument(*mpn + ": electrical.powerDissipationBasis " + b->dump() +
+                                        " is not one of case / ambient / board");
+        r.power_dissipation_basis = *stated;
+    }
+    // The package total of a multi-die part (v34, ABT #3652), beside dies[], not in electrical.
+    if (auto pp = get_num(*di, "packagePowerDissipation"); pos(pp))
+        r.package_power_dissipation = *pp;
     r.technology = get_str(*part, "technology").value_or("");
     r.polarity = polarity;
     // The stated qualification (v27, ABT #2990), verbatim; "" = not stated (the ranker reads that
@@ -2619,6 +2637,10 @@ std::optional<BjtRow> extract_bjt(const json& env) {
     // Unstated stays NaN: unknown, never 0.
     if (auto vcbo = rating_magnitude(get_num(*elec, "collectorBaseVoltage"), pnp); pos(vcbo))
         r.vcbo_rated = *vcbo;
+    // A pre-biased transistor's absolute maximum input voltages, V (v34, ABT #4026); the schema
+    // stores both as magnitudes. Unstated stays NaN.
+    if (auto v = get_num(*elec, "inputVoltageMax"); pos(v)) r.input_voltage_max = *v;
+    if (auto v = get_num(*elec, "inputReverseVoltageMax"); pos(v)) r.input_reverse_voltage_max = *v;
     // fT, Hz (v24). Unstated stays NaN: unknown, never 0.
     if (auto ft = get_num(*elec, "transitionFrequency"); ft && *ft > 0)
         r.transition_frequency = *ft;

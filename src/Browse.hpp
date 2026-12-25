@@ -277,6 +277,9 @@ inline const FieldTable<BjtRow>& fields<BjtRow>() {
          {"bias_r2", &BjtRow::bias_r2},
          {"vcbo_rated", &BjtRow::vcbo_rated},  // v27 (ABT #3093)
          {"hfe_max", &BjtRow::hfe_max},        // v27 (ABT #3187)
+         {"input_voltage_max", &BjtRow::input_voltage_max},  // v34 (ABT #4026)
+         {"input_reverse_voltage_max", &BjtRow::input_reverse_voltage_max},
+         {"package_power_dissipation", &BjtRow::package_power_dissipation},  // v34 (ABT #3652)
          {"body_length", &BjtRow::length_m},
          {"body_width", &BjtRow::width_m},
          {"body_height", &BjtRow::height_m}},  // v25
@@ -504,6 +507,13 @@ inline void scalar_extra_json(const AnalogRow& r, json& o) {
     o["isolation_class"] = r.isolation_class == IsolationClass::Unstated
                                ? json(nullptr)
                                : json(isolation_class_name(r.isolation_class));
+}
+// The basis a BJT's power rating is stated at (v34, ABT #3739) as the schema's enum string, null
+// when the record states none. Not a filter field.
+inline void scalar_extra_json(const BjtRow& r, json& o) {
+    o["power_dissipation_basis"] = r.power_dissipation_basis == PowerBasis::Unstated
+                                       ? json(nullptr)
+                                       : json(power_basis_name(r.power_dissipation_basis));
 }
 // A resistor's stated derating curve (v18) as two parallel arrays, or null when the record
 // states none — never an empty curve, which would read as "derates to nothing".
