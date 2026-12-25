@@ -2456,6 +2456,12 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
     // code (same PARAM_SPECS row and hard-param set) but the owner's decision names
     // magnetics, so a bead keeps the unweighed treatment.
     bool magnetic_rated_absent = false;
+    // ... and the substitute's record states no saturation current either (Alf 2026-12-25, ABT
+    // #4135): nothing on record says what current it carries, so the grade is capped at
+    // major_review. IHDM1008BCEV3R3M30 (70 A) listed four chips stating no current at all as
+    // minor_review, above SPM12565VT-3R3M-D, major_review for the Isat it does state. An Isat
+    // read off the record's own L(I) curve counts as stated. Magnetics only, as above.
+    bool magnetic_no_current_data = false;
     // A magnetic's saturation current stated by NEITHER record (see the PARAM_SPECS loop): the
     // axis the match turns on was never compared, so 'upgrade' / 'equivalent' would be a claim
     // about a comparison not made — the direction is 'unknown' (owner, 2026-11-13).
@@ -5978,7 +5984,8 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
             (spec.key == "rated_current" || spec.key == "dcr" || spec.key == "srf") &&
             detail::present(original, spec.key) && !detail::present(cand, spec.key)) {
             if (cat == "magnetic" && spec.key == "rated_current") {
-                // See magnetic_rated_absent: penalty + note, no demotion, no cap.
+                // See magnetic_rated_absent: penalty + note, no demotion, no cap, unless the
+                // substitute states no saturation current either (magnetic_no_current_data).
                 magnetic_rated_absent = true;
                 penalty += opt.gate_weight * kVerdictFailPenalty;
                 const auto o_ir = detail::jnum(original, spec.key);
@@ -5990,6 +5997,15 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                                 "substitute is ahead or behind is unknown; ranked below "
                                 "candidates that state it — confirm it from the datasheet "
                                 "before this swap");
+                if (!detail::present(cand, "rated_current_points") &&
+                    !detail::present(cand, "saturation_current") &&
+                    !detail::present(cand, "saturation_points")) {
+                    magnetic_no_current_data = true;
+                    demote();
+                    notes.push_back("the substitute's record states neither a rated nor a "
+                                    "saturation current, so nothing on record shows it carries "
+                                    "the original's current; capped at major review");
+                }
             } else {
                 magnetic_unweighed.push_back(param_label(spec.key));
             }
@@ -13507,6 +13523,11 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
     //     (owner 2026-11-13; magnetic_rated_absent)           primary    note + FAIL penalty,
     //                                                                    direction 'unknown',
     //                                                                    no cap
+    //   magnetic rated current and Isat both absent from
+    //     the substitute, rated current stated by the
+    //     original (Alf 2026-12-25, ABT #4135;
+    //     magnetic_no_current_data)                           primary    as above, demoted, cap
+    //                                                                    major_review
     //   magnetic Isat stated by NEITHER record (owner
     //     2026-11-13)                                         both-unst. UNVERIFIED row + note,
     //                                                                    no penalty; capped
@@ -13676,6 +13697,8 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                                  timebase_tech_major || bead_impedance_far ||
                                  // Two stated, different applications (ABT #3649).
                                  magnetic_application_differs ||
+                                 // No current on the substitute's record (ABT #4135).
+                                 magnetic_no_current_data ||
                                  // A lower insulation class (ABT #4064).
                                  isolation_class_lower ||
                                  // A flexible termination lost (ABT #2783).
