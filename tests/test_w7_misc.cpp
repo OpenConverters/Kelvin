@@ -420,3 +420,55 @@ TEST_CASE("ABT #4146: a substitute stating no hFE minimum makes the direction un
     INFO(n.dump(1));
     CHECK(n.at("direction") == "equivalent");
 }
+
+// ── ABT #4144: SOJ, TO-264 and "SOT-89 / PCP-1" ──────────────────────────────────────────────
+TEST_CASE("ABT #4144: SOJ is surface mount, TO-264 is through hole", "[w7-misc][w7-4144][mount]") {
+    using namespace kelvin::crossref;
+    CHECK(mount_class("", "4-SOJ, 9.40mm pitch") == "smd");
+    CHECK(mount_class("", "4-SOJ, 5.50mm pitch") == "smd");
+    // Every spelling the catalogue uses (MOSFET, IGBT and BJT case strings).
+    for (const char* p : {"TO-264", "TO-264-3", "TO-264-5", "TO-264AA", "TO-264 PLUS", "TO-264I",
+                          "TO-264JD", "TO-264K", "TO-264U", "TO-264 (IXYK)"}) {
+        INFO(p);
+        CHECK(mount_class("", p) == "leaded");
+        CHECK(through_hole_by_outline(p));
+    }
+    // Unchanged neighbours.
+    CHECK(mount_class("", "TO-263") == "");
+    CHECK(mount_class("", "TO-268") == "");
+}
+
+// On the old code each pair was minor_review with "mount type not established".
+TEST_CASE("ABT #4144: a through-hole part for an SOJ or SOT323 one is rejected",
+          "[w7-misc][w7-4144][crossref][mount]") {
+    const json t = rows_by_mpn(kelvin::deserialize_timing_shard(kelvin::serialize_shard(
+        kelvin::build_timing_shard(fixture("w7_misc_package_timing.ndjson")))));
+    const json x = rank_timing(t, "ECS-60-32-7SX-TR", "ATS060A");
+    INFO(x.dump(1));
+    CHECK(x.at("status") == "no_substitute");
+    CHECK_FALSE(has_note(x, "mount type not established"));
+
+    const json b = rows_by_mpn(kelvin::deserialize_bjt_shard(kelvin::serialize_shard(
+        kelvin::build_bjt_shard(fixture("w7_misc_package_bjt.ndjson")))));
+    for (const char* to264 : {"MJL4281AG", "NJL0281DG"}) {
+        const json q = rank_bjt(b, "MMSTA42", to264);
+        INFO(q.dump(1));
+        CHECK(q.at("status") == "no_substitute");
+        CHECK_FALSE(has_note(q, "mount type not established"));
+    }
+}
+
+TEST_CASE("ABT #4144: 'SOT-89 / PCP-1' is the SOT-89, a bare PCP-1 is not",
+          "[w7-misc][w7-4144][crossref][bjt][footprint]") {
+    using kelvin::crossref::canonical_transistor_case;
+    CHECK(canonical_transistor_case("SOT-89 / PCP-1") == canonical_transistor_case("SOT89"));
+    CHECK(canonical_transistor_case("PCP-1") != canonical_transistor_case("SOT89"));
+    CHECK(canonical_transistor_case("SOT-89-5") != canonical_transistor_case("SOT89"));
+
+    const json b = rows_by_mpn(kelvin::deserialize_bjt_shard(kelvin::serialize_shard(
+        kelvin::build_bjt_shard(fixture("w7_misc_package_bjt.ndjson")))));
+    const json c = rank_bjt(b, "2DD1664R", "2SD1624S-TD-E");
+    INFO(c.dump(1));
+    CHECK(c.at("footprint") != "different_case");
+    CHECK_FALSE(has_note(c, "different land pattern"));
+}
