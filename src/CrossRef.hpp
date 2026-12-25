@@ -4153,6 +4153,14 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                 return same_f(r.f, f) ? std::string()
                                       : " (at its " + hz(r.f) + " point, the same mains basis)";
             };
+            // Said only of an ESR the record states: one Kelvin read off the curve itself
+            // (esr_from_curve) is no quote of the record's (ABT #4167).
+            auto quoted = [&](const json& rec, double esr, const std::string& at) {
+                if (flag(rec, "esr_from_curve")) return std::string();
+                char q[96];
+                std::snprintf(q, sizeof q, " (its record quotes %g ohm at %s)", esr, at.c_str());
+                return std::string(q);
+            };
             const Read s_read = sc ? read_at_basis(sc->curve, *o_f) : Read{};
             const auto s_at = s_read.v;
             const Read o_read = !s_at && oc && s_f ? read_at_basis(oc->curve, *s_f) : Read{};
@@ -4160,18 +4168,17 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
             if (s_at) {
                 std::snprintf(buf, sizeof buf,
                               "ESR compared at the original's %g Hz: the substitute's curve "
-                              "reads %.4g ohm there%s (its record quotes %g ohm at %s) against "
-                              "the original's %g ohm",
-                              *o_f, *s_at, mains_point(s_read, *o_f).c_str(), *s_v,
-                              s_f ? hz(*s_f).c_str() : "no frequency", *o_v);
+                              "reads %.4g ohm there%s%s against the original's %g ohm",
+                              *o_f, *s_at, mains_point(s_read, *o_f).c_str(),
+                              quoted(cand, *s_v, s_f ? hz(*s_f) : "no frequency").c_str(), *o_v);
                 notes.push_back(buf);
                 curve_override["esr"] = {compare_numeric(esr_spec, o_v, s_at), o_v, s_at};
             } else if (o_at) {
                 std::snprintf(buf, sizeof buf,
                               "ESR compared at the substitute's %g Hz: the original's curve "
-                              "reads %.4g ohm there%s (its record quotes %g ohm at %g Hz) "
-                              "against the substitute's %g ohm",
-                              *s_f, *o_at, mains_point(o_read, *s_f).c_str(), *o_v, *o_f, *s_v);
+                              "reads %.4g ohm there%s%s against the substitute's %g ohm",
+                              *s_f, *o_at, mains_point(o_read, *s_f).c_str(),
+                              quoted(original, *o_v, hz(*o_f)).c_str(), *s_v);
                 notes.push_back(buf);
                 curve_override["esr"] = {compare_numeric(esr_spec, o_at, s_v), o_at, s_v};
             }

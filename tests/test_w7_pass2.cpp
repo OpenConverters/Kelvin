@@ -184,3 +184,23 @@ TEST_CASE("a working voltage only the substitute states is noted", "[w7-pass2][a
     CHECK(has_note(rank_one("resistor", rc, wf), "the original's maximum working voltage is 75 V"));
     CHECK_FALSE(has_note(rank_one("resistor", wf, wf), "maximum working voltage"));
 }
+
+// Before: "(its record quotes 12.9227 ohm at 100000 Hz)" for a record that states no ESR; Kelvin
+// read the figure off its curve.
+TEST_CASE("an ESR read off a curve is not called a quote of the record", "[w7-pass2][abt4167]") {
+    const auto r = specs("capacitor");
+    const json &o = r.at("GCJ21AR72E102KXJ1"), &s = r.at("C2012X7R2E102K085AE");
+    REQUIRE(s.at("esr_from_curve") == true);
+    REQUIRE(o.at("esr_from_curve") == false);
+    const json c = rank_one("capacitor", o, s);
+    CHECK(has_note(c, "ESR compared at the original's 97914.8 Hz: the substitute's curve reads "
+                      "13.17 ohm there against the original's 17.9476 ohm"));
+    CHECK_FALSE(has_note(c, "its record quotes"));
+    // A stated figure is still quoted (in-test variant).
+    json stated = s;
+    stated["esr_from_curve"] = false;
+    const json q = rank_one("capacitor", o, stated);
+    CHECK(has_note(q, "(its record quotes 12.9227 ohm at 100000 Hz) against the original's"));
+    CHECK(verdict_of(q, "esr") == verdict_of(c, "esr"));
+    CHECK(q.at("penalty") == c.at("penalty"));
+}
