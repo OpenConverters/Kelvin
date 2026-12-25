@@ -10394,7 +10394,11 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             const FootprintTier body_tier = footprint_tier(o_dims, s_dims);
             over_rating_body_bigger = hfit == HeightFit::Taller ||
                                       hfit == HeightFit::MuchTaller ||
-                                      body_tier == FootprintTier::OneSizeLarger ||
+                                      // A crossed land (longer on one axis, much shorter on the
+                                      // other) is not a bigger body (ABT #3407: RLR07C3R83FMB14
+                                      // -> WF20P3R83FTL, 6.35 x 2.29 against 5.0 x 2.5 mm).
+                                      (body_tier == FootprintTier::OneSizeLarger &&
+                                       compare_land(*o_dims, *s_dims).lin >= kUndersizeBand) ||
                                       body_tier == FootprintTier::Overflows;
         }
         // A magnetic is verified ONLY from its drawing (see dims_of), and its height is the
