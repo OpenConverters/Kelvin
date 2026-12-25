@@ -317,6 +317,11 @@ inline std::optional<DielectricEnvelope> dielectric_envelope(const std::string& 
     // of a BX original. "BR" (+15/-40 % under voltage) is not decoded.
     if (c == "BX") return DielectricEnvelope{-55, 125, 15.0, false, 15.0, 15.0};
 
+    // JIS characteristic "B": +/-10 % over -25..85 degC (ABT #4168; Murata's part-numbering page,
+    // p. 3, codes B1 and B3; its reference temperature is 20 degC, one with 25 degC by the owner's
+    // room-temperature rule). TDK's "JB" is not decoded: no TDK document is on file.
+    if (c == "B") return DielectricEnvelope{-25, 85, 10.0, false, 10.0, 10.0};
+
     // Class 2: <low temp><high temp><max change>.
     static const struct { char k; double v; } kLow[] = {
         {'X', -55}, {'Y', -30}, {'Z', 10}};

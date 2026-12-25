@@ -204,3 +204,31 @@ TEST_CASE("an ESR read off a curve is not called a quote of the record", "[w7-pa
     CHECK(verdict_of(q, "esr") == verdict_of(c, "esr"));
     CHECK(q.at("penalty") == c.at("penalty"));
 }
+
+// Before: B did not decode, so the B part's dielectric was 'unverified' and it ranked (23.97) above
+// the X5R part (26.97), whose wider temperature range failed the same check.
+TEST_CASE("the JIS B dielectric is decoded", "[w7-pass2][abt4168]") {
+    const auto b = dielectric_envelope("B");
+    REQUIRE(b.has_value());
+    CHECK(b->temp_min_c == -25);
+    CHECK(b->temp_max_c == 85);
+    CHECK(b->delta_up_pct == 10.0);
+    CHECK(b->delta_down_pct == 10.0);
+    CHECK_FALSE(b->class1);
+    CHECK_FALSE(dielectric_envelope("JB").has_value());  // no TDK document on file
+
+    const auto r = specs("capacitor");
+    const json &x8r = r.at("C0603C200J8HAC7867"), &jis = r.at("GRM022B11A560KA01L"),
+               &x5r = r.at("GRM022R61A560KA01L");
+    const json cb = rank_one("capacitor", x8r, jis), c5 = rank_one("capacitor", x8r, x5r);
+    CHECK(verdict_of(cb, "dielectric_code") == "fail");
+    CHECK(verdict_of(c5, "dielectric_code") == "fail");
+    CHECK(has_note(cb, "dielectric regression: upper temperature 85 degC vs 150; lower "
+                       "temperature -25 degC vs -55"));
+    CHECK(cb.at("penalty").get<double>() > c5.at("penalty").get<double>());
+
+    // Against X5R itself: B stops at -25 degC, and X5R's +/-15 % is wider than B's +/-10 %.
+    CHECK(has_note(rank_one("capacitor", x5r, jis), "lower temperature -25 degC vs -55"));
+    CHECK(has_note(rank_one("capacitor", jis, x5r), "capacitance change +/-15% vs +/-10%"));
+    CHECK(verdict_of(rank_one("capacitor", jis, jis), "dielectric_code") == "pass");
+}
