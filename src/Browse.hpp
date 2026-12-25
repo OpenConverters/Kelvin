@@ -498,6 +498,13 @@ inline void scalar_extra_json(const AnalogRow& r, json& o) {
     o["isolation_class"] = r.isolation_class == IsolationClass::Unstated
                                ? json(nullptr)
                                : json(isolation_class_name(r.isolation_class));
+    // The stated digital interfaces (v34, ABT #3145) as the schema's enum strings, null when the
+    // record states none. For the cross-reference, not a filter field.
+    json interfaces = json::array();
+    for (uint32_t i = 0; i < kDigitalInterfaceCount; ++i)
+        if (r.digital_interface & digital_interface_bit(static_cast<DigitalInterface>(i)))
+            interfaces.push_back(digital_interface_name(static_cast<DigitalInterface>(i)));
+    o["digital_interface"] = interfaces.empty() ? json(nullptr) : std::move(interfaces);
 }
 // A resistor's stated derating curve (v18) as two parallel arrays, or null when the record
 // states none — never an empty curve, which would read as "derates to nothing".

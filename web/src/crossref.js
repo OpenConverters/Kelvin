@@ -726,7 +726,10 @@ export const XREF = [
       isolation_class: r.isolation_class ?? null,
       // v34 (ABT #4065): a converter's INL in LSB; the ranker compares it as a fraction of full
       // scale (LSB / 2^resolution), a higher one WARNs (rule R1).
-      integral_nonlinearity: nz(r.integral_nonlinearity) }),
+      integral_nonlinearity: nz(r.integral_nonlinearity),
+      // v34 (ABT #3145): the digital interfaces the record states, a list of the AAS enum
+      // strings, null when it states none. No common one FAILs.
+      digital_interface: r.digital_interface ?? null }),
     // For an ADC original the architecture is a hard key too, so an ADC that does not state it
     // is not a verified original (the FAE honesty rule); for a switch or a multiplexer the
     // configuration is. Other subtypes compare neither.
@@ -779,6 +782,7 @@ export const XREF = [
       { key: 'isolation_class', label: 'insulation', row: 'isolation_class', str: true },
       { key: 'output_current', label: 'Iout', row: 'output_current', unit: 'A' },
       { key: 'integral_nonlinearity', label: 'INL', row: 'integral_nonlinearity', unit: 'LSB' },
+      { key: 'digital_interface', label: 'interface', row: 'digital_interface', str: true },
     ],
   },
   {

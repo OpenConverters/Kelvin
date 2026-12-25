@@ -6,6 +6,7 @@
 #include <initializer_list>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -174,4 +175,104 @@ TEST_CASE("ABT #4067: a sample rate or CMRR one record states is unverified with
     const json self = one(r, "INA106", "INA106");
     CHECK(verdict_of(self, "cmrr_db") == "pass");
     CHECK_FALSE(has_note(self, "CMRR"));
+}
+
+// ---- ABT #3145 / #3304 -------------------------------------------------------------------------
+// On the old code no row carries digital_interface: every verdict below reads "".
+TEST_CASE("ABT #3145: the stated digital interfaces are carried, unstated stays null",
+          "[w7][abt-3145][analog]") {
+    const json r = rows("w7_3145_interfaces.ndjson");
+    CHECK(r.at("LM12H458").at("digital_interface") == json::array({"parallel"}));
+    CHECK(r.at("ADC810-Q1").at("digital_interface") == json::array({"I2C"}));
+    CHECK(r.at("AD5121BCPZ10RL7").at("digital_interface") == json::array({"SPI", "I2C"}));
+    CHECK(r.at("TLA2528").at("digital_interface").is_null());
+
+    const auto built = kelvin::build_analog_shard(fixture("w7_3145_interfaces.ndjson"));
+    const json back =
+        rows_by_mpn(kelvin::deserialize_analog_shard(kelvin::serialize_shard(built)));
+    CHECK(back == r);
+
+    // A string outside the schema's enum is refused, never dropped.
+    std::ifstream in(fixture("w7_3145_interfaces.ndjson"));
+    std::string line;
+    REQUIRE(std::getline(in, line));
+    json env = json::parse(line);
+    env.at("analog").begin()->at("manufacturerInfo").at("datasheetInfo").at("electrical")
+        ["digitalInterface"] = json::array({"serial"});
+    CHECK_THROWS_AS(kelvin::extract_analog(env), std::invalid_argument);
+}
+
+TEST_CASE("ABT #3145: no common digital interface fails and is at best major_review",
+          "[w7][abt-3145][crossref][analog]") {
+    const json r = rows("w7_3145_interfaces.ndjson");
+    // Same 8 channels, 12 bits, SAR: parallel against I2C, and I2C against SPI.
+    for (const auto& [o, s] : {std::pair{"LM12H458", "ADC810-Q1"}, std::pair{"ADC810-Q1", "AD7949"}}) {
+        const json c = one(r, o, s);
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "digital_interface") == "fail");
+        CHECK(has_note(c, "digital interface differs"));
+        CHECK(c.at("status") != "recommended");
+        CHECK(c.at("grade") != "drop_in");
+        CHECK(c.at("grade") != "minor_review");
+        CHECK(c.at("direction") != "upgrade");
+        CHECK(c.at("direction") != "equivalent");
+    }
+    // The interface alone sets the cap: the same part, its interface replaced.
+    const json orig = analog_spec(r.at("AD7949"));
+    json other = orig;
+    other["mpn"] = "AD7949 with a parallel bus";
+    other["digital_interface"] = json::array({"parallel"});
+    CHECK(rank(orig, {orig}).at("candidates").at(0).at("grade") != "major_review");
+    CHECK(rank(orig, {other}).at("candidates").at(0).at("grade") == "major_review");
+}
+
+TEST_CASE("ABT #3145: a shared interface passes, a partly shared or one-sided one is unverified",
+          "[w7][abt-3145][crossref][analog]") {
+    const json r = rows("w7_3145_interfaces.ndjson");
+    const json same = one(r, "AD7949", "AD7699");  // SPI on both
+    INFO(same.dump(1));
+    CHECK(verdict_of(same, "digital_interface") == "pass");
+    CHECK_FALSE(has_note(same, "digital interface"));
+
+    const json one_side = one(r, "ADC810-Q1", "TLA2528");  // I2C, none stated
+    INFO(one_side.dump(1));
+    CHECK(verdict_of(one_side, "digital_interface") == "unverified");
+    CHECK(has_note(one_side, "digital interface stated by one record only: the original's is I2C"));
+    CHECK(verdict_of(one(r, "TLA2528", "TLA2528"), "digital_interface") == "");
+
+    // SPI and I2C (AD5121) against the same part offering SPI only, and the other way round.
+    const json both = analog_spec(r.at("AD5121BCPZ10RL7"));
+    json spi = both;
+    spi["digital_interface"] = json::array({"SPI"});
+    const json lost = rank(both, {spi}).at("candidates").at(0);
+    CHECK(verdict_of(lost, "digital_interface") == "unverified");
+    CHECK(has_note(lost, "uses the original's I2C"));
+    CHECK(verdict_of(rank(spi, {both}).at("candidates").at(0), "digital_interface") == "pass");
+}
+
+// ABT #3304: LTC2451 (16 bit, delta-sigma) was offered ADS1203, a bare modulator. No record states
+// a bitstream interface yet (TAS #3304), so the two records' interfaces are filled in here with
+// the schema's own values; everything else is the records'.
+TEST_CASE("ABT #3304: a modulator's bitstream is a different class from a host interface",
+          "[w7][abt-3304][crossref][analog]") {
+    const json r = rows("w7_3145_interfaces.ndjson");
+    json host = analog_spec(r.at("LTC2451")), modulator = analog_spec(r.at("ADS1203"));
+    host["digital_interface"] = json::array({"I2C"});
+    for (const char* stream : {"bitstreamCmos", "bitstreamLvds", "manchester"}) {
+        modulator["digital_interface"] = json::array({stream});
+        const json c = rank(host, {modulator}).at("candidates").at(0);
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "digital_interface") == "fail");
+        CHECK(has_note(c, "a different class of part"));
+        CHECK(c.at("grade") != "drop_in");
+        CHECK(c.at("grade") != "minor_review");
+        // The other way round, and against a record that states no interface.
+        CHECK(has_note(rank(modulator, {host}).at("candidates").at(0), "a different class of part"));
+        const json bare = rank(analog_spec(r.at("LTC2451")), {modulator}).at("candidates").at(0);
+        CHECK(verdict_of(bare, "digital_interface") == "unverified");
+        CHECK(has_note(bare, "decimation filter"));
+    }
+    // A value outside the enum is an error, not a mismatch.
+    modulator["digital_interface"] = json::array({"bitstream"});
+    CHECK_THROWS_AS(rank(host, {modulator}), std::invalid_argument);
 }

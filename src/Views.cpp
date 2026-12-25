@@ -3474,6 +3474,23 @@ std::optional<AnalogRow> extract_analog(const json& env) {
         set_if_pos(r.cmrr, get_num(*elec, "commonModeRejectionRatio"));
         set_if_pos(r.resolution, get_num(*elec, "resolution"));
         set_if_pos(r.sample_rate, get_num(*elec, "sampleRate"));
+        // The stated digital interfaces (ABT #3145), the schema's enum, as a set. Absent, null or
+        // an empty list states none; anything else that is not a list of the enum is a data
+        // error, never a guess.
+        if (const json* di_list = obj_get(*elec, "digitalInterface");
+            di_list && !di_list->is_null()) {
+            if (!di_list->is_array())
+                throw std::invalid_argument(r.mpn + ": electrical.digitalInterface " +
+                                            di_list->dump() + " is not a list");
+            for (const json& s : *di_list) {
+                const auto i = s.is_string() ? digital_interface_from(s.get<std::string>())
+                                             : std::nullopt;
+                if (!i)
+                    throw std::invalid_argument(r.mpn + ": electrical.digitalInterface " +
+                                                s.dump() + " is not an AAS digital interface");
+                r.digital_interface |= digital_interface_bit(*i);
+            }
+        }
         // A converter's INL (ABT #4065), in LSB as the schema defines it.
         set_if_pos(r.integral_nonlinearity, get_num(*elec, "integralNonlinearity"));
         set_if_pos(r.on_resistance, get_num(*elec, "onResistance"));

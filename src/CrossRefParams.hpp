@@ -1696,6 +1696,7 @@ inline std::string param_label(const std::string& key) {
         {"cmti", "common-mode transient immunity (CMTI)"},
         {"output_current", "rated output current"},
         {"integral_nonlinearity", "integral nonlinearity (INL)"},  // v34 (ABT #4065)
+        {"digital_interface", "digital interface"},                // v34 (ABT #3145)
         {"isolation_class", "insulation class"},             // v33 (ABT #4064)
         {"endurance_h", "rated endurance"},
     };

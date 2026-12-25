@@ -426,6 +426,7 @@
       {"key":"configuration","row":"configuration","kind":"truthyOrNull"},
       {"key":"data_rate","row":"data_rate","kind":"positive"},
       {"key":"default_output_state","row":"default_output_state","kind":"truthyOrNull"},
+      {"key":"digital_interface","row":"digital_interface","kind":"orNull"},
       {"key":"fixed_gain","row":"fixed_gain","kind":"positive"},
       {"key":"forward_channels","row":"forward_channels","kind":"orNull"},
       {"key":"gain_max","row":"maximum_gain","kind":"positive"},

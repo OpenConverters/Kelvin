@@ -506,6 +506,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "isolation_class") return {"electrical.isolation"};                // #4064
         if (name == "output_current") return {"electrical.outputCurrent"};             // #3731
         if (name == "integral_nonlinearity") return {"electrical.integralNonlinearity"};  // #4065
+        if (name == "digital_interface") return {"electrical.digitalInterface"};       // #3145
         if (name == "on_resistance") return {"electrical.onResistance"};
         if (name == "architecture") return {"electrical.architecture"};
         if (name == "gain_min") return {"electrical.minimumGain"};
@@ -3109,6 +3110,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     bool analog_primary_one_sided = false;
     bool isolation_class_lower = false;      // ABT #4064: established FAIL, cap major_review
     bool isolation_class_one_sided = false;  // ABT #4064: primary, cap minor_review
+    bool digital_interface_differs = false;  // ABT #3145: established FAIL, cap major_review
     // The supply range among them (ABT #3347): the direction is then unproven too, see
     // out["direction"].
     bool analog_supply_unverified = false;
@@ -7337,6 +7339,86 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             } else {
                 params.push_back({{"name", "shutdown_pins"}, {"verdict", PASS}});
             }
+        }
+    }
+    // The digital interface (ABT #3145: AD7933, parallel, took the serial ADS7863A, and MAX1204,
+    // serial, took the I2C TLA2528, with no word; ABT #3304: ADS1203, a bare delta-sigma
+    // modulator, offered as a 16-bit ADC). Each record states a set of the interfaces its part
+    // offers, the schema's enum; every analog subtype that states one:
+    //   * none of the original's is offered by the substitute: FAIL, demoted, the fail penalty,
+    //     a regression, the grade capped at major_review (digital_interface_differs). A
+    //     modulator's bitstream (kModulatorBitstreamMask) against a host interface is a
+    //     different class of part, and the note says so;
+    //   * the substitute offers all of the original's: PASS;
+    //   * some of them only: which one the design uses is not known, UNVERIFIED and noted;
+    //   * stated by one record only: UNVERIFIED and noted; no cap.
+    // Neither: no row. No interface is ever read from a pin name or a part number.
+    if (cat == "analog") {
+        auto interfaces = [](const json& j) -> uint32_t {
+            const auto it = j.find("digital_interface");
+            if (it == j.end() || it->is_null()) return 0;
+            uint32_t set = 0;
+            if (it->is_array())
+                for (const json& s : *it) {
+                    const auto i = s.is_string() ? digital_interface_from(s.get<std::string>())
+                                                 : std::nullopt;
+                    if (!i) {
+                        set = 0;
+                        break;
+                    }
+                    set |= digital_interface_bit(*i);
+                }
+            if (set == 0)
+                throw std::invalid_argument("cross_reference: '" + str(j, "mpn") +
+                                            "' digital_interface " + it->dump() +
+                                            " is not a non-empty list of AAS digital interfaces "
+                                            "or null");
+            return set;
+        };
+        auto names = [](uint32_t set) {
+            std::string out;
+            for (uint32_t i = 0; i < kDigitalInterfaceCount; ++i)
+                if (set & digital_interface_bit(static_cast<DigitalInterface>(i)))
+                    out += (out.empty() ? "" : " / ") +
+                           std::string(digital_interface_name(static_cast<DigitalInterface>(i)));
+            return out;
+        };
+        const uint32_t o_i = interfaces(original), s_i = interfaces(cand);
+        const auto bare_modulator = [](uint32_t set) {
+            return set != 0 && (set & ~kModulatorBitstreamMask) == 0;
+        };
+        if (o_i && s_i && (o_i & s_i) == 0) {
+            params.push_back({{"name", "digital_interface"}, {"verdict", FAIL}});
+            demote();
+            penalty += opt.gate_weight * kVerdictFailPenalty;
+            ++worse;
+            digital_interface_differs = true;
+            std::string note = "digital interface differs: the original's is " + names(o_i) +
+                               ", the substitute's " + names(s_i);
+            if (bare_modulator(o_i) != bare_modulator(s_i))
+                note += std::string(" — the ") + (bare_modulator(s_i) ? "substitute" : "original") +
+                        " outputs a delta-sigma modulator's bitstream, which needs a decimation "
+                        "filter outside the part to become samples: a different class of part";
+            else
+                note += " — the host's connection and its driver must change";
+            notes.push_back(note);
+        } else if (o_i && s_i && (o_i & ~s_i) == 0) {
+            params.push_back({{"name", "digital_interface"}, {"verdict", PASS}});
+        } else if (o_i && s_i) {
+            params.push_back({{"name", "digital_interface"}, {"verdict", UNVERIFIED}});
+            notes.push_back("the original offers " + names(o_i) + ", the substitute only " +
+                            names(s_i) + " — not a substitute where the design uses the "
+                                         "original's " + names(o_i & ~s_i));
+        } else if (o_i || s_i) {
+            params.push_back({{"name", "digital_interface"}, {"verdict", UNVERIFIED}});
+            notes.push_back(std::string("digital interface stated by one record only: the ") +
+                            (o_i ? "original's" : "substitute's") + " is " + names(o_i | s_i) +
+                            (bare_modulator(o_i | s_i)
+                                 ? " (a delta-sigma modulator's bitstream, which needs a "
+                                   "decimation filter outside the part)"
+                                 : "") +
+                            "; the " + (o_i ? "substitute's" : "original's") +
+                            " record states none — confirm it from the datasheet");
         }
     }
     // The sample rate and the CMRR stated by one record only (ABT #4067: ADC3581, 10 MS/s, took
@@ -11877,6 +11959,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     //     (isolation_class_one_sided)                         primary    note, demoted, cap
     //                                                                    minor_review, direction
     //                                                                    'unknown'
+    //   analog digital interface, none of the original's on the substitute
+    //     (ABT #3145; digital_interface_differs)              established FAIL, cap major_review
     // Identity rows of a connector, the land, and the ratings in the owner's list are
     // primary; every other axis is secondary.
     // * primary, but never had a one-sided cap: "primary axes keep their caps" keeps what
@@ -11921,6 +12005,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                  magnetic_application_differs ||
                                  // A lower insulation class (ABT #4064).
                                  isolation_class_lower ||
+                                 // Different digital interfaces (ABT #3145).
+                                 digital_interface_differs ||
                                  // A bare die against an unstated package (ABT #3763).
                                  bare_die_unstated,
                              hfit);
