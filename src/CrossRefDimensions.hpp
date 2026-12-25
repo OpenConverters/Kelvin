@@ -271,6 +271,25 @@ inline const std::map<std::string, LWH>& package_mm() {
         //    A 38.86 x B 25.15-26.67, C max 8.51. The same body on thicker pins, so another case
         //    (transistor_case_groups) with a land of its own.
         {"TO-204-2 / TO-3-2", {38.86, 25.91, 8.51}},
+        // ABT #3650, each read from the drawing named:
+        //  DO-215AB (SMCG): Vishay doc 88457 (09-Jan-2024) p. 4 "SMCG (DO-215AB)", body 6.60-7.11 x
+        //    5.59-6.22 (9.64-10.16 over the gull-wing leads), H max 2.41.
+        {"DO-215AB", {6.86, 5.91, 2.41}},
+        //  D2PAK, 7 leads: Infineon IRL40SC209 datasheet (2017-05-12) p. 9 "D2Pak - 7 Pin Package
+        //    Outline", body E 9.65-10.54 x D 8.38-9.65, H max 4.83. A size, not an identity: the
+        //    seven-lead land is not the D2PAK's.
+        {"D2PAK 7-pin", {10.10, 9.02, 4.83}},
+        //  SOD882BD: Nexperia BZX884S series datasheet rev. 4 p. 10 Fig. 10, "DFN1006BD-2 ... 1 mm x
+        //    0.6 mm x 0.47 mm body", H max 0.50.
+        {"DFN1006BD-2", {1.00, 0.60, 0.50}},
+        //  SOT663: Nexperia BZB984 series datasheet rev. 3 p. 7 Fig. 9, body 1.5-1.7 x 1.1-1.3 (1.5-1.7
+        //    over the leads), H max 0.6.
+        {"SOT663", {1.60, 1.20, 0.60}},
+        //  TO-264: onsemi CASE 340G-02 issue J "TO-3BPL (TO-264)" (MJL4281A/D rev. 4 p. 5), body
+        //    B 19.3-20.3 wide, C 4.7-5.3 thick, A 28.0-29.0 long, in the TO-220 row's axis order.
+        //    IXYS's TO-264 AA (IXGK120N60B3 datasheet) has the same width and thickness (19.81-19.96 x
+        //    4.82-5.13) and is shorter (25.91-26.16).
+        {"TO-264", {19.80, 5.00, 28.50}},
     };
     return t;
 }
@@ -299,6 +318,8 @@ inline const std::map<std::string, std::string>& package_aliases() {
         // B 4.32-5.33. Size only: the string is in no case group, so it is not declared the same
         // land as a "TO-92".
         {"TO-92 (TO-92HS)", "TO-92"},
+        // Infineon's catalogue spelling of the IRL40SC209's "D2Pak - 7 Pin" (ABT #3650).
+        {"D2PAK 7pin (TO-263 7pin)", "D2PAK 7-pin"},
     };
     return t;
 }
@@ -591,6 +612,10 @@ inline std::optional<Dims> resolve_dimensions(const std::string& case_code,
                 }
             }
         }
+        // 0505, capacitors only (ABT #3650): Vishay VJ HIFREQ series, doc 45258 (30-Apr-2024) p. 4
+        // "Dimensions", case 0505: L and W 0.055 in (1.40 mm) nominal. A magnetic "0505" is its own
+        // family's code and is not read here.
+        if (cat == "capacitor" && code == "0505") return from_table(LWH{1.40, 1.40, -1});
         auto imp = chip_imperial().find(code);
         if (imp != chip_imperial().end()) {
             LWH v = imp->second;
@@ -925,6 +950,7 @@ inline const std::vector<std::string>& leaded_tokens() {
 // (Qarlos bench seed 20575296). Matched on the WHOLE normalised string, never as a
 // substring, so a "12.25 mm" or a part number containing the digits does not classify.
 inline bool wide_terminal_chip_code(const std::string& code);
+inline std::string normalize_case_code(const std::string& s);
 // "SMD" itself, as a WHOLE word of the package string: Digi-Key's "Package / Case"
 // descriptors that the timing catalogue carries as its package ("11x5 4-SMD, No Lead",
 // "3225 4-SMD", "HC-49/US SMD 4.0mm Height", 14,261 timing records with no assemblyType) say
@@ -1006,6 +1032,11 @@ inline bool names_smd_sc_outline(const std::string& upper_package) {
 }
 inline bool is_smd(const std::string& package) {
     if (wide_terminal_chip_code(package)) return true;
+    // The bare chip code "2220", whole string only (ABT #3650): a chip outline like the 1812 / 2512
+    // tokens. Vishay doc 45199 (08-May-2026), "Surface Mount Multilayer Ceramic Chip Capacitors",
+    // lists case code 2220 (p. 7). TDK B72540E0250K062 (varistor, "2220", no mount stated) ranked
+    // first for a through-hole original while its 1206 sibling was rejected.
+    if (normalize_case_code(package) == "2220") return true;
     const std::string p = dims_detail::upper(package);
     if (names_sot227(p)) return false;
     if (names_through_hole_sot(p)) return false;
@@ -1315,6 +1346,16 @@ inline const std::vector<std::string>& sc70_group() {
                                                "PGSOT3233"};
     return g;
 }
+// The six-lead, 0.95 mm-pitch SOT-457 / SC-74 / TSOP6 and the SOT26 (ABT #3645), shared by the
+// MOSFET, transistor and diode tables. Nexperia PBSS5350D datasheet (1 January 2023) Fig. 8 "SC-74;
+// TSOP6 (SOT457)": body 2.7-3.1 x 1.3-1.7, 2.5-3.0 over the leads; Fig. 9 reflow land: 0.95 mm pitch,
+// rows 2.4 mm apart. Diodes Inc. "SOT26" package information: body 2.90-3.10 x 1.50-1.70, 2.70-3.00
+// over the leads; suggested pads C1 0.95, C 2.40. The thinner TSOT-23-6 / TSOT26, TSOP6F and
+// SOT-457T were not compared and stay themselves.
+inline const std::vector<std::string>& sot457_group() {
+    static const std::vector<std::string> g = {"SOT457", "SC74", "TSOP6", "SOT26"};
+    return g;
+}
 inline const std::vector<std::vector<std::string>>& mosfet_case_groups() {
     static const std::vector<std::vector<std::string>> kGroups = {
         dpak_group(),
@@ -1323,7 +1364,13 @@ inline const std::vector<std::vector<std::string>>& mosfet_case_groups() {
         {"I2PAK", "TO262", "TO2623"},
         {"TO220", "TO2203", "TO220AB", "PGTO2203"},
         {"TO220FP", "TO220FULLPAK", "TO220F", "TO2203FULLPAK", "TO220FP3"},
-        {"TO247", "TO2473", "TO247AC", "TO247AD", "PGTO2473", "TO247N"},
+        {"TO247", "TO2473", "TO247AC", "TO247AD", "PGTO2473", "TO247N",
+         // onsemi CASE 340CX (98AON93302G issue A, FGHL75T65MQD/D rev. 2 p. 8) is titled
+         // "TO-247-3LD" and ordered as "TO-247-3L" (ABT #3645): body 15.37-15.87 wide, pitch 5.56,
+         // leads 1.17-1.35. Infineon's PG-TO247-3 (IKW50N65H5 rev. 2.1 p. 15): 15.70-16.13, 5.44,
+         // 1.07-1.33. ST's "TO-247 long leads" has no drawing on file and stays itself.
+         "TO2473L", "TO2473LD"},
+        sot457_group(),
         {"TO2474", "TO2474L", "TO2474PIN", "PGTO2474"},
         {"SOT23", "TO236", "TO236AB", "SOT233"},
         // SC-73 is the JEITA registration of the same outline (ABT #3352, #3378): Nexperia's
@@ -1382,13 +1429,27 @@ inline const std::vector<std::vector<std::string>>& diode_case_groups() {
     static const std::vector<std::vector<std::string>> kGroups = {
         {"DO214AC", "SMA", "SMA2"}, {"DO214AA", "SMB", "SMB2"}, {"DO214AB", "SMC"},
         {"SOT23", "TO236", "TO236AB", "SOT233"},
-        {"DO204AL", "DO41"},     {"DO204AC", "DO15"},    {"DO204AH", "DO35"},
-        {"DO213AB", "MELF"},     {"SOD80", "MINIMELF"},  {"DO219AB", "SMF"},
+        {"DO204AL", "DO41"},     {"DO204AC", "DO15"},    
+        // ALF2 is Nexperia's catalogue name for the SOD27 of its BZX79 (ABT #3645): the BZX79 series
+        // datasheet (2002 Feb 27) p. 8 draws SOD27 with JEDEC reference DO-35, body at most 4.25 x
+        // 1.85, leads 0.56 max; Vishay doc 85614 p. 6 "DO-35 (DO-204AH)": 3.1-3.9 x 1.3-1.7.
+        {"DO204AH", "DO35", "SOD27", "ALF2"},
+        {"DO213AB", "MELF"},     
+        // "LLDS; MiniMelf" is Nexperia's catalogue name for the SOD80C of its BZV55 (ABT #3645):
+        // BZV55 series datasheet rev. 5 p. 8 Fig. 6, 3.3-3.7 x 1.45-1.60 dia; Vishay doc 83393 p. 5
+        // "MiniMELF (SOD-80)": 3.3-3.7 x 1.4-1.6 dia.
+        {"SOD80", "MINIMELF", "SOD80C", "LLDSMINIMELF"},
+        // SC-90 is the JEITA name of the SOD323F (ABT #3645): Nexperia BZX84J series datasheet rev. 4
+        // p. 10 Fig. 11 "SC-90 (SOD323F)", body 1.6-1.8 x 1.15-1.35, 2.3-2.7 over the leads; Taiwan
+        // Semiconductor BZX84JB2V4H series (A2503) p. 5 "SOD-323F", the same limits, "EIAJ
+        // ED-7500A-1, SC-90".
+        {"SC90", "SOD323F"},
+         {"DO219AB", "SMF"},
         {"DO219AC", "MICROSMF"}, {"DO219AD", "MICROSMP"}, {"DO220AA", "SMP"},
         {"DO215AA", "SMBG"},     {"DO215AB", "SMCG"},    {"DO221AC", "SLIMSMA"},
         {"DO221BC", "SMPA"},     {"TO277A", "SMPC"},     {"TO263AC", "SMPD"},
         d2pak_group(),           sot227_group(),         dpak_group(),
-        sc70_group(),
+        sc70_group(),            sot457_group(),
         {"TO220AB", "TO2203", "PGTO2203", "TO220AB3L", "3LTO220AB"},
         {"TO220AC", "TO2202", "TO2202L", "PGTO2202", "TO220AC2L", "2LTO220AC"},
         {"TO247AC", "TO2473", "PGTO2473", "TO2473L", "TO2473LD", "TO247AC3L", "TO247AD3L"},
@@ -1475,6 +1536,18 @@ inline const std::vector<std::vector<std::string>>& transistor_case_groups() {
         // folded in. No entry in transistor_case_pin_counts for the same reason: its pair form
         // would fold "TO-204-2 / TO-3-2" here.
         g.push_back({"TO3", "TO204AA", "TO2042"});
+        // TO-264 (ABT #3650), IXYS's "TO-264 AA"; onsemi's "TO-264-3" folds through the pin count.
+        // Pitch 5.45 / 5.46 mm on both drawings named in package_mm.
+        g.push_back({"TO264", "TO264AA"});
+        // SOT-723 (ABT #3645): onsemi CASE 631AA issue E is titled "SOT-723" (DTC114Y/D p. 15), a
+        // three-lead outline, and its records say "SOT-723-3". Toshiba's "SOT-723 (VESM)" has no
+        // drawing on file and stays itself.
+        g.push_back({"SOT723"});
+        // IXYS PLUS247, with or without the lead count (ABT #3645): IXYX180N65A5 datasheet p. 8 and
+        // IXGK120N60B3 datasheet "PLUS247 (IXGX) Outline" draw the same three leads on 5.45 mm. Not
+        // the TO-247 (no mounting hole). "TO-247 PLUS" is left out: folded it equals Infineon's
+        // "TO247PLUS", which also names four-lead IKY parts.
+        g.push_back({"PLUS247"});
         return g;
     }();
     return kGroups;
@@ -1484,7 +1557,8 @@ inline const std::map<std::string, int>& transistor_case_pin_counts() {
     static const std::map<std::string, int> k = {
         {"DPAK", 3},  {"D2PAK", 3},  {"IPAK", 3},  {"I2PAK", 3}, {"TO220", 3},
         {"TO220FP", 3}, {"TO247", 3}, {"SOT23", 3}, {"SOT223", 4}, {"SC70", 3},
-        {"TO92", 3},  {"SOT89", 3},  {"TO126", 3}};
+        {"TO92", 3},  {"SOT89", 3},  {"TO126", 3},
+        {"TO264", 3}, {"SOT723", 3}, {"PLUS247", 3}};
     return k;
 }
 // The pin-count forms of every outline in transistor_case_pin_counts, folded, mapped to the
@@ -1515,7 +1589,18 @@ inline const std::map<std::string, std::string>& transistor_case_pin_forms() {
     }();
     return k;
 }
-inline std::string canonical_transistor_case(const std::string& s) {
+inline std::string canonical_transistor_case(const std::string& s_in) {
+    // IXYS prints the order-code prefix beside the outline name (ABT #3645): "TO-247 (IXYH) Outline"
+    // (IXYH120N65B3 datasheet p. 2), "TO-264 AA (IXGK) Outline" (IXGK120N60B3). The bracket names the
+    // part series, not another outline, so 'TO-247 (IXTH)' is the TO-247 and 'TO-268HV (IXGT)' the
+    // TO-268HV. Exactly four letters starting IX, at the end of the string.
+    std::string s = s_in;
+    if (const std::string t = dims_detail::trim(s_in); t.size() > 6 && t.back() == ')') {
+        const std::string b = dims_detail::upper(t.substr(t.size() - 6));
+        if (b.compare(0, 3, "(IX") == 0 && std::isalpha(static_cast<unsigned char>(b[3])) &&
+            std::isalpha(static_cast<unsigned char>(b[4])))
+            s = dims_detail::trim(t.substr(0, t.size() - 6));
+    }
     if (s.find('+') != std::string::npos) return normalize_case_code(s) + "+";
     const auto& kGroups = transistor_case_groups();
     std::string plain = canonical_case_in(kGroups, s);
