@@ -11351,7 +11351,13 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
             }
             const bool outline_dims_contradict =
                 outline_contradicted != OutlineContradicted::None;
-            if (magnetic_case ? magnetic_case_codes_differ(oc, sc)
+            // Two magnetics whose lands are both drawn are graded from the lands below, however
+            // the cases are written (Alf 2026-12-25, ABT #4136): one 2.0 x 1.6 mm Murata body was
+            // different_case (major_review) as "0806 (2016 Metric)" and overflows (redesign) with
+            // no code, against a 1.6 x 0.8 mm original. Beads keep the code comparison.
+            const bool magnetic_lands_known = cat == "magnetic" && o_dims && s_dims &&
+                                              has_land(*o_dims) && has_land(*s_dims);
+            if (magnetic_case ? !magnetic_lands_known && magnetic_case_codes_differ(oc, sc)
                               : ((!oc.empty() && !sc.empty() &&
                                   ((case_ids.first != case_ids.second &&
                                     (!generic_side || !contradicted_side.empty()) &&

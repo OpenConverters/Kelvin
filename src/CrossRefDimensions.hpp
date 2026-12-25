@@ -2004,7 +2004,9 @@ inline std::optional<std::string> timing_case_body_code(const std::string& code,
 //     pair ("2015/0805", "4040/1515") decodes to nothing. Checked on the catalogue's own bodies
 //     (2026-12-13): "1005/0402" states 1.0-1.1 x 0.5-0.65 mm on all 4,589 records, "0402/01005"
 //     0.4 x 0.2 mm on all 1,389, "0402/1005" 1.0 x 0.5-0.6 mm on all 242, "0603/0201" 0.6 x
-//     0.3 mm on 2,493 of 2,501 (the other 8 state 0.53 x 0.4 mm);
+//     0.3 mm on 2,493 of 2,501 (the other 8 state 0.53 x 0.4 mm). "2016/0806" is one size too
+//     (Alf 2026-12-25, ABT #4136; 2.0 x 1.6 mm on all 561 records): the shared metric table has no
+//     2016, which other families read, so the pair is known here only, never as a bare code;
 //   * a bare code in the standard tables, to EVERY reading of it: the imperial chip code it
 //     spells and the imperial code of the metric chip code it spells ("0402" is the imperial
 //     0402 or the metric 0402 = imperial 01005, and nothing says which).
@@ -2026,6 +2028,9 @@ inline std::set<std::string> magnetic_chip_case_readings(const std::string& s) {
              {std::pair{m[1].str(), m[2].str()}, std::pair{m[2].str(), m[1].str()}})
             if (const auto it = table.find(metric); it != table.end() && it->second == imperial)
                 out.insert(imperial);
+        if ((m[1].str() == "2016" && m[2].str() == "0806") ||
+            (m[1].str() == "0806" && m[2].str() == "2016"))
+            out.insert("0806");
     } else if (std::regex_match(s, m, bare)) {
         const std::string code = m[1].str();
         if (dims_detail::chip_imperial().count(code)) out.insert(code);

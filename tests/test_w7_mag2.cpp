@@ -5,11 +5,14 @@
 // #4134: two common-mode chokes stating different winding counts: rejected.
 // #4138: two cable cores of different mounting forms: warn, at most minor_review.
 // #4137: a rated current's temperature rise, or an inductance band, on one record only: a note.
+// #4136: two drawn lands are graded from the lands, however the case is written.
 // #2779: typical DCRs compared beside a listed maximum: a note with the two typicals.
 //
 // Every record in fixtures/w7_mag2_magnetic.ndjson is copied verbatim from TAS (origin/main
 // 179d9a8) data/magnetics.ndjson, extracted into a shard, browsed with its curves (the row the
 // web receives), turned into the ranker spec the way web/src/crossref.js builds it, and ranked.
+#include <set>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -440,4 +443,40 @@ TEST_CASE("ABT #4137: an inductance band on the substitute only is a note, no ro
     CHECK(verdict_of(c, "inductance_tolerance").empty());
     CHECK(has_note(c, "the substitute guarantees its inductance to +/-30"));
     CHECK(has_note(c, "the original's record states no inductance band"));
+}
+
+// ── ABT #4136 ────────────────────────────────────────────────────────────────
+
+// Before: MJHL ("0806 (2016 Metric)") was different_case and major_review; MJH (no code) and MJHB
+// ("2016/0806"), the same 2.0 x 1.6 mm body, overflows and redesign.
+TEST_CASE("ABT #4136: one body gets one footprint however its case is written",
+          "[w7-mag2][abt4136][crossref][magnetic][footprint]") {
+    const json rows = load_rows();
+    const json o = magnetic_spec(rows.at("MLJ1608WR10JT000"));
+    for (const char* mpn : {"LQM2MPZR10MJHL", "LQM2MPZR10MJH", "LQM2MPZR10MJHB"}) {
+        const json s = magnetic_spec(rows.at(mpn));
+        REQUIRE(s.at("length_m") == 0.0020);
+        REQUIRE(s.at("width_m") == 0.0016);
+        const json c = rank_specs(o, s);
+        INFO(c.dump(1));
+        CHECK(c.at("footprint") == "overflows");
+        CHECK(c.at("grade") == "redesign");
+    }
+    // Without a drawn land on the original the codes still decide.
+    json undrawn = o;
+    undrawn["length_m"] = undrawn["width_m"] = nullptr;
+    const json c = rank_specs(undrawn, magnetic_spec(rows.at("LQM2MPZR10MJHL")));
+    INFO(c.dump(1));
+    CHECK(c.at("footprint") == "different_case");
+}
+
+TEST_CASE("ABT #4136: 2016/0806 is one chip size, a bare 2016 is not read",
+          "[w7-mag2][abt4136][footprint]") {
+    using kelvin::crossref::magnetic_case_codes_differ;
+    using kelvin::crossref::magnetic_chip_case_readings;
+    CHECK(magnetic_chip_case_readings("2016/0806") == std::set<std::string>{"0806"});
+    CHECK(magnetic_chip_case_readings("0806/2016") == std::set<std::string>{"0806"});
+    CHECK(magnetic_chip_case_readings("2016").empty());
+    CHECK_FALSE(magnetic_case_codes_differ("2016/0806", "0806 (2016 Metric)"));
+    CHECK(magnetic_case_codes_differ("2016/0806", "0603 (1608 Metric)"));
 }
