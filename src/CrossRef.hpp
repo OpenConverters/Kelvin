@@ -10507,7 +10507,10 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                 "temperature-stable — compare their temperature characteristics "
                                 "in the datasheets");
             }
+            // Neither is the substitute shown to be level or ahead (ABT #4063: C0G ->
+            // GA342A1XGF390JW31L, SL, read 'upgrade'): the direction is unknown. No penalty, no cap.
             if (!ok.empty() && !sk.empty() && ok != sk && unverified) {
+                dielectric_order_unknown = true;
                 notes.push_back("dielectric codes differ (" + ok + " -> " + sk +
                                 ") and their temperature characteristics could not be compared "
                                 "— confirm the substitute's dielectric from its datasheet");
