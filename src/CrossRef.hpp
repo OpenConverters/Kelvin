@@ -13601,7 +13601,13 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
     //     analog_electricals_unverified)                      primary    note, cap minor_review
     //   resistor power at rating temp (power_basis_unverif.)  primary    cap minor_review
     //   BJT hFE(min) both stated, test currents differ or one
-    //     side states none (ABT #3889; hfe_basis_unverified)  primary    note, cap minor_review
+    //     side states none (ABT #3889; hfe_basis_unverified)  primary    note, cap minor_review,
+    //                                                                    direction 'unknown'
+    //                                                                    (ABT #4146)
+    //   BJT Darlington stated by one record only
+    //     (bjt_darlington_unverified)                         primary    note, demoted, cap
+    //                                                                    minor_review, direction
+    //                                                                    'unknown' (ABT #4146)
     //   BJT hFE(min) the original states and the substitute
     //     does not (decided 2026-12-25, ABT #4145;
     //     hfe_min_absent)                                     primary    note, cap minor_review
@@ -13880,6 +13886,12 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                                             dielectric_order_unknown ||
                                             analog_electricals_unweighed ||
                                             analog_speed_unweighed || diode_trr_unweighed || bjt_power_unweighed ||
+                                            // A Darlington on one record only, or two hFE minimums
+                                            // on no common test current (decided 2026-12-25, ABT
+                                            // #4146: NJVMJD112T4G -> PHPT610030NK-Q read
+                                            // 'upgrade'). A part against its own copy shares both,
+                                            // so neither flag is set for it.
+                                            bjt_darlington_unverified || hfe_basis_unverified ||
                                             // A fully differential amplifier on one record only
                                             // (ABT #3649): not shown to be the same kind of part.
                                             analog_fda_one_sided ||

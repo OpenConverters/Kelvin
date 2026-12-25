@@ -282,3 +282,43 @@ TEST_CASE("ABT #4145: a substitute stating no Vce(sat) is noted with the origina
     CHECK(has_note(b, "the original's collector-emitter saturation voltage is 0.27 V at 1.6 A; the "
                       "substitute's record states none"));
 }
+
+// ── ABT #4146: the direction when the Darlington state or the gain basis is unverified ────────
+// NJVMJD112T4G (Darlington, hFE >= 1000 at 2 A) -> PHPT610030NK-Q (hFE >= 150 at 0.5 A, no
+// Darlington statement) read 'upgrade' on the old code.
+TEST_CASE("ABT #4146: a one-sided Darlington or an unverified gain basis is no 'upgrade'",
+          "[w7-misc][w7-4146][crossref][bjt][direction]") {
+    const json r = bjt_rows();
+    const json c = rank_bjt(r, "NJVMJD112T4G", "PHPT610030NK-Q");
+    INFO(c.dump(1));
+    REQUIRE(verdict_of(c, "darlington") == "unverified");
+    REQUIRE(verdict_of(c, "hfe_basis") == "unverified");
+    CHECK(c.at("direction") == "unknown");
+    CHECK(c.at("grade") != "drop_in");
+}
+
+// Each gap on its own, on the original's own copy with one field changed: 'equivalent' on the old
+// code. The unchanged copy keeps 'equivalent' (the fuzz self-copy invariant).
+TEST_CASE("ABT #4146: each gap alone makes the direction unknown, a part's own copy keeps it",
+          "[w7-misc][w7-4146][crossref][bjt][direction]") {
+    const json o = bjt_spec(bjt_rows().at("NJVMJD112T4G"));
+    json copy = o;
+    copy["mpn"] = "copy";
+    const json same = rank_in("bjt", o, copy);
+    INFO(same.dump(1));
+    CHECK(same.at("direction") == "equivalent");
+
+    json silent = copy;
+    silent["darlington"] = nullptr;
+    const json d = rank_in("bjt", o, silent);
+    INFO(d.dump(1));
+    CHECK(verdict_of(d, "darlington") == "unverified");
+    CHECK(d.at("direction") == "unknown");
+
+    json other_current = copy;
+    other_current["hfe_ic"] = 0.5;
+    const json h = rank_in("bjt", o, other_current);
+    INFO(h.dump(1));
+    CHECK(verdict_of(h, "hfe_basis") == "unverified");
+    CHECK(h.at("direction") == "unknown");
+}
