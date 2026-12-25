@@ -660,6 +660,10 @@ inline void scalar_extra_json(const MagneticRow& r, json& o) {
     o["application"] = r.application == MagneticApplication::Unstated
                            ? json(nullptr)
                            : json(magnetic_application_name(r.application));
+    // Which kinds of DCR the record states (v34, Alf 2026-12-24, ABT #2779), null when not that
+    // kind. Emitted for the cross-reference, not filter fields: `dcr` stays the one to filter on.
+    o["dcr_maximum"] = present(r.dcr) && r.dcr_is_maximum ? json(r.dcr) : json(nullptr);
+    o["dcr_typical"] = present(r.dcr_typical) ? json(r.dcr_typical) : json(nullptr);
     // The whole turns-ratio array (v22), null when the record states none.
     o["turns_ratios"] = r.turns_ratios.empty() ? json(nullptr) : json(r.turns_ratios);
     // Every wiring configuration's ratios (v22, owner 2026-11-13 W4), null when none states one.

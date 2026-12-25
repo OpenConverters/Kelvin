@@ -1082,6 +1082,52 @@ inline bool isat_below_original_rating(const nlohmann::json& orig, const nlohman
            !same_stated_value(*s_isat, *o_rated);
 }
 
+// ── DCR on the same kind of value (Alf 2026-12-24, ABT #2779) ────────────────────────────────
+// A record states a maximum DCR, a typical (nominal) one, or both. The row's `dcr` is the
+// maximum where there is one, so a pair could set one record's maximum against the other's
+// typical with no word: AEBE003225122R2MA1 (typical 75 mOhm) warned against
+// TFM322512ALVA2R2MTAA (typical 64, maximum 77). The pair is read on the kind both records
+// state: maximum with maximum, else typical with typical. With no shared kind the figures are
+// compared as before and a note names the two kinds.
+namespace dcr {
+enum class Basis {
+    AsStated,   // both maxima, or a spec that does not say its kinds: the `dcr` figures as given
+    Typical,    // no shared maximum, both typicals stated: those two
+    Different,  // no shared kind: the `dcr` figures, of different kinds
+};
+struct Pair {
+    Basis basis = Basis::AsStated;
+    std::optional<double> orig, sub;
+    bool orig_is_maximum = false;  // Different only; the other side is then the typical one
+};
+inline Pair like_for_like(const nlohmann::json& orig, const nlohmann::json& sub) {
+    Pair out{Basis::AsStated, detail::jnum(orig, "dcr"), detail::jnum(sub, "dcr"), false};
+    if (!out.orig || !out.sub) return out;
+    const auto o_max = detail::jnum(orig, "dcr_maximum"), s_max = detail::jnum(sub, "dcr_maximum");
+    if (o_max && s_max) return out;
+    const auto o_typ = detail::jnum(orig, "dcr_typical"), s_typ = detail::jnum(sub, "dcr_typical");
+    if (o_typ && s_typ) {
+        out.basis = Basis::Typical;
+        out.orig = o_typ;
+        out.sub = s_typ;
+    } else if ((o_max && s_typ) || (o_typ && s_max)) {
+        out.basis = Basis::Different;
+        out.orig_is_maximum = o_max.has_value();
+    }
+    return out;
+}
+inline std::string different_basis_note(const Pair& p) {
+    char buf[320];
+    std::snprintf(buf, sizeof buf,
+                  "DCR compared on different kinds of value: the substitute's %s (%g ohm) against "
+                  "the original's %s (%g ohm) — the two records state no common kind; confirm "
+                  "both from the datasheets",
+                  p.orig_is_maximum ? "typical" : "maximum", *p.sub,
+                  p.orig_is_maximum ? "maximum" : "typical", *p.orig);
+    return buf;
+}
+}  // namespace dcr
+
 // saturation_current gate: %-drop-normalized when either side states a real
 // inductance-drop basis; otherwise the raw HIGHER_BETTER numeric compare (legacy
 // basis-unknown scalars — preserves existing pass/warn/fail granularity).

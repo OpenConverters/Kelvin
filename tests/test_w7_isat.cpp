@@ -1,8 +1,10 @@
-// ABT #4040 (Alf 2026-12-24), magnetic cross-reference.
+// ABT #4040 and #2779 (Alf 2026-12-24), magnetic cross-reference.
 //
 // #4040: when the ORIGINAL's L(I) curve ends before the drop criterion, its last measured current
 // is a lower bound of its current there. It can only prove a shortfall (substitute below 0.9 x the
 // bound: FAIL); otherwise the criterion stays UNVERIFIED. Never a pass, nothing extrapolated.
+// #2779: DCR is compared maximum with maximum, else typical with typical; with no shared kind the
+// figures are compared as before and a note names both kinds.
 //
 // Every record in fixtures/w7_isat_magnetic.ndjson is copied verbatim from TAS (origin/main
 // 179d9a8) data/magnetics.ndjson, extracted into a shard, browsed with its curves (the row the
@@ -79,6 +81,8 @@ json magnetic_spec(const json& r) {
                                  : json(nullptr);
     s["rated_current"] = num_at(r, "rated_current");
     s["dcr"] = num_at(r, "dcr");
+    s["dcr_maximum"] = num_at(r, "dcr_maximum");  // v34 (ABT #2779)
+    s["dcr_typical"] = num_at(r, "dcr_typical");
     s["srf"] = num_at(r, "srf");
     s["temp_min_C"] = raw(r, "temp_min_c");
     s["temp_max_C"] = raw(r, "temp_max_c");
@@ -145,6 +149,7 @@ json load_rows() {
 }  // namespace
 
 namespace isat = kelvin::crossref::isat;
+namespace dcr = kelvin::crossref::dcr;
 
 // ── ABT #4040 ────────────────────────────────────────────────────────────────
 
@@ -255,4 +260,100 @@ TEST_CASE("ABT #4040: an original stating no Isat is weighed by its curve's end,
     CHECK(c.at("direction") == "downgrade");
     CHECK_FALSE(has_note(c, "saturation current, so the substitute's could not be weighed"));
     CHECK_FALSE(has_note(c, "nothing holds it to the original's requirement"));
+}
+
+// ── ABT #2779 ────────────────────────────────────────────────────────────────
+
+TEST_CASE("ABT #2779: a row carries which kinds of DCR its record states",
+          "[w7-isat][abt2779][views]") {
+    const json rows = load_rows();
+    const json& both = rows.at("TFM322512ALVA2R2MTAA");
+    CHECK(both.at("dcr") == 0.077);  // unchanged: the worst case stated
+    CHECK(both.at("dcr_maximum") == 0.077);
+    CHECK(both.at("dcr_typical") == 0.064);
+    const json& typical = rows.at("AEBE003225122R2MA1");
+    CHECK(typical.at("dcr") == 0.075);
+    CHECK(typical.at("dcr_maximum").is_null());
+    CHECK(typical.at("dcr_typical") == 0.075);
+    const json& maximum = rows.at("F1C1-141208-R33M");
+    CHECK(maximum.at("dcr") == 0.028);
+    CHECK(maximum.at("dcr_maximum") == 0.028);
+    CHECK(maximum.at("dcr_typical").is_null());
+    // It survives the shard bytes.
+    auto shard = kelvin::build_magnetic_shard(fixture("w7_isat_magnetic.ndjson"));
+    const auto back = kelvin::deserialize_magnetic_shard(kelvin::serialize_shard(shard));
+    REQUIRE(back.rows.size() == shard.rows.size());
+    for (size_t i = 0; i < back.rows.size(); ++i) {
+        INFO(back.rows[i].mpn);
+        CHECK(kelvin::present(back.rows[i].dcr_typical) ==
+              kelvin::present(shard.rows[i].dcr_typical));
+        if (kelvin::present(shard.rows[i].dcr_typical))
+            CHECK(back.rows[i].dcr_typical == shard.rows[i].dcr_typical);
+        CHECK(back.rows[i].is_production == shard.rows[i].is_production);
+    }
+}
+
+TEST_CASE("ABT #2779: DCR is compared typical with typical when no maximum is shared",
+          "[w7-isat][abt2779][crossref][magnetic]") {
+    const json rows = load_rows();
+    {
+        // Before: warn, 0.077 (maximum) against 0.075 (typical).
+        const json c = rank_pair(rows, "AEBE003225122R2MA1", "TFM322512ALVA2R2MTAA");
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "dcr") == "pass");  // 0.064 against 0.075
+        CHECK_FALSE(has_note(c, "different kinds of value"));
+    }
+    {
+        // Before: pass, 5.0 (typical) against 5.88 (maximum) mOhm.
+        const json c = rank_pair(rows, "LMRNJ10145GL1R0NN", "PA5007.102NLT");
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "dcr") == "warn");  // 5.0 against 4.9
+        // The direction reads the same pair: behind on DCR.
+        CHECK(c.at("direction") != "upgrade");
+        CHECK(c.at("direction") != "equivalent");
+    }
+    {
+        // Before: pass, 1.6 (typical) against 1.6 (maximum) mOhm.
+        const json c = rank_pair(rows, "IHLP5050FDERR68MA1", "AMMA00131364R68MV1");
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "dcr") == "warn");  // 1.6 against 1.4
+    }
+}
+
+TEST_CASE("ABT #2779: maximum with maximum comes first", "[w7-isat][abt2779]") {
+    const json rows = load_rows();
+    const auto p = dcr::like_for_like(magnetic_spec(rows.at("LMRNJ10145GL1R0NN")),
+                                      magnetic_spec(rows.at("IHLP5050FDERR68MA1")));
+    CHECK(p.basis == dcr::Basis::AsStated);
+    CHECK(p.orig == 0.00588);
+    CHECK(p.sub == 0.0016);
+}
+
+// Before: the same pass with no word on the two kinds.
+TEST_CASE("ABT #2779: with no shared kind the comparison stands and a note names both kinds",
+          "[w7-isat][abt2779][crossref][magnetic]") {
+    const json rows = load_rows();
+    const json c = rank_pair(rows, "F1C1-141208-R33M", "BDQQ00141208R33MCA");
+    INFO(c.dump(1));
+    CHECK(verdict_of(c, "dcr") == "pass");  // 0.025 against 0.028, as before
+    CHECK(has_note(c, "the substitute's typical (0.025 ohm) against the original's maximum "
+                      "(0.028 ohm)"));
+    const auto mirror = dcr::like_for_like(magnetic_spec(rows.at("BDQQ00141208R33MCA")),
+                                           magnetic_spec(rows.at("F1C1-141208-R33M")));
+    REQUIRE(mirror.basis == dcr::Basis::Different);
+    CHECK(dcr::different_basis_note(mirror).find(
+              "the substitute's maximum (0.028 ohm) against the original's typical (0.025 ohm)") !=
+          std::string::npos);
+}
+
+// Before: dcr pass (0.299 typical against 0.307 maximum) and no 'also behind' note.
+TEST_CASE("ABT #2779: the 'also behind' note of a rejection reads the same pair",
+          "[w7-isat][abt2779][crossref][magnetic]") {
+    const json rows = load_rows();
+    const json c = rank_pair(rows, "74457218", "CDRH127/LDNP-181MC");
+    INFO(c.dump(1));
+    CHECK(c.at("status") == "no_substitute");  // the substitute states no Isat: unchanged
+    CHECK(verdict_of(c, "dcr") == "warn");
+    CHECK(has_note(c, "also behind the original on what both records state"));
+    CHECK(has_note(c, "(0.299 ohm against 0.256 ohm)"));
 }

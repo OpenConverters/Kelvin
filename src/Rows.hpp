@@ -1144,6 +1144,9 @@ struct MagneticRow : RowBase {
     // MAXIMUM (true) or its nominal / typical (false: the record states no maximum). The loss
     // basis names which one the DCR loss rests on.
     bool dcr_is_maximum = false;
+    // v34 (Alf 2026-12-24, ABT #2779): the record's typical (nominal) DCR, whether or not it also
+    // states a maximum, so the cross-reference can compare typical with typical. NaN = none.
+    double dcr_typical = kNaN();
     // v22 (owner 2026-11-14, price): the record's distributor unit costs as a JSON array of
     // {distributor, unitCost, currency[, moq]}; empty when the record states none.
     std::string price_quotes;

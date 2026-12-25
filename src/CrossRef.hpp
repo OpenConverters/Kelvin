@@ -3509,6 +3509,15 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             if (!rb.note.empty()) notes.push_back(rb.note);
             curve_override["rated_current"] = {rb.outcome, rb.orig_at, rb.sub_at};
         }
+        // DCR on the kind of value both records state (Alf 2026-12-24, ABT #2779, dcr::
+        // like_for_like): the verdict, the direction, the penalties and the 'also behind' note
+        // all read this pair.
+        const auto dc = dcr::like_for_like(original, cand);
+        if (dc.basis == dcr::Basis::Typical)
+            curve_override["dcr"] = {compare_numeric(spec_for("dcr"), dc.orig, dc.sub), dc.orig,
+                                     dc.sub};
+        else if (dc.basis == dcr::Basis::Different)
+            notes.push_back(dcr::different_basis_note(dc));
     }
     auto hz = [](double f) {
         char b[32];

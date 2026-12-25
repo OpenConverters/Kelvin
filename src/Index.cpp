@@ -786,6 +786,7 @@ void row_io(Ar& ar, MagneticRow& r) {
         }
     }
     ar.boolean(r.is_production);
+    ar.dbl(r.dcr_typical);  // v34 (Alf 2026-12-24, ABT #2779)
 }
 
 template <class Ar>
