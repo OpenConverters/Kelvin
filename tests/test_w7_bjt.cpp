@@ -249,3 +249,28 @@ TEST_CASE("ABT #3652: a package power stated by one record only is unverified wi
     const json n = rank_one(r, "BC857S", "BC857S");
     CHECK(verdict_of(n, "package_power_dissipation").empty());
 }
+
+// ── ABT #4029: the bias network orders the list inside one grade ────────────────────────────
+// PDTA123TMB is 2.2 kOhm with R2 open. DDTA123TUA has that network and a lower power rating
+// (penalty 6.5 live), DTA123JET1G a fitted 47 kOhm R2 (6.0): the wrong network was listed first.
+// The last CHECK fails on the old code, which orders the two on the penalty.
+TEST_CASE("ABT #4029: inside one grade a different bias network ranks after a matching one",
+          "[w7-4029][crossref][bjt][order]") {
+    const json r = bjt_rows("w7_4029_bjt_bias_order.ndjson", 3);
+    const json c = rank(r, "PDTA123TMB", {"DTA123JET1G", "DDTA123TUA"});
+    INFO(c.dump(1));
+    const auto by_mpn = [&](const char* mpn) -> const json& {
+        for (const auto& x : c)
+            if (x.at("mpn") == mpn) return x;
+        throw std::runtime_error(std::string("not ranked: ") + mpn);
+    };
+    const json& same = by_mpn("DDTA123TUA");
+    const json& other = by_mpn("DTA123JET1G");
+    // Premise: one grade, the matching network carrying the higher penalty.
+    REQUIRE(verdict_of(same, "bias_r1") == "pass");
+    REQUIRE(verdict_of(same, "bias_r2") == "pass");
+    REQUIRE(verdict_of(other, "bias_r2") == "fail");
+    REQUIRE(same.at("grade") == other.at("grade"));
+    REQUIRE(same.at("penalty").get<double>() > other.at("penalty").get<double>());
+    CHECK(c.at(0).at("mpn") == "DDTA123TUA");
+}

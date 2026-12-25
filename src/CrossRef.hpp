@@ -12110,6 +12110,19 @@ inline PrimaryRatingTier primary_rating_tier(const std::string& category, const 
     return tier;
 }
 
+// A BJT whose bias network is established as not the original's (decision 2026-12-24, ABT #4029):
+// plain against pre-biased (configuration), or a stated R1 / R2 that differs. Decided on the
+// verdicts only; an UNVERIFIED network is not a mismatch.
+inline bool bjt_bias_mismatch(const json& scored) {
+    for (const json& p : scored.at("params")) {
+        const std::string& name = p.at("name").get_ref<const std::string&>();
+        if ((name == "configuration" || name == "bias_r1" || name == "bias_r2") &&
+            p.at("verdict").get_ref<const std::string&>() == FAIL)
+            return true;
+    }
+    return false;
+}
+
 // The place of a grade in the list, best first. An unknown grade is a bug here, never "last".
 inline int grade_rank(const std::string& grade) {
     if (grade == "drop_in") return 0;
@@ -12152,6 +12165,14 @@ inline json cross_reference(const std::string& category, const json& original,
     // each other, each in its penalty order.
     {
         std::vector<PrimaryRatingTier> tier(scored.size());
+        // Ahead of the tiers, a pre-biased BJT's network (decision 2026-12-24, ABT #4029): inside
+        // one grade a part with another R1 / R2 ranks after the parts whose network matches.
+        // PDTA123TMB (2.2 kOhm, R2 open) listed ten parts with a fitted R2 before DDTA123TUA,
+        // the same network at 0.2 W against 0.25 W. Grades, verdicts and penalties are untouched.
+        std::vector<bool> bias_mismatch(scored.size());
+        if (category == "bjt")
+            for (size_t i = 0; i < scored.size(); ++i)
+                bias_mismatch[i] = bjt_bias_mismatch(scored[i]);
         // Inside a tier, the surge figure is a tie-break (owner 2026-12-08, ABT #3090): with
         // the surge waveform unstated the row stays UNVERIFIED (A3/A8) for every candidate,
         // but a varistor that states a LOWER figure than the original's (5 kA against 25 kA)
@@ -12173,6 +12194,8 @@ inline json cross_reference(const std::string& category, const json& original,
             std::vector<size_t> order = at;
             std::stable_sort(order.begin(), order.end(),
                              [&](size_t a, size_t b) {
+                                 if (bias_mismatch[a] != bias_mismatch[b])
+                                     return !bias_mismatch[a];
                                  if (tier[a] != tier[b]) return tier[a] < tier[b];
                                  return !surge_below[a] && surge_below[b];
                              });
