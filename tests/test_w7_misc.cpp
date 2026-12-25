@@ -386,3 +386,37 @@ TEST_CASE("ABT #4147: a substitute that states no land is named as the one that 
     CHECK(has_note(r, "the original's record states no land dimensions"));
     CHECK_FALSE(has_note(r, "the substitute's record states no land"));
 }
+
+// ── ABT #4146: a gain minimum only the original states (decided 2026-12-26) ──────────────────
+// NSVMUN5131T1G's own copy with the minimum removed: nothing else differs, so the old code read
+// 'equivalent'. PDTA123EU, whose record states no minimum, keeps its direction against its copy.
+TEST_CASE("ABT #4146: a substitute stating no hFE minimum makes the direction unknown",
+          "[w7-misc][w7-4146][crossref][bjt][direction]") {
+    const json r = bjt_rows();
+    const json o = bjt_spec(r.at("NSVMUN5131T1G"));
+    json copy = o;
+    copy["mpn"] = "copy";
+    const json same = rank_in("bjt", o, copy);
+    INFO(same.dump(1));
+    CHECK(same.at("direction") == "equivalent");
+
+    json silent = copy;
+    silent["hfe_min"] = nullptr;
+    silent["hfe_ic"] = nullptr;
+    const json c = rank_in("bjt", o, silent);
+    INFO(c.dump(1));
+    CHECK(c.at("direction") == "unknown");
+    CHECK(c.at("grade") == "minor_review");
+
+    const json real = rank_bjt(r, "NSVMUN5131T1G", "PDTA123EU");
+    INFO(real.dump(1));
+    CHECK(real.at("direction") != "upgrade");
+    CHECK(real.at("direction") != "equivalent");
+
+    const json none = bjt_spec(r.at("PDTA123EU"));
+    json none_copy = none;
+    none_copy["mpn"] = "copy";
+    const json n = rank_in("bjt", none, none_copy);
+    INFO(n.dump(1));
+    CHECK(n.at("direction") == "equivalent");
+}

@@ -13643,7 +13643,9 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
     //                                                                    'unknown' (ABT #4146)
     //   BJT hFE(min) the original states and the substitute
     //     does not (decided 2026-12-25, ABT #4145;
-    //     hfe_min_absent)                                     primary    note, cap minor_review
+    //     hfe_min_absent)                                     primary    note, cap minor_review,
+    //                                                                    direction 'unknown'
+    //                                                                    (ABT #4146)
     //   BJT Vce(sat) the original states and the substitute
     //     does not (ABT #4145)                                secondary  note only
     //   TVS polarity unknown on either side (ABT #3738;
@@ -13922,9 +13924,11 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                                             // A Darlington on one record only, or two hFE minimums
                                             // on no common test current (decided 2026-12-25, ABT
                                             // #4146: NJVMJD112T4G -> PHPT610030NK-Q read
-                                            // 'upgrade'). A part against its own copy shares both,
-                                            // so neither flag is set for it.
+                                            // 'upgrade'), or a minimum only the original states
+                                            // (decided 2026-12-26). A part against its own copy
+                                            // shares all three, so no flag is set for it.
                                             bjt_darlington_unverified || hfe_basis_unverified ||
+                                            hfe_min_absent ||
                                             // A fully differential amplifier on one record only
                                             // (ABT #3649): not shown to be the same kind of part.
                                             analog_fda_one_sided ||
