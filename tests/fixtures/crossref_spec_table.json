@@ -247,6 +247,7 @@
       {"key":"output_type","row":"output_type","kind":"truthyOrNull"},
       {"key":"provenance_inferred_only","row":"provenanceInferredOnly","kind":"isTrue"},
       {"key":"provenance_retracted","row":"provenanceRetracted","kind":"isTrue"},
+      {"key":"pull_range","row":"pull_range","kind":"positive"},
       {"key":"resonant_impedance","row":"resonant_impedance","kind":"positive"},
       {"key":"retracted_fields","row":"provenanceRetractedFields","kind":"arrayOrEmpty"},
       {"key":"retraction_reason","row":"provenanceRetractionReason","kind":"orEmpty"},

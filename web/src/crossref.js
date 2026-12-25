@@ -330,6 +330,9 @@ export const XREF = [
       // An oscillator's RMS phase jitter (s), graded lower-is-better by the ranker (ABT #3115).
       // The row carried it since v22 but the spec never passed it. Null when unstated.
       rms_phase_jitter: nz(r.rms_phase_jitter),
+      // v34 (ABT #3652): electrical.pullRange, the +/- fraction a VCXO / VCTCXO / DCXO can be
+      // pulled: a lower one warns; one side only is unverified with a note. null when unstated.
+      pull_range: nz(r.pull_range),
       // Raw, NOT through nz(): a cold limit is negative and 0 degC is a real rating. The
       // ranker's PARAM_SPECS compare both ends (ABT #2033, #2046).
       temp_min_C: r.temp_min_c ?? null, temp_max_C: r.temp_max_c ?? null }),
@@ -347,6 +350,7 @@ export const XREF = [
       { key: 'enable_function', label: 'pin 1', row: 'enable_function', str: true },
       { key: 'stability_ppm', label: 'stab', row: 'frequency_stability', unit: 'ppm', scale: 1e6 },
       { key: 'rms_phase_jitter', label: 'jitter', row: 'rms_phase_jitter', unit: 's' },
+      { key: 'pull_range', label: 'pull', row: 'pull_range', unit: 'ppm', scale: 1e6 },
       { key: 'temp_min_C', label: 'T min', row: 'temp_min_c', unit: '°C' },
       { key: 'temp_max_C', label: 'T max', row: 'temp_max_c', unit: '°C' },
     ],

@@ -874,6 +874,7 @@ void row_io(Ar& ar, TimingRow& r) {
     ar.dbl(r.current_consumption);  // v22 (owner 2026-11-13, S3)
     ar.dbl(r.resonant_impedance);   // v30 (ABT #3426: electrical.resonantImpedance)
     ar.boolean(r.is_production);
+    ar.dbl(r.pull_range);           // v34 (ABT #3652: electrical.pullRange)
 }
 
 template <class Ar>

@@ -528,6 +528,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "esr") return {"electrical.equivalentSeriesResistance"};
         if (name == "rms_phase_jitter") return {"electrical.rmsPhaseJitter"};  // ABT #3115
         if (name == "resonant_impedance") return {"electrical.resonantImpedance"};  // ABT #3426
+        if (name == "pull_range") return {"electrical.pullRange"};  // ABT #3652
         if (name == "supply_min_V" || name == "supply_max_V" || name == "current_consumption")
             return {"electrical.supply"};
         if (name == "technology") return {"electrical.technology"};
@@ -2126,6 +2127,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // the same rule as the accuracy above — note only, grade untouched, 'upgrade' / 'equivalent'
     // -> 'unknown' (XLL736408.000000I came back 'equivalent' for the 125 fs AX7DAF1-408.0000T).
     bool timing_jitter_unweighed = false;
+    // The same rule for the pull range the ORIGINAL states and the substitute's record does not
+    // (ABT #3652).
+    bool timing_pull_unweighed = false;
     // A connector's rated voltage the ORIGINAL states and the substitute's record does not (ABT
     // #2857: Samtec TW-32-09-F-S-235-090, 350 V, took TE 6600330-9, no voltage on record, as
     // 'upgrade' with no word on the voltage). R1: UNVERIFIED with a note naming the original's
@@ -5298,6 +5302,37 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                               "states none — confirm the design's jitter budget from the "
                               "datasheets",
                               *s_j * 1e15);
+                notes.push_back(buf);
+            }
+        }
+        // A controlled oscillator's pull range (ABT #3652): a lower one WARNs (kTimeBase), one
+        // stated by one record only is UNVERIFIED (no cap, no demotion); both name the stated
+        // figures. Not established against the original's, the direction cannot reassure.
+        if (cat == "timeBase" && spec.key == "pull_range" &&
+            (verdict == WARN || verdict == UNVERIFIED)) {
+            const auto o_p = num(original, "pull_range"), s_p = num(cand, "pull_range");
+            char buf[320];
+            if (verdict == WARN && o_p && s_p) {
+                std::snprintf(buf, sizeof buf,
+                              "narrower pull range: the substitute's +/-%g ppm against the "
+                              "original's +/-%g ppm — the control loop reaches less far from the "
+                              "nominal frequency; confirm the pull the design needs",
+                              *s_p * 1e6, *o_p * 1e6);
+                notes.push_back(buf);
+            } else if (o_p && !s_p) {
+                std::snprintf(buf, sizeof buf,
+                              "the original's pull range is +/-%g ppm; the substitute's record "
+                              "states none — whether it can be pulled as far, or at all, is "
+                              "unknown; confirm it from the datasheet",
+                              *o_p * 1e6);
+                notes.push_back(buf);
+                timing_pull_unweighed = true;
+            } else if (s_p && !o_p) {
+                std::snprintf(buf, sizeof buf,
+                              "the substitute's pull range is +/-%g ppm; the original's record "
+                              "states none — confirm the pull the design needs from the "
+                              "original's datasheet",
+                              *s_p * 1e6);
                 notes.push_back(buf);
             }
         }
@@ -11968,6 +12003,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     out["direction"] = (cand_retracted || ((direction_blind || field_retraction_blind || orig_retracted_blind || isat_basis_blind || surge_blind ||
                                             current_basis_blind || !magnetic_unweighed.empty() ||
                                             magnetic_rated_absent || timing_accuracy_unweighed || timing_jitter_unweighed ||
+                                            timing_pull_unweighed ||
                                             connector_voltage_unweighed ||
                                             timing_impedance_unweighed ||
                                             crystal_cl_unverified || capacitor_life_unweighed ||

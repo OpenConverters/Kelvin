@@ -1339,6 +1339,12 @@ struct TimingRow : RowBase {
     // since it was ported, but no row filled it, so it never ran (owner 2026-11-13, S3). NaN
     // when unstated; a stated 0 is left unset like the supply voltages (set_if_pos).
     double current_consumption = kNaN();
+    // v34 (ABT #3652): electrical.pullRange — how far a voltage- or digitally-controlled oscillator
+    // can be pulled off its nominal frequency (TDAS: the absolute pull range, stored as the +/-
+    // half-band magnitude, a dimensionless fraction, 1 ppm = 1e-6). Stated by 1,067 oscillator
+    // records (TAS 179d9a8). Not carried, a VCXO came back for one with a wider pull with
+    // nothing said. NaN when unstated.
+    double pull_range = kNaN();
     // v30 (ABT #3426): electrical.resonantImpedance, ohm — a ceramic resonator's maximum resonant
     // impedance, its ESR-equivalent (TDAS). Stated by 682 of the 700 ceramic-resonator records
     // (2026-12-13) and by no other technology; none of them states equivalentSeriesResistance.

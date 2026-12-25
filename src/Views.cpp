@@ -3673,6 +3673,8 @@ std::optional<TimingRow> extract_timing(const json& env) {
         set_if_pos(r.rms_phase_jitter, get_num(*elec, "rmsPhaseJitter"));
         // A ceramic resonator's maximum resonant impedance, ohm (ABT #3426); NaN when unstated.
         set_if_pos(r.resonant_impedance, get_num(*elec, "resonantImpedance"));
+        // A controlled oscillator's absolute pull range, +/- fraction (ABT #3652); NaN when unstated.
+        set_if_pos(r.pull_range, get_num(*elec, "pullRange"));
         // v22: the programmable span. Both ends or neither (the schema requires both); a
         // range whose minimum exceeds its maximum states no span and is left unset.
         if (const json* fr = obj_get(*elec, "frequencyRange")) {
