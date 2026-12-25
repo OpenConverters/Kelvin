@@ -2568,9 +2568,15 @@ std::optional<BjtRow> extract_bjt(const json& env) {
     r.vceo_rated = *vceo;
     r.ic_continuous = *ic;
     // dcCurrentGain: {minimum,maximum} or scalar -> the guaranteed MINIMUM gain.
-    // Unstated stays NaN (owner 2026-11-15): unknown, never 0.
-    if (auto h = resolve_field(*elec, "dcCurrentGain", PEAS::DimensionalValues::MINIMUM); pos(h))
-        r.hfe_min = *h;
+    // Unstated stays NaN (owner 2026-11-15): unknown, never 0. An object that states no minimum
+    // has none: the resolver would hand back its nominal or its maximum, and the cross-reference
+    // draws proofs from this bound (ABT #4028). No record is stored so today (TAS 179d9a8: all
+    // 4,971 stated gains carry a minimum).
+    if (const json* g = obj_get(*elec, "dcCurrentGain");
+        g && (!g->is_object() || obj_get(*g, "minimum")))
+        if (auto h = resolve_field(*elec, "dcCurrentGain", PEAS::DimensionalValues::MINIMUM);
+            pos(h))
+            r.hfe_min = *h;
     // The stated MAXIMUM gain (v27, ABT #3187): read only when dcCurrentGain is an object that
     // states a maximum, so the resolver cannot hand back a nominal or a minimum as one.
     if (const json* g = obj_get(*elec, "dcCurrentGain"); g && g->is_object() &&

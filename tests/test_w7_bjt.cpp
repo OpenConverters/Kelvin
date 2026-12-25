@@ -274,3 +274,91 @@ TEST_CASE("ABT #4029: inside one grade a different bias network ranks after a ma
     REQUIRE(same.at("penalty").get<double>() > other.at("penalty").get<double>());
     CHECK(c.at(0).at("mpn") == "DDTA123TUA");
 }
+
+// ── ABT #4028: a verdict the stated points already prove ────────────────────────────────────
+namespace {
+const char* const k4028 = "w7_4028_bjt_proven.ndjson";
+}
+
+// BC556ABU is hFE 110-220, ZXTP722MA hFE >= 300 with no maximum on record, neither at a stated
+// current. The old code left hfe_max unverified and asked for the gain group.
+TEST_CASE("ABT #4028: a minimum hFE above the original's maximum is another gain group",
+          "[w7-4028][crossref][bjt][hfe]") {
+    const json r = bjt_rows(k4028, 4);
+    REQUIRE(r.at("BC556ABU").at("hfe_max") == 220.0);
+    REQUIRE(r.at("ZXTP722MA").at("hfe_min") == 300.0);
+    REQUIRE(r.at("ZXTP722MA").at("hfe_max").is_null());
+    const json o = bjt_spec(r.at("BC556ABU"));
+    const auto against = [&](const json& s) {
+        return kelvin::crossref::cross_reference("bjt", o, json::array({s}))
+            .at("candidates").at(0);
+    };
+    // The real pair first, then the original's own copy with only the substitute's gain.
+    const json real = against(bjt_spec(r.at("ZXTP722MA")));
+    INFO(real.dump(1));
+    CHECK(verdict_of(real, "hfe_max") == "warn");
+    json s = o;
+    s["mpn"] = "ZXTP722MA gain";
+    s["hfe_min"] = r.at("ZXTP722MA").at("hfe_min");
+    s["hfe_max"] = nullptr;
+    const json c = against(s);
+    INFO(c.dump(1));
+    CHECK(verdict_of(c, "hfe_max") == "warn");
+    CHECK(verdict_of(c, "hfe_min") == "pass");
+    CHECK(has_note(c, "higher DC current gain group: hFE >= 300 against the original's 110-220"));
+    CHECK(c.at("direction") != "upgrade");
+    CHECK(c.at("direction") != "equivalent");
+
+    // Not proven: a minimum inside the original's range, or no common test current.
+    json inside = s;
+    inside["hfe_min"] = 220.0;
+    CHECK(verdict_of(against(inside), "hfe_max") == "unverified");
+    json other_ic = s;
+    other_ic["hfe_ic"] = 0.002;
+    CHECK(verdict_of(against(other_ic), "hfe_max") == "unverified");
+}
+
+// Vce(sat) rises with the collector current: 1.5 V already at 0.1 A against 0.28 V at 1 A. A note
+// only; the old code said no more than "not on a common basis".
+TEST_CASE("ABT #4028: two Vce(sat) points that already order the parts are noted, not graded",
+          "[w7-4028][crossref][bjt][vce_sat]") {
+    const json r = bjt_rows(k4028, 4);
+    const json a = bjt_spec(r.at("DSS4160T"));
+    json worse = a, better = a;
+    worse["mpn"] = "MMBTA28 point";
+    worse["vce_sat"] = r.at("MMBTA28").at("vce_sat");
+    worse["vce_sat_ic"] = r.at("MMBTA28").at("vce_sat_ic");
+    better["mpn"] = "better point";
+    better["vce_sat_ic"] = 2.0;
+    json open = worse;
+    open["mpn"] = "undecided point";
+    open["vce_sat"] = 0.1;
+    const auto against = [&](const json& s) {
+        return kelvin::crossref::cross_reference("bjt", a, json::array({s}))
+            .at("candidates").at(0);
+    };
+    const json w = against(worse), b = against(better), u = against(open);
+    INFO(w.dump(1) << b.dump(1) << u.dump(1));
+    for (const json* c : {&w, &b, &u}) CHECK(verdict_of(*c, "vce_sat") == "unverified");
+    CHECK(has_note(w, "already no lower at a lower collector current (1.5 V at 0.1 A against "
+                      "0.28 V at 1 A)"));
+    CHECK(has_note(b, "already no higher at a higher collector current"));
+    CHECK_FALSE(has_note(u, "Vce(sat) is already"));
+}
+
+// A gain that states only a maximum has no guaranteed minimum; the resolver's fallback handed the
+// maximum back as one. No catalogue record is stored so, hence the edited copy.
+TEST_CASE("ABT #4028: a gain without a stated minimum gives no minimum hFE",
+          "[w7-4028][bjt]") {
+    std::ifstream in(fixture(k4028));
+    std::string line;
+    REQUIRE(std::getline(in, line));  // BC556ABU, hFE 110-220
+    json env = json::parse(line);
+    REQUIRE(kelvin::extract_bjt(env)->hfe_min == 110.0);
+    env["semiconductor"]["bjt"]["manufacturerInfo"]["datasheetInfo"]["electrical"]
+       ["dcCurrentGain"].erase("minimum");
+    const auto row = kelvin::extract_bjt(env);
+    REQUIRE(row);
+    CHECK_FALSE(kelvin::present(row->hfe_min));
+    CHECK(row->hfe_max == 220.0);
+}

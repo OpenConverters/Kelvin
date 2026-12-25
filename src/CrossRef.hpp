@@ -4081,6 +4081,23 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                           "original's current from its datasheet",
                           *ov, si_o, *sv, si_s);
             notes.push_back(buf);
+            // A BJT: say so when the two points already order the parts, as Vce(sat) only rises
+            // with the current: MMBTA28, 1.5 V at 0.1 A, against DSS4160T, 0.28 V at 1 A. A note
+            // only, the row stays UNVERIFIED (decision 2026-12-24, ABT #4028): each figure is
+            // stated at its own base current, which no record gives.
+            if (cat == "bjt" && oi && si) {
+                const bool behind = *si < *oi && *sv >= *ov, ahead = *si > *oi && *sv <= *ov;
+                if (behind || ahead) {
+                    std::snprintf(buf, sizeof buf,
+                                  "the substitute's Vce(sat) is already %s at a %s collector "
+                                  "current (%g V at %g A against %g V at %g A): expect it %s at "
+                                  "the original's current, unless the two base currents, which "
+                                  "the records do not state, say otherwise",
+                                  behind ? "no lower" : "no higher", behind ? "lower" : "higher",
+                                  *sv, *si, *ov, *oi, behind ? "higher" : "lower");
+                    notes.push_back(buf);
+                }
+            }
         }
     }
 
@@ -4103,6 +4120,13 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // 0.1 A and 2000 at 1 mA).
     bool hfe_basis_unverified = false;
     HfeGap hfe_gap = HfeGap::None;
+    // The substitute's MINIMUM gain is above the original's MAXIMUM, on a common basis, with no
+    // maximum on the substitute's record (decision 2026-12-24, ABT #4028: BC556ABU, hFE 110-220,
+    // took ZXTP722MA, hFE >= 300, as unverified). Its maximum is at least its minimum, so the
+    // hfe_max row is proven higher: the WARN two stated maximums get. The other proven direction,
+    // a substitute maximum below the original's minimum, needs nothing here: a record that states
+    // a gain states its minimum, which is lower still, and the hfe_min row grades it.
+    bool hfe_max_proven_higher = false;
     if (cat == "bjt") {
         const auto ov = num(original, "hfe_min"), sv = num(cand, "hfe_min");
         const auto oi = num(original, "hfe_ic"), si = num(cand, "hfe_ic");
@@ -4130,6 +4154,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             else if (!same_basis && *sv < *ov / kHfeGapRatio)
                 hfe_gap = HfeGap::FarBelow;  // a common basis already FAILs it (the table band)
         }
+        const auto o_max = num(original, "hfe_max");
+        hfe_max_proven_higher =
+            same_basis && sv && o_max && !num(cand, "hfe_max") && *sv > *o_max;
         if (hfe_gap != HfeGap::None) {
             const bool above = hfe_gap == HfeGap::FarAbove;
             char buf[320];
@@ -4543,6 +4570,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             : vz_grade_same       ? ParamOutcome(PASS)
             : ripple_blind        ? ParamOutcome(UNVERIFIED)
             : hfe_gap_row         ? ParamOutcome(hfe_gap == HfeGap::FarAbove ? WARN : FAIL)
+            : hfe_max_proven_higher && spec.key == "hfe_max" ? ParamOutcome(WARN)  // #4028
             : coss_blind          ? ParamOutcome(UNVERIFIED)
             : work_v_basis        ? compare_numeric(spec, work_v.orig, work_v.subst)
             : !power_at_t         ? compare_param(spec, original, cand)
@@ -7162,6 +7190,15 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                               "higher maximum DC current gain: hFE %s against the original's %s "
                               "(a different gain group)",
                               range(s_l, *s_h).c_str(), range(o_l, *o_h).c_str());
+                notes.push_back(std::string(hb) +
+                                " — check any circuit that relies on the gain's upper bound "
+                                "(bias point, base-current limiting, gain-set stages)");
+            } else if (hv == WARN && o_h && s_l) {  // hfe_max_proven_higher (ABT #4028)
+                std::snprintf(hb, sizeof hb,
+                              "higher DC current gain group: hFE >= %g against the original's %s; "
+                              "the substitute's record states no maximum, but its minimum is "
+                              "already above the original's maximum",
+                              *s_l, range(o_l, *o_h).c_str());
                 notes.push_back(std::string(hb) +
                                 " — check any circuit that relies on the gain's upper bound "
                                 "(bias point, base-current limiting, gain-set stages)");
