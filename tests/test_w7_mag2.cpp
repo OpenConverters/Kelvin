@@ -4,6 +4,7 @@
 // saturation current: at most major_review.
 // #4134: two common-mode chokes stating different winding counts: rejected.
 // #4138: two cable cores of different mounting forms: warn, at most minor_review.
+// #2779: typical DCRs compared beside a listed maximum: a note with the two typicals.
 //
 // Every record in fixtures/w7_mag2_magnetic.ndjson is copied verbatim from TAS (origin/main
 // 179d9a8) data/magnetics.ndjson, extracted into a shard, browsed with its curves (the row the
@@ -375,4 +376,32 @@ TEST_CASE("ABT #4138: a mounting form on one side only is a note, no cap",
     CHECK(c.at("grade") == "drop_in");  // unchanged
     CHECK(verdict_of(c, "mounting_form").empty());
     CHECK(has_note(c, "the substitute is a snap-on core; the original's record states none"));
+}
+
+// ── ABT #2779 ────────────────────────────────────────────────────────────────
+
+// Before: dcr passed (0.064 against 0.075, both typical) with no word, beside a listed 0.077.
+TEST_CASE("ABT #2779: typical DCRs compared beside a listed maximum get a note with both",
+          "[w7-mag2][abt2779][crossref][magnetic]") {
+    const json rows = load_rows();
+    const json o = magnetic_spec(rows.at("AEBE003225122R2MA1"));
+    const json s = magnetic_spec(rows.at("TFM322512ALVA2R2MTAA"));
+    REQUIRE(s.at("dcr") == 0.077);
+    const std::string note = "the substitute's 0.064 ohm against the original's 0.075 ohm";
+    const json c = rank_specs(o, s);
+    INFO(c.dump(1));
+    CHECK(verdict_of(c, "dcr") == "pass");
+    CHECK(has_note(c, note));
+
+    // Typical figures on both sides and no maximum anywhere: the listed ones were compared.
+    json only_typical = s;
+    only_typical["dcr"] = 0.064;
+    only_typical["dcr_maximum"] = nullptr;
+    const json plain = rank_specs(o, only_typical);
+    INFO(plain.dump(1));
+    CHECK_FALSE(has_note(plain, "DCR compared on the typical values"));
+    // The note is all that differs.
+    CHECK(c.at("grade") == plain.at("grade"));
+    CHECK(c.at("penalty") == plain.at("penalty"));
+    CHECK(c.at("direction") == plain.at("direction"));
 }

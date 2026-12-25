@@ -1088,7 +1088,9 @@ inline bool isat_below_original_rating(const nlohmann::json& orig, const nlohman
 // typical with no word: AEBE003225122R2MA1 (typical 75 mOhm) warned against
 // TFM322512ALVA2R2MTAA (typical 64, maximum 77). The pair is read on the kind both records
 // state: maximum with maximum, else typical with typical. With no shared kind the figures are
-// compared as before and a note names the two kinds.
+// compared as before and a note names the two kinds. When the typicals are compared and one
+// record also states a maximum, `dcr` (what a table shows) is not the figure compared, so a note
+// gives the two typicals (Alf 2026-12-25; the grade is unchanged).
 namespace dcr {
 enum class Basis {
     AsStated,   // both maxima, or a spec that does not say its kinds: the `dcr` figures as given
@@ -1099,9 +1101,10 @@ struct Pair {
     Basis basis = Basis::AsStated;
     std::optional<double> orig, sub;
     bool orig_is_maximum = false;  // Different only; the other side is then the typical one
+    bool shown_is_maximum = false;  // Typical only: a record's `dcr` is its maximum, not compared
 };
 inline Pair like_for_like(const nlohmann::json& orig, const nlohmann::json& sub) {
-    Pair out{Basis::AsStated, detail::jnum(orig, "dcr"), detail::jnum(sub, "dcr"), false};
+    Pair out{Basis::AsStated, detail::jnum(orig, "dcr"), detail::jnum(sub, "dcr"), false, false};
     if (!out.orig || !out.sub) return out;
     const auto o_max = detail::jnum(orig, "dcr_maximum"), s_max = detail::jnum(sub, "dcr_maximum");
     if (o_max && s_max) return out;
@@ -1110,11 +1113,21 @@ inline Pair like_for_like(const nlohmann::json& orig, const nlohmann::json& sub)
         out.basis = Basis::Typical;
         out.orig = o_typ;
         out.sub = s_typ;
+        out.shown_is_maximum = o_max.has_value() || s_max.has_value();
     } else if ((o_max && s_typ) || (o_typ && s_max)) {
         out.basis = Basis::Different;
         out.orig_is_maximum = o_max.has_value();
     }
     return out;
+}
+inline std::string typical_basis_note(const Pair& p) {
+    char buf[256];
+    std::snprintf(buf, sizeof buf,
+                  "DCR compared on the typical values, the only kind both records state: the "
+                  "substitute's %g ohm against the original's %g ohm (a listed DCR is the maximum "
+                  "where the record states one)",
+                  *p.sub, *p.orig);
+    return buf;
 }
 inline std::string different_basis_note(const Pair& p) {
     char buf[320];

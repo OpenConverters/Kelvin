@@ -3964,10 +3964,11 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
         // like_for_like): the verdict, the direction, the penalties and the 'also behind' note
         // all read this pair.
         const auto dc = dcr::like_for_like(original, cand);
-        if (dc.basis == dcr::Basis::Typical)
+        if (dc.basis == dcr::Basis::Typical) {
             curve_override["dcr"] = {compare_numeric(spec_for("dcr"), dc.orig, dc.sub), dc.orig,
                                      dc.sub};
-        else if (dc.basis == dcr::Basis::Different)
+            if (dc.shown_is_maximum) notes.push_back(dcr::typical_basis_note(dc));
+        } else if (dc.basis == dcr::Basis::Different)
             notes.push_back(dcr::different_basis_note(dc));
     }
     auto hz = [](double f) {
