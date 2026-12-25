@@ -247,13 +247,16 @@ inline const FieldTable<IgbtRow>& fields<IgbtRow>() {
          {"gate_voltage_max", &IgbtRow::gate_voltage_max},  // ABT #4011
          {"qg", &IgbtRow::qg},                              // ABT #4011
          {"eon", &IgbtRow::eon},                            // ABT #4011
+         {"isolation_voltage", &IgbtRow::isolation_voltage},  // ABT #3245
          {"body_length", &IgbtRow::length_m},
          {"body_width", &IgbtRow::width_m},
          {"body_height", &IgbtRow::height_m}},
         {{"technology", &IgbtRow::technology}},
         {{"is_production", &IgbtRow::is_production},
          {"anti_parallel_diode", &IgbtRow::anti_parallel_diode},              // R7 (ABT #3089)
-         {"anti_parallel_diode_stated", &IgbtRow::anti_parallel_diode_stated}},
+         {"anti_parallel_diode_stated", &IgbtRow::anti_parallel_diode_stated},
+         {"isolated_package", &IgbtRow::isolated_package},                    // ABT #3245
+         {"isolated_package_stated", &IgbtRow::isolated_package_stated}},
         {}};
     return t;
 }

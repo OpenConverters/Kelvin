@@ -877,6 +877,13 @@ struct IgbtRow : RowBase {
     double gate_voltage_max = kNaN();
     double qg = kNaN();
     double eon = kNaN();
+    // Next format after v33 (ABT #3245): SAS part.isolatedPackage, a mounting tab / backside
+    // isolated from the collector. `isolated_package_stated` is false when the record states
+    // neither: unknown, never "not isolated", and never read from the case name.
+    bool isolated_package = false;
+    bool isolated_package_stated = false;
+    // V RMS for 1 minute (part.isolationVoltage), tab to terminals. NaN when unstated.
+    double isolation_voltage = kNaN();
     bool no_thermal() const { return !present(tj_max); }
 };
 

@@ -67,6 +67,10 @@ json igbt_spec(const json& r) {
     s["anti_parallel_diode"] = r.value("anti_parallel_diode_stated", false)
                                    ? json(r.at("anti_parallel_diode").get<bool>())
                                    : json(nullptr);
+    s["isolated_package"] = r.value("isolated_package_stated", false)  // ABT #3245
+                                ? json(r.at("isolated_package").get<bool>())
+                                : json(nullptr);
+    s["isolation_voltage"] = num_at(r, "isolation_voltage");  // ABT #3245
     s["ic_points_tc"] = raw(r, "ic_points_tc");
     s["ic_points_a"] = raw(r, "ic_points_a");
     s["tj_max"] = raw(r, "tj_max");
@@ -169,5 +173,66 @@ TEST_CASE("ABT #4011: an IGBT's gate voltage rating, gate charge and turn-on ene
         for (const char* k : {"gate_voltage_max", "qg", "eon"})
             CHECK(verdict_of(c, k).empty());
         CHECK_FALSE(has_note(c, "gate charge"));
+    }
+}
+
+// ABT #3245 (Qarlos r40-r50). Isolated i4-PAK / ISOPLUS247 originals took TO-247 parts with only a
+// land-pattern note: the flag was never extracted, so on the old code the row is missing. No
+// record states isolatedPackage false yet; those copies add ONLY that field.
+TEST_CASE("ABT #3245: an IGBT's isolated mounting tab is compared",
+          "[w7][abt-3245][crossref][igbt]") {
+    const char* file = "w7_3245_igbt_isolated.ndjson";
+    {  // The two reported pairs, verbatim: the original states it, the substitute does not.
+        const json rs = rows(file, 7);
+        REQUIRE(rs.at("IXYF30N170CV1").at("isolated_package") == true);
+        REQUIRE(rs.at("IXYF30N170CV1").at("isolation_voltage") == 2500.0);
+        REQUIRE(rs.at("IXYH10N170CV1").at("isolated_package_stated") == false);
+        for (const auto& [o, s] : {std::pair{"IXYF30N170CV1", "IXYH10N170CV1"},
+                                   std::pair{"IXXR100N60B3H1", "IXXH60N65B4"}}) {
+            const json c = rank(rs, o, s);
+            INFO(c.dump(1));
+            CHECK(verdict_of(c, "isolated_package") == "unverified");
+            CHECK(verdict_of(c, "isolation_voltage").empty());
+            CHECK(has_note(c, "isolated from the collector (2500 Vrms); the substitute's record "
+                              "does not say"));
+            CHECK(c.at("status") != "recommended");
+            CHECK(c.at("grade") != "drop_in");
+            CHECK(c.at("direction") != "upgrade");
+            CHECK(c.at("direction") != "equivalent");
+        }
+        // The other way round: the substitute's flag alone is unverified too.
+        const json back = rank(rs, "IXXH60N65B4", "IXXR100N60B3H1");
+        INFO(back.dump(1));
+        CHECK(verdict_of(back, "isolated_package") == "unverified");
+        CHECK(has_note(back, "the original's record does not say"));
+        // Neither states it: no row, no note.
+        const json none = rank(rs, "IXXH60N65B4", "IXYH10N170CV1");
+        INFO(none.dump(1));
+        CHECK(verdict_of(none, "isolated_package").empty());
+        CHECK_FALSE(has_note(none, "mounting tab"));
+        // Both isolated, 4000 V -> 3000 V: WARN and a note; the other way round passes.
+        const json low = rank(rs, "IXGF20N300", "IXBF32N300");
+        INFO(low.dump(1));
+        CHECK(verdict_of(low, "isolated_package") == "pass");
+        CHECK(verdict_of(low, "isolation_voltage") == "warn");
+        CHECK(has_note(low, "3000 Vrms against the original's 4000 Vrms"));
+        CHECK(verdict_of(rank(rs, "IXBF32N300", "IXGF20N300"), "isolation_voltage") == "pass");
+        // Both isolated, the voltage on one record only: unverified with a note.
+        const json one = rank(rs, "IKA15N60T", "IXXR100N60B3H1");
+        INFO(one.dump(1));
+        CHECK(verdict_of(one, "isolated_package") == "pass");
+        CHECK(verdict_of(one, "isolation_voltage") == "unverified");
+        CHECK(has_note(one, "stated by the substitute only (2500 Vrms)"));
+    }
+    {  // The substitute states it is NOT isolated: FAIL, at best major_review.
+        const json rs = rows(file, 7, {{"IXYH10N170CV1", {{"part", {{"isolatedPackage", false}}}}}});
+        const json c = rank(rs, "IXYF30N170CV1", "IXYH10N170CV1");
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "isolated_package") == "fail");
+        CHECK(has_note(c, "the heatsink would sit at the collector potential"));
+        CHECK(c.at("grade") != "drop_in");
+        CHECK(c.at("grade") != "minor_review");
+        // A non-isolated original asks for nothing: an isolated substitute passes.
+        CHECK(verdict_of(rank(rs, "IXYH10N170CV1", "IXYF30N170CV1"), "isolated_package") == "pass");
     }
 }

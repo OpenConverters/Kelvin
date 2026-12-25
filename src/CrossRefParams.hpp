@@ -1674,6 +1674,8 @@ inline std::string param_label(const std::string& key) {
         {"short_circuit_time", "short-circuit withstand time"},
         {"gate_voltage_max", "maximum gate-emitter voltage"},  // ABT #4011
         {"eon", "turn-on energy Eon"},                         // ABT #4011
+        {"isolated_package", "isolated mounting tab"},         // ABT #3245
+        {"isolation_voltage", "tab isolation voltage"},        // ABT #3245
         {"hfe_min", "minimum DC current gain (hFE)"},
         {"transition_frequency", "transition frequency (fT)"},
         {"vcbo", "collector-base voltage rating (Vcbo)"},

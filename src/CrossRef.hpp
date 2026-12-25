@@ -433,6 +433,8 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "qg") return {"electrical.totalGateCharge"};                      // ABT #4011
         if (name == "eon") return {"electrical.turnOnEnergy"};                        // ABT #4011
         if (name == "anti_parallel_diode") return {"part.antiParallelDiode"};  // R7 (ABT #3089)
+        if (name == "isolated_package") return {"part.isolatedPackage"};    // ABT #3245
+        if (name == "isolation_voltage") return {"part.isolationVoltage"};  // ABT #3245
         if (name == "process") return {"part.technology"};
         return {};
     }
@@ -3033,6 +3035,84 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                : "the substitute " + has(*sd) +
                                      "; the original's record does not say whether it has "
                                      "one — confirm both from the datasheets before this swap");
+        }
+    }
+    // An IGBT's isolated mounting tab / backside (SAS part.isolatedPackage and part
+    // .isolationVoltage; ABT #3245: IXYF30N170CV1, an isolated i4-PAK, took the TO-247
+    // IXYH10N170CV1 with no word on isolation; rule R1, 2026-12-08, on the insulation-class
+    // pattern of ABT #4064). Decided on the stated flag only, never on the case name:
+    //   * the original is isolated, the substitute states it is not: FAIL (demoted, fail
+    //     penalty, major_review through the verdict) — the tab carries the collector potential;
+    //   * stated by one record only, either value: UNVERIFIED with a note, demoted, capped at
+    //     minor_review, the direction 'unknown' if it read 'upgrade' / 'equivalent';
+    //   * both isolated, or the original not isolated: PASS. Both isolated also compares the
+    //     isolation voltage: lower WARNs, one side only is UNVERIFIED (no cap), each with a note;
+    //   * stated by neither: no row.
+    bool igbt_isolation_one_sided = false;
+    if (cat == "igbt") {
+        auto iso = [](const json& j) -> std::optional<bool> {
+            auto it = j.find("isolated_package");
+            if (it == j.end() || it->is_null()) return std::nullopt;
+            if (!it->is_boolean())
+                throw std::invalid_argument("cross_reference: '" + str(j, "mpn") +
+                                            "' isolated_package is not a boolean or null");
+            return it->get<bool>();
+        };
+        const auto oi = iso(original), si = iso(cand);
+        const auto ov = num(original, "isolation_voltage"), sv = num(cand, "isolation_voltage");
+        auto volts = [](double v) {
+            char b[48];
+            std::snprintf(b, sizeof b, "%g Vrms", v);
+            return std::string(b);
+        };
+        auto tab = [](bool i) {
+            return std::string(i ? "has a mounting tab / backside isolated from the collector"
+                                 : "has a mounting tab / backside connected to the collector");
+        };
+        if (oi && si) {
+            if (*oi && !*si) {
+                params.push_back({{"name", "isolated_package"}, {"verdict", FAIL}});
+                demote();
+                penalty += opt.gate_weight * kVerdictFailPenalty;
+                notes.push_back("the original " + tab(true) +
+                                (ov ? " (" + volts(*ov) + ")" : std::string()) +
+                                "; the substitute " + tab(false) +
+                                " — the heatsink would sit at the collector potential; not a "
+                                "drop-in without an insulating pad rated for it");
+            } else {
+                params.push_back({{"name", "isolated_package"}, {"verdict", PASS}});
+            }
+            if (*oi && *si && (ov || sv)) {
+                if (ov && sv) {
+                    const bool lower = *sv < *ov && !same_stated_value(*sv, *ov);
+                    params.push_back(
+                        {{"name", "isolation_voltage"}, {"verdict", lower ? WARN : PASS}});
+                    if (lower) {
+                        demote();
+                        penalty += opt.gate_weight * kVerdictWarnPenalty;
+                        notes.push_back("lower isolation voltage of the mounting tab: " +
+                                        volts(*sv) + " against the original's " + volts(*ov) +
+                                        " — check it against the insulation the design needs");
+                    }
+                } else {
+                    params.push_back({{"name", "isolation_voltage"}, {"verdict", UNVERIFIED}});
+                    notes.push_back(std::string("isolation voltage of the mounting tab stated by ") +
+                                    (ov ? "the original only (" : "the substitute only (") +
+                                    volts(ov ? *ov : *sv) + ") — confirm it from the datasheet");
+                }
+            }
+        } else if (oi || si) {
+            params.push_back({{"name", "isolated_package"}, {"verdict", UNVERIFIED}});
+            demote();
+            igbt_isolation_one_sided = true;
+            const auto v = oi ? ov : sv;
+            const bool isolated = oi ? *oi : *si;
+            notes.push_back(std::string(oi ? "the original " : "the substitute ") +
+                            tab(isolated) +
+                            (isolated && v ? " (" + volts(*v) + ")" : std::string()) + "; the " +
+                            (oi ? "substitute's" : "original's") +
+                            " record does not say whether its is isolated — confirm from the "
+                            "datasheet before mounting it on a shared or grounded heatsink");
         }
     }
     // Si / SiC / GaN differ in gate-drive requirements — a driver redesign, not
@@ -11845,6 +11925,10 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     //     (isolation_class_one_sided)                         primary    note, demoted, cap
     //                                                                    minor_review, direction
     //                                                                    'unknown'
+    //   IGBT isolated tab stated by one record only
+    //     (ABT #3245; igbt_isolation_one_sided)               primary    note, demoted, cap
+    //                                                                    minor_review, direction
+    //                                                                    'unknown'
     // Identity rows of a connector, the land, and the ratings in the owner's list are
     // primary; every other axis is secondary.
     // * primary, but never had a one-sided cap: "primary axes keep their caps" keeps what
@@ -11881,7 +11965,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                     // Application stated by one record only (ABT #3649).
                                     magnetic_application_one_sided ||
                                     // Insulation class stated by one record only (ABT #4064).
-                                    isolation_class_one_sided;
+                                    isolation_class_one_sided ||
+                                    // An IGBT's isolated tab on one record only (ABT #3245).
+                                    igbt_isolation_one_sided;
     out["grade"] = grade_for(status, tier, any_warn, any_fail, primary_unverified,
                              missing_required_data || connector_identity_gaps_major ||
                                  timebase_tech_major || bead_impedance_far ||
@@ -11960,6 +12046,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                             // An insulation class stated by one record only
                                             // (ABT #4064): not shown to be level or ahead.
                                             isolation_class_one_sided ||
+                                            // An IGBT's isolated tab stated by one record only
+                                            // (ABT #3245).
+                                            igbt_isolation_one_sided ||
                                             // A supply range on one record only (ABT #3347): a
                                             // part that may not run on the rail is not shown to
                                             // be level or ahead (HMC674LC3C for TL391B-Q1).

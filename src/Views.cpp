@@ -2503,6 +2503,15 @@ std::optional<IgbtRow> extract_igbt(const json& env) {
         r.anti_parallel_diode = d->get<bool>();
         r.anti_parallel_diode_stated = true;
     }
+    // Isolated mounting tab / backside as stated (ABT #3245); an absent flag stays "not stated".
+    if (const json* i = obj_get(*refs->part, "isolatedPackage")) {
+        if (!i->is_boolean())
+            throw std::invalid_argument(*mpn + ": igbt part.isolatedPackage is not a boolean");
+        r.isolated_package = i->get<bool>();
+        r.isolated_package_stated = true;
+    }
+    if (auto viso = get_num(*refs->part, "isolationVoltage"); pos(viso))
+        r.isolation_voltage = *viso;
     r.technology = get_str(*refs->part, "technology").value_or("");
     auto st = get_str(*refs->mi, "status");
     r.is_production = st && *st == "production";

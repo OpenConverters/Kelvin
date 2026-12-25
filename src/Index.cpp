@@ -689,6 +689,9 @@ void row_io(Ar& ar, IgbtRow& r) {
     ar.dbl(r.gate_voltage_max);  // next format after v33 (ABT #4011)
     ar.dbl(r.qg);                // next format after v33 (ABT #4011)
     ar.dbl(r.eon);               // next format after v33 (ABT #4011)
+    ar.boolean(r.isolated_package);         // next format after v33 (ABT #3245)
+    ar.boolean(r.isolated_package_stated);  // next format after v33 (ABT #3245)
+    ar.dbl(r.isolation_voltage);            // next format after v33 (ABT #3245)
 }
 
 template <class Ar>

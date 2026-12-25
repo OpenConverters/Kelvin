@@ -368,6 +368,8 @@
       {"key":"ic_points_a","row":"ic_points_a","kind":"orNull"},
       {"key":"ic_points_tc","row":"ic_points_tc","kind":"orNull"},
       {"key":"is_production","row":"is_production","kind":"verbatim"},
+      {"key":"isolated_package","row":"isolated_package","gate":"isolated_package_stated","kind":"gatedIsTrue"},
+      {"key":"isolation_voltage","row":"isolation_voltage","kind":"positive"},
       {"key":"lead_pitch_m","row":"leadPitchM","kind":"positive"},
       {"key":"length_m","row":"lengthM","kind":"positive"},
       {"key":"lifecycle_status","row":"lifecycleStatus","kind":"verbatim"},
