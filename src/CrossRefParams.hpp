@@ -1813,6 +1813,7 @@ inline std::string param_label(const std::string& key) {
         {"anti_parallel_diode", "built-in anti-parallel diode"},  // R7 (ABT #3089)
         {"application", "application class"},                 // v33 (ABT #3649)
         {"number_of_windings", "winding count"},              // v34 (ABT #4134)
+        {"mounting_form", "mounting form"},                   // v34 (ABT #4138)
         {"bias_r1", "built-in base resistor R1"},
         {"bias_r2", "built-in base-emitter resistor R2"},
         {"surge_current", "non-repetitive surge current (IFSM)"},

@@ -408,6 +408,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "automotive_grade") return {"part.automotive"};  // v29 (ABT #3199)
         if (name == "application") return {"part.application"};     // v33 (ABT #3649)
         if (name == "number_of_windings") return {"part.numberOfWindings"};  // v34 (ABT #4134)
+        if (name == "mounting_form") return {"electrical.mountingForm"};     // v34 (ABT #4138)
         return {};
     }
     if (cat == "connector") {
@@ -7042,6 +7043,10 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
     // Not stated by the substitute while the original states it -> UNVERIFIED + note, capped
     // at minor_review. Stated by the substitute only -> UNVERIFIED + note, no cap (the owner's
     // rule covers the substitute-missing case only). Stated by neither -> nothing (no cap).
+    //   mounting_form (mountingForm; Alf 2026-12-25, ABT #4138): a closed ring is threaded on
+    //     before the connector is fitted, a snap-on / split / screwable core goes on a finished
+    //     cable. Both stated and different -> WARN, demoted, warn penalty, a note (at most
+    //     minor_review); equal -> PASS; stated on one side only -> a note, no row and no cap.
     if ((cat == "chipBead" || cat == "magnetic") && str(original, "device_type") == "cableCore") {
         auto mm = [](double m) {
             char b[32];
@@ -7102,6 +7107,49 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
             }
         } else if (on || sn) {
             one_sided("number_turns", "number of cable passes", on, passes(on ? *on : *sn));
+        }
+        auto form = [](const json& j) {
+            const auto it = j.find("mounting_form");
+            if (it == j.end() || it->is_null()) return CableCoreMountingForm::Unstated;
+            const auto f = it->is_string() ? cable_core_mounting_form(it->get<std::string>())
+                                           : std::nullopt;
+            if (!f)
+                throw std::invalid_argument("cross_reference: '" + str(j, "mpn") +
+                                            "' mounting_form " + it->dump() +
+                                            " is not solidRing / snapOn / split / screwable or "
+                                            "null");
+            return *f;
+        };
+        auto form_label = [](CableCoreMountingForm f) {
+            switch (f) {
+                case CableCoreMountingForm::SolidRing: return std::string("closed ring");
+                case CableCoreMountingForm::SnapOn: return std::string("snap-on core");
+                case CableCoreMountingForm::Split: return std::string("split core");
+                case CableCoreMountingForm::Screwable: return std::string("screw-mounted core");
+                case CableCoreMountingForm::Unstated: break;
+            }
+            throw std::logic_error("cross_reference: mounting form label asked for an unstated one");
+        };
+        const CableCoreMountingForm of = form(original), sf = form(cand);
+        const bool of_st = of != CableCoreMountingForm::Unstated;
+        const bool sf_st = sf != CableCoreMountingForm::Unstated;
+        if (of_st && sf_st) {
+            params.push_back({{"name", "mounting_form"}, {"verdict", of == sf ? PASS : WARN}});
+            if (of != sf) {
+                demote();
+                penalty += opt.gate_weight * kVerdictWarnPenalty;
+                notes.push_back("mounting form differs: the original is a " + form_label(of) +
+                                ", the substitute a " + form_label(sf) +
+                                " — it goes on the cable, and is held there, differently (a closed "
+                                "ring only fits before the connector is on); check the assembly");
+            }
+        } else if (of_st || sf_st) {
+            notes.push_back(std::string("mounting form stated by one record only: the ") +
+                            (of_st ? "original" : "substitute") + " is a " +
+                            form_label(of_st ? of : sf) + "; the " +
+                            (of_st ? "substitute's" : "original's") +
+                            " record states none — confirm from the datasheet that both go on the "
+                            "cable the same way");
         }
     }
 

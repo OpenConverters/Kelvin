@@ -652,6 +652,7 @@
       {"key":"lifecycle_status","row":"lifecycleStatus","kind":"verbatim"},
       {"key":"manufacturer","row":"manufacturer","kind":"verbatim"},
       {"key":"mount","row":"mount","kind":"orEmpty"},
+      {"key":"mounting_form","row":"mounting_form","kind":"orNull"},
       {"key":"mpn","row":"mpn","kind":"verbatim"},
       {"key":"number_of_windings","row":"number_of_windings","kind":"positive"},
       {"key":"number_turns","row":"number_turns","kind":"positive"},

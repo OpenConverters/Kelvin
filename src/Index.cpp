@@ -291,8 +291,8 @@ constexpr char kCurveMagic[8] = {'K', 'E', 'L', 'V', 'C', 'R', 'V', '\1'};
 // igbt gate voltage limit, Qg, Eon, isolated package, clamp voltage (#4011, #3245, #3641); bjt
 // input voltage limits, package power, power rating basis (#4026, #3652, #3739); varistor 2 ms
 // energy (#4024), diameter kind and minimum (#4023); analog INL, digital interface, surge voltage, creepage, clearance (#4065, #3145,
-// #3652); timing pull range and connector wire range (#3652); magnetic typical DCR (#2779) and
-// winding count (#4134). v33 shards are live, so every one
+// #3652); timing pull range and connector wire range (#3652); magnetic typical DCR (#2779),
+// winding count (#4134) and cable-core mounting form (#4138). v33 shards are live, so every one
 // must be rebuilt and every engine redeployed together.
 constexpr uint32_t kFormatVersion = 34;
 
@@ -869,6 +869,16 @@ void row_io(Ar& ar, MagneticRow& r) {
     ar.boolean(r.is_production);
     ar.dbl(r.dcr_typical);  // v34 (Alf 2026-12-24, ABT #2779)
     ar.dbl(r.number_of_windings);  // v34 (Alf 2026-12-25, ABT #4134)
+    {  // v34 (Alf 2026-12-25, ABT #4138: a cable core's CableCoreMountingForm as u32)
+        uint32_t form = static_cast<uint32_t>(r.mounting_form);
+        ar.u32(form);
+        if constexpr (!Ar::writing) {
+            if (form > kCableCoreMountingFormMax)
+                throw ShardError(ShardFault::BadValue,
+                                 "kelvin: corrupt shard (cable core mounting form out of range)");
+            r.mounting_form = static_cast<CableCoreMountingForm>(form);
+        }
+    }
     io_order_code_facts(ar, r);  // v34, keep last
 }
 

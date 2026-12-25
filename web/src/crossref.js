@@ -1058,10 +1058,14 @@ const CMC_IMPEDANCE_VARIANT = { ...BEAD_VARIANT }
 const CABLE_CORE_VARIANT = {
   ...BEAD_VARIANT,
   spec: (r) => ({ ...BEAD_VARIANT.spec(r),
-    cable_max_diameter_m: nz(r.cable_max_diameter), number_turns: nz(r.number_turns) }),
+    cable_max_diameter_m: nz(r.cable_max_diameter), number_turns: nz(r.number_turns),
+    // v34 (Alf 2026-12-25, ABT #4138): 'solidRing' / 'snapOn' / 'split' / 'screwable', null when
+    // unstated. Two different forms warn (at most minor_review).
+    mounting_form: r.mounting_form ?? null }),
   params: [
     { key: 'cable_max_diameter_m', label: 'cable Ø max', row: 'cable_max_diameter', unit: 'm' },
     { key: 'number_turns', label: 'passes', row: 'number_turns', unit: '' },
+    { key: 'mounting_form', label: 'form', row: 'mounting_form', str: true },
     ...BEAD_VARIANT.params,
   ],
 }

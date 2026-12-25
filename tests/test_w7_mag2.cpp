@@ -3,6 +3,7 @@
 // #4135: the original states a rated current and the substitute states neither a rated nor a
 // saturation current: at most major_review.
 // #4134: two common-mode chokes stating different winding counts: rejected.
+// #4138: two cable cores of different mounting forms: warn, at most minor_review.
 //
 // Every record in fixtures/w7_mag2_magnetic.ndjson is copied verbatim from TAS (origin/main
 // 179d9a8) data/magnetics.ndjson, extracted into a shard, browsed with its curves (the row the
@@ -142,6 +143,15 @@ bool has_note(const json& c, const std::string& needle) {
     for (const auto& n : c["notes"])
         if (n.get<std::string>().find(needle) != std::string::npos) return true;
     return false;
+}
+
+// web/src/crossref.js CABLE_CORE_VARIANT spec().
+json cable_core_spec(const json& r) {
+    json s = bead_spec(r);
+    s["cable_max_diameter_m"] = num_at(r, "cable_max_diameter");
+    s["number_turns"] = num_at(r, "number_turns");
+    s["mounting_form"] = raw(r, "mounting_form");  // v34 (ABT #4138)
+    return s;
 }
 
 json rank_specs(const json& o, const json& s, const char* category = "magnetic") {
@@ -310,4 +320,59 @@ TEST_CASE("ABT #4134: the winding count is read for common-mode chokes only",
     INFO(c.dump(1));
     CHECK(verdict_of(c, "number_of_windings").empty());
     CHECK_FALSE(has_note(c, "windings"));
+}
+
+// ── ABT #4138 ────────────────────────────────────────────────────────────────
+
+TEST_CASE("ABT #4138: a cable core's row carries its mounting form, through the shard bytes",
+          "[w7-mag2][abt4138][views]") {
+    const json rows = load_rows();
+    CHECK(rows.at("CST26/13/29-4S2").at("mounting_form") == "solidRing");
+    CHECK(rows.at("CSA26/13/29-4S2").at("mounting_form") == "snapOn");
+    CHECK(rows.at("74270118").at("mounting_form").is_null());
+    CHECK(rows.at("744253200").at("mounting_form").is_null());  // not a cable core
+    const auto shard = kelvin::build_magnetic_shard(fixture("w7_mag2_magnetic.ndjson"));
+    const auto back = kelvin::deserialize_magnetic_shard(kelvin::serialize_shard(shard));
+    REQUIRE(back.rows.size() == shard.rows.size());
+    for (size_t i = 0; i < back.rows.size(); ++i) {
+        INFO(back.rows[i].mpn);
+        CHECK(back.rows[i].mounting_form == shard.rows[i].mounting_form);
+    }
+}
+
+// Before: the snap-on core was a recommended drop_in, 'upgrade', with no word on the form.
+TEST_CASE("ABT #4138: a snap-on core for a closed ring is at most minor_review",
+          "[w7-mag2][abt4138][crossref][cable-core]") {
+    const json rows = load_rows();
+    const json ring = cable_core_spec(rows.at("CST26/13/29-4S2"));
+    const json snap = cable_core_spec(rows.at("CSA26/13/29-4S2"));
+    const json c = rank_specs(ring, snap, "chipBead");
+    INFO(c.dump(1));
+    CHECK(verdict_of(c, "mounting_form") == "warn");
+    CHECK(c.at("grade") == "minor_review");
+    CHECK(c.at("status") == "partial");
+    CHECK(c.at("direction") != "upgrade");
+    CHECK(has_note(c, "the original is a closed ring, the substitute a snap-on core"));
+
+    const json same = rank_specs(ring, ring, "chipBead");
+    INFO(same.dump(1));
+    CHECK(verdict_of(same, "mounting_form") == "pass");
+    CHECK_FALSE(has_note(same, "mounting form"));
+
+    json bad = snap;
+    bad["mounting_form"] = "clip";
+    CHECK_THROWS_AS(kelvin::crossref::cross_reference("chipBead", ring, json::array({bad})),
+                    std::invalid_argument);
+}
+
+// The ticket's pair: 74270118's record states no form, so today this is a note only.
+TEST_CASE("ABT #4138: a mounting form on one side only is a note, no cap",
+          "[w7-mag2][abt4138][crossref][cable-core]") {
+    const json rows = load_rows();
+    const json c = rank_specs(cable_core_spec(rows.at("74270118")),
+                              cable_core_spec(rows.at("ZCAT3035-1330")), "chipBead");
+    INFO(c.dump(1));
+    CHECK(c.at("grade") == "drop_in");  // unchanged
+    CHECK(verdict_of(c, "mounting_form").empty());
+    CHECK(has_note(c, "the substitute is a snap-on core; the original's record states none"));
 }

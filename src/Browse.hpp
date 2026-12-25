@@ -746,6 +746,11 @@ inline void scalar_extra_json(const MagneticRow& r, json& o) {
     // cross-reference, not a filter field.
     o["number_of_windings"] =
         present(r.number_of_windings) ? json(r.number_of_windings) : json(nullptr);
+    // A cable core's mounting form (v34, Alf 2026-12-25, ABT #4138) as the schema's enum string,
+    // null when unstated. Emitted for the cross-reference, not a filter field.
+    o["mounting_form"] = r.mounting_form == CableCoreMountingForm::Unstated
+                             ? json(nullptr)
+                             : json(cable_core_mounting_form_name(r.mounting_form));
     // The whole turns-ratio array (v22), null when the record states none.
     o["turns_ratios"] = r.turns_ratios.empty() ? json(nullptr) : json(r.turns_ratios);
     // Every wiring configuration's ratios (v22, owner 2026-11-13 W4), null when none states one.

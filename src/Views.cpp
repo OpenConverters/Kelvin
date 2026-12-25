@@ -3554,6 +3554,18 @@ std::optional<MagneticRow> extract_magnetic(const json& env) {
             if (const auto d = get_num(elec, "maximumCableOuterDiameter"); d && *d > 0)
                 r.cable_max_diameter = *d;
             if (const auto n = get_num(elec, "numberTurns"); n && *n > 0) r.number_turns = *n;
+            // How it is mounted on the cable (v34, Alf 2026-12-25, ABT #4138), the schema's enum.
+            if (const json* mf = obj_get(elec, "mountingForm"); mf && !mf->is_null()) {
+                const auto f = mf->is_string()
+                                   ? cable_core_mounting_form(mf->get<std::string>())
+                                   : std::nullopt;
+                if (!f)
+                    throw std::invalid_argument(*mpn + ": cable core electrical.mountingForm " +
+                                                mf->dump() +
+                                                " is not one of solidRing / snapOn / split / "
+                                                "screwable");
+                r.mounting_form = *f;
+            }
         }
 
         // Winding structure across EVERY wiring configuration (a transformer with an auxiliary winding
