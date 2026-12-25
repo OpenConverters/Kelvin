@@ -1032,6 +1032,28 @@ inline bool zener_band_same_by_rounding(const json& original, const json& cand) 
     return std::fabs(*slo - *olo) <= tol && std::fabs(*shi - *ohi) <= tol;
 }
 
+// TVS peak pulse current rounding (ABT #4048). 5.0SMDJ7.5A prints 387.7 A and 5.0SMDJ7.5AS
+// 387.6 A, both 5000 W and 12.9 V at 10/1000 us (5000 / 12.9 = 387.6): a 0.03 % print
+// difference was graded a WARN and a downgrade. The zener rounding rule's 0.5 % (above), only
+// where the records show the two ratings to be one: the same stated pulse power and clamping
+// voltage, and one stated waveform on all three figures of both records. Anything else, or a
+// larger difference, keeps the existing grading.
+inline constexpr double kTvsIppRoundingFrac = 0.005;
+inline bool tvs_ipp_same_by_rounding(const json& original, const json& cand) {
+    const std::string wf = str(original, "peak_pulse_current_waveform");
+    if (wf.empty()) return false;
+    for (const json* p : {&original, &cand})
+        for (const char* k : {"peak_pulse_current_waveform", "peak_pulse_power_waveform",
+                              "clamping_waveform"})
+            if (str(*p, k) != wf) return false;
+    for (const char* k : {"peak_pulse_power", "clamping_voltage"}) {
+        const auto o = num(original, k), s = num(cand, k);
+        if (!o || !s || !same_stated_value(*o, *s)) return false;
+    }
+    const auto o = num(original, "peak_pulse_current"), s = num(cand, "peak_pulse_current");
+    return o && s && std::fabs(*s - *o) <= kTvsIppRoundingFrac * *o;
+}
+
 // The footprint term is a LADDER whose rungs must be monotone in how much board
 // work the verdict implies, and the UNVERIFIED rung (kUnknownDimPenalty) is its
 // hinge: the substitute might still drop in, the record just does not say. A
@@ -7836,6 +7858,11 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                "clamping voltage at the original's current");
                     return;
                 }
+            }
+            if (std::string(key) == "peak_pulse_current" &&
+                tvs_ipp_same_by_rounding(original, cand)) {  // ABT #4048
+                params.push_back({{"name", key}, {"verdict", PASS}});
+                return;
             }
             const ParamSpec spec{key, dir, tol, std::nullopt, false, false, nullptr};
             const ParamOutcome cmp = compare_numeric(spec, o, s);

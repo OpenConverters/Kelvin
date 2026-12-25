@@ -141,3 +141,32 @@ TEST_CASE("ABT #4047: two on-resistances with no stated Vgs are compared as stat
     CHECK_FALSE(has_note(d, "is compared as stated: neither record states the Vgs"));
 }
 
+
+// ABT #4048. 387.7 A and 387.6 A, both 5000 W and 12.9 V at 10/1000 us, are one rating printed
+// twice. Old code: peak_pulse_current 'warn' with the "survives less surge current" note.
+TEST_CASE("ABT #4048: a TVS pulse current within 0.5 % at the same power and clamp is the same",
+          "[qarlos-4048][crossref][diode]") {
+    const json rows = diodes();
+    const json o = diode_spec(rows.at("Bourns|5.0SMDJ7.5A"));
+    const json s = diode_spec(rows.at("Littelfuse|5.0SMDJ7.5AS"));
+    REQUIRE(o.at("peak_pulse_current") == 387.7);
+    REQUIRE(s.at("peak_pulse_current") == 387.6);
+    {
+        const json c = rank("diode", o, s);
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "peak_pulse_current") == "pass");
+        CHECK_FALSE(has_note(c, "survives less surge current"));
+    }
+    {  // A real shortfall: 367.6 A at 13.6 V.
+        const json c = rank("diode", o, diode_spec(rows.at("Littelfuse|5.0SMDJ8.0AS")));
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "peak_pulse_current") == "warn");
+        CHECK(has_note(c, "survives less surge current"));
+    }
+    {  // In-test probe: a different clamping voltage is not the same rating, so it still warns.
+        json p = s;
+        p["clamping_voltage"] = 13.0;
+        CHECK(verdict_of(rank("diode", o, p), "peak_pulse_current") == "warn");
+    }
+}
+
