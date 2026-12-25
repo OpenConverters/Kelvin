@@ -1858,6 +1858,7 @@ inline std::string param_label(const std::string& key) {
         {"temperature_coefficient", "resistance temperature coefficient"},  // v34 (ABT #4107)
         {"potentiometer_configuration", "potentiometer / rheostat configuration"},  // v34 (ABT #4107)
         {"isolation_class", "insulation class"},             // v33 (ABT #4064)
+        {"spread_bandwidth", "spread-spectrum modulation"},  // v34 (ABT #4143)
         {"endurance_h", "rated endurance"},
     };
     for (const auto& [k, label] : kLabels)

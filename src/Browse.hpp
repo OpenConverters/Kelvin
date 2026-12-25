@@ -439,6 +439,7 @@ inline const FieldTable<TimingRow>& fields<TimingRow>() {
          {"current_consumption", &TimingRow::current_consumption},
          {"resonant_impedance", &TimingRow::resonant_impedance},  // v30 (ABT #3426)
          {"pull_range", &TimingRow::pull_range},  // v34 (ABT #3652)
+         {"spread_bandwidth", &TimingRow::spread_bandwidth},  // v34 (ABT #4143)
          {"body_length", &TimingRow::length_m},
          {"body_width", &TimingRow::width_m},
          {"body_height", &TimingRow::height_m}},  // v22: supply current
@@ -549,6 +550,12 @@ inline void scalar_extra_json(const BjtRow& r, json& o) {
     o["power_dissipation_basis"] = r.power_dissipation_basis == PowerBasis::Unstated
                                        ? json(nullptr)
                                        : json(power_basis_name(r.power_dissipation_basis));
+}
+// A spread-spectrum oscillator's modulation mode (v34, ABT #4143) as the schema's enum string, null
+// when the record states none. Not a filter field.
+inline void scalar_extra_json(const TimingRow& r, json& o) {
+    o["spread_mode"] = r.spread_mode == SpreadMode::Unstated ? json(nullptr)
+                                                             : json(spread_mode_name(r.spread_mode));
 }
 // Which figure a varistor's body diameter is (v34, ABT #4023) by name, null when the record states
 // no diameter, and the minimum diameter (m) stated beside it. Not filter fields.

@@ -24,7 +24,7 @@
 // The honesty rule (the FAE finding): when the ORIGINAL's specs are unverified,
 // a candidate can never be a clean 'recommended' — it is capped at 'partial' and
 // flagged original_unverified. A candidate whose primary value is out of range,
-// whose critical rating falls far below a KNOWN original, whose identity
+// whose critical rating falls short of a KNOWN original's, whose identity
 // parameters differ, or whose mount type is incompatible, is rejected outright.
 #pragma once
 #include <algorithm>
@@ -580,6 +580,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "rms_phase_jitter") return {"electrical.rmsPhaseJitter"};  // ABT #3115
         if (name == "resonant_impedance") return {"electrical.resonantImpedance"};  // ABT #3426
         if (name == "pull_range") return {"electrical.pullRange"};  // ABT #3652
+        if (name == "spread_bandwidth") return {"electrical.spreadSpectrum"};  // ABT #4143
         if (name == "supply_min_V" || name == "supply_max_V" || name == "current_consumption")
             return {"electrical.supply"};
         if (name == "technology") return {"electrical.technology"};
@@ -2190,6 +2191,36 @@ inline std::optional<std::string> fail_shortfall_note(const ParamSpec& spec, con
            " — not a match for the original; confirm the design accepts it";
 }
 
+// A critical rating (critical_ratings) as the notes and the reject text name it, with its unit.
+inline std::pair<const char*, const char*> critical_rating_name(const std::string& key) {
+    static const std::map<std::string, std::pair<const char*, const char*>> kWhat = {
+        {"vds", {"drain-source voltage rating", "V"}},
+        {"id", {"continuous drain current rating", "A"}},
+        {"vrrm", {"reverse voltage rating", "V"}},
+        {"if_avg", {"average forward current rating", "A"}},
+        {"rectified_output_current", {"bridge rectified output current rating", "A"}},
+        {"voltage", {"rated voltage", "V"}},
+        {"vces", {"collector-emitter voltage rating", "V"}},
+        {"vceo", {"collector-emitter voltage rating", "V"}},
+        {"ic", {"continuous collector current rating", "A"}},
+        {"max_continuous_dc_voltage", {"maximum continuous DC voltage", "V"}},
+        {"max_continuous_ac_voltage", {"maximum continuous AC voltage", "V"}},
+        {"energy_absorption", {"energy rating", "J"}},
+        {"energy_absorption_2ms", {"energy rating (2 ms)", "J"}}};
+    return kWhat.at(key);
+}
+// The reject text for a hard rating that falls short: which one, and both values (ABT #4147:
+// V10P75P, 102 Vdc, refused CV75K14BL1, 100 Vdc, as "falls far below" with no figure).
+inline std::string rating_shortfall_reason(const std::string& what, const std::string& unit,
+                                           double o, double s) {
+    const std::string u = unit.empty() ? "" : " " + unit;
+    char b[256];
+    std::snprintf(b, sizeof b, ": the substitute's %g%s is below the original's %g%s", s,
+                  u.c_str(), o, u.c_str());
+    return "a critical rating does not cover the original's — " + what + b +
+           (o != 0.0 ? " (" + signed_pct(100.0 * (s / o - 1.0)) + ")" : std::string());
+}
+
 // Score one candidate against the original. Returns a per-candidate JSON verdict.
 inline json score_candidate(const std::string& cat, const json& original_stated,
                             const json& cand_stated, const Options& opt) {
@@ -2492,7 +2523,7 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
     // regression nobody measured (Qarlos r17 27173223: AISC-0402HP-21NJ-T -> AC2218SQ-23NG,
     // rejected for no dimensions, read 'downgrade' though its every compared parameter was
     // equal or better).
-    auto reject = [&](const char* reason, bool unverifiable = false) {
+    auto reject = [&](const std::string& reason, bool unverifiable = false) {
         out["status"] = "no_substitute";
         out["reason"] = reason;
         out["penalty"] = 1e9;
@@ -3558,6 +3589,8 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
     bool analog_primary_one_sided = false;
     bool isolation_class_lower = false;      // ABT #4064: established FAIL, cap major_review
     bool isolation_class_one_sided = false;  // ABT #4064: primary, cap minor_review
+    bool spread_spectrum_wider = false;      // ABT #4143: established FAIL, cap major_review
+    bool spread_spectrum_unverified = false;  // ABT #4143: primary, cap minor_review
     bool flexible_termination_lost = false;  // ABT #2783: established WARN, cap major_review
     bool digital_interface_differs = false;  // ABT #3145: established FAIL, cap major_review
     // A primary axis or identity compared outside the PARAM_SPECS loop, stated by one record only
@@ -4611,6 +4644,19 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                     notes.push_back(buf);
                 }
             }
+        } else if (cat == "bjt" && ov && !sv) {
+            // The substitute states none (ABT #4145: NSS12501UW3T2G, 35 mV at 1 A, took
+            // PHPT60415NY-Q, and TTA2097 took PBSS5560PA, with no word on it): the table row is
+            // UNVERIFIED; name the original's figure and its current. A note only, no cap.
+            char at_o[48] = "at no stated collector current";
+            if (oi) std::snprintf(at_o, sizeof at_o, "at %g A", *oi);
+            char buf[320];
+            std::snprintf(buf, sizeof buf,
+                          "the original's collector-emitter saturation voltage is %g V %s; the "
+                          "substitute's record states none — its conduction loss is unknown; "
+                          "confirm its Vce(sat) at that current from the datasheet",
+                          *ov, at_o);
+            notes.push_back(buf);
         }
     }
 
@@ -4631,7 +4677,12 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
     // basis too. The line was checked on the catalogue: of the 115 BJTs with two or more
     // records stating hFE, the widest spread between their records is 5.0x (BCV47, 10000 at
     // 0.1 A and 2000 at 1 mA).
+    //
+    // The original states a minimum and the substitute none (decision 2026-12-25, ABT #4145:
+    // NSVMUN5131T1G, hFE >= 8 at 5 mA, took PDTA123EU as a drop_in with no word on the gain): a
+    // note giving the original's figure and current, and the same cap at minor_review.
     bool hfe_basis_unverified = false;
+    bool hfe_min_absent = false;
     HfeGap hfe_gap = HfeGap::None;
     // The substitute's MINIMUM gain is above the original's MAXIMUM, on a common basis, with no
     // maximum on the substitute's record (decision 2026-12-24, ABT #4028: BC556ABU, hFE 110-220,
@@ -4659,6 +4710,17 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                           "confirm the substitute's gain at the original's current from its "
                           "datasheet",
                           *ov, si_o, *sv, si_s);
+            notes.push_back(buf);
+        } else if (ov && !sv) {
+            hfe_min_absent = true;
+            char at_o[48] = "at no stated collector current";
+            if (oi) std::snprintf(at_o, sizeof at_o, "at %g A", *oi);
+            char buf[320];
+            std::snprintf(buf, sizeof buf,
+                          "the original guarantees a DC current gain hFE >= %g %s; the substitute's "
+                          "record states no minimum — whether the base drive suffices is unknown; "
+                          "confirm it from the datasheet",
+                          *ov, at_o);
             notes.push_back(buf);
         }
         if (ov && sv && *ov > 0.0 && *sv > 0.0) {
@@ -5172,7 +5234,8 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
         // below the candidates whose hFE passes. Two stated minimums on a different or
         // one-sided test-current basis also cap the grade at minor_review (decision 2026-12-22,
         // ABT #3889: MJE18004G, hFE >= 14 at 0.3 A, stayed drop_in at rank 1 for BUL742C,
-        // hFE >= 25 at 0.8 A; hfe_basis_unverified in the grade table).
+        // hFE >= 25 at 0.8 A; hfe_basis_unverified in the grade table), and so does a minimum the
+        // substitute does not state (ABT #4145; hfe_min_absent).
         if (cat == "bjt" && spec.key == "hfe_min" && verdict == UNVERIFIED &&
             detail::present(original, "hfe_min"))
             demote();
@@ -6254,10 +6317,16 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
             // So does one resting on the end of the original's curve against the substitute's.
             if (hard_gate && isat::decided_past_curve_end(isat_curves))
                 notes.push_back(isat::two_curve_note(isat_curves));
-            if (hard_gate)
-                return reject(spec.dir == Dir::ExactMatch
-                                  ? "an identity parameter differs from the original"
-                                  : "a critical rating falls far below the original");
+            if (hard_gate) {
+                if (spec.dir == Dir::ExactMatch)
+                    return reject("an identity parameter differs from the original");
+                // A curve reading can decide against the stated figures: its note gives the values.
+                if (o && s && *s < *o)
+                    return reject(rating_shortfall_reason(param_label(spec.key),
+                                                          param_unit(spec.key), *o, *s));
+                return reject("a critical rating does not cover the original's — " +
+                              param_label(spec.key));
+            }
             demote();
             // A primary rating's FAIL grows with log(shortfall) beyond the fail limit (ABT #3888,
             // primary_fail_scale); every other FAIL keeps the flat penalty.
@@ -8827,6 +8896,85 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                             "relying on the barrier for safety");
         }
     }
+    // A spread-spectrum clock (ABT #4143: ASSVP-14.7456MHZ-R-C16, +/-2 %, 20,000 ppm, came back
+    // first for EC2600ETTS-14.7456M TR, a fixed-frequency +/-100 ppm part, with no word on it).
+    // Decision 2026-12-25; TDAS states spreadSpectrum on spread-spectrum parts only, so an
+    // original without it is a fixed-frequency one:
+    //   * the substitute's modulation reaches outside the band the original's covers (none, for an
+    //     original that states none; [-b, 0] for downSpread, [-b, +b] for centerSpread): FAIL,
+    //     demoted, a note giving the spread, at best major_review (spread_spectrum_wider);
+    //   * both spread, the substitute's band inside the original's but not the same: WARN and
+    //     noted, the clock stays where the design accepts it but its EMI is spread less;
+    //   * the original spreads and the substitute's record states none: UNVERIFIED with a note,
+    //     demoted, at best minor_review, the direction 'unknown' (spread_spectrum_unverified);
+    //   * the same band: PASS; neither: no row.
+    if (cat == "timeBase") {
+        struct Spread {
+            double bandwidth;
+            SpreadMode mode;
+            double below() const { return bandwidth; }
+            double above() const { return mode == SpreadMode::CenterSpread ? bandwidth : 0.0; }
+            std::string said() const {
+                char b[64];
+                std::snprintf(b, sizeof b,
+                              mode == SpreadMode::CenterSpread ? "+/-%g %% around the nominal "
+                                                                 "frequency"
+                                                               : "%g %% below the nominal "
+                                                                 "frequency",
+                              bandwidth * 100.0);
+                return b;
+            }
+        };
+        const auto spread_of = [](const json& j) -> std::optional<Spread> {
+            const auto bandwidth = num(j, "spread_bandwidth");
+            const std::string mode = str(j, "spread_mode");
+            if (!bandwidth && mode.empty()) return std::nullopt;
+            const auto m = spread_mode_from(mode);
+            if (!bandwidth || !m)
+                throw std::invalid_argument("cross_reference: '" + str(j, "mpn") +
+                                            "' states half of a spread-spectrum modulation: "
+                                            "spread_bandwidth and spread_mode (downSpread / "
+                                            "centerSpread) go together");
+            return Spread{*bandwidth, *m};
+        };
+        const auto o_ss = spread_of(original), s_ss = spread_of(cand);
+        const auto beyond = [](double s, double o) { return s > o && !same_stated_value(s, o); };
+        if (s_ss && (!o_ss || beyond(s_ss->below(), o_ss->below()) ||
+                     beyond(s_ss->above(), o_ss->above()))) {
+            params.push_back({{"name", "spread_bandwidth"}, {"verdict", FAIL}});
+            demote();
+            penalty += opt.gate_weight * kVerdictFailPenalty;
+            ++worse;
+            spread_spectrum_wider = true;
+            char ppm[48];
+            std::snprintf(ppm, sizeof ppm, " (%.0f ppm)", s_ss->bandwidth * 1e6);
+            notes.push_back("spread-spectrum clock: the substitute's output is modulated " +
+                            s_ss->said() + ppm + "; the original's " +
+                            (o_ss ? "is modulated " + o_ss->said()
+                                  : std::string("record states no spread spectrum")) +
+                            " — not a substitute where the design relies on the original's "
+                            "frequency accuracy");
+        } else if (s_ss && (beyond(o_ss->below(), s_ss->below()) ||
+                            beyond(o_ss->above(), s_ss->above()))) {
+            params.push_back({{"name", "spread_bandwidth"}, {"verdict", WARN}});
+            demote();
+            penalty += opt.gate_weight * kVerdictWarnPenalty;
+            ++worse;
+            notes.push_back("less spread-spectrum modulation: the substitute's output is modulated " +
+                            s_ss->said() + ", the original's " + o_ss->said() +
+                            " — it lowers the clock's EMI peaks less; confirm the design's EMI "
+                            "margin");
+        } else if (s_ss) {
+            params.push_back({{"name", "spread_bandwidth"}, {"verdict", PASS}});
+        } else if (o_ss) {
+            params.push_back({{"name", "spread_bandwidth"}, {"verdict", UNVERIFIED}});
+            demote();
+            spread_spectrum_unverified = true;
+            notes.push_back("the original is a spread-spectrum clock, modulated " + o_ss->said() +
+                            "; the substitute's record states no spread spectrum — the design may "
+                            "rely on it to meet its EMI limit; confirm it from the datasheet");
+        }
+    }
     // A digital potentiometer's own ratings (ABT #4107: AD5270BCPZ20RL7, 20 kohm, took the 100 kohm
     // and 50 kohm parts of its series as drop_in, and TPL0401A-10, 10 kohm +/-20 % with 128
     // positions, for its 1024). Decision 2026-12-25; a digital-potentiometer original only:
@@ -10427,23 +10575,7 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
         // the standoff-band rule above already notes every standoff below the original's.
         if ((v.verdict == WARN || (v.verdict == FAIL && !(r.hard && o))) && o && s &&
             !(protection && std::string(r.key) == "vrrm")) {
-            static const std::map<std::string, std::pair<const char*, const char*>> kWhat = {
-                {"vds", {"drain-source voltage rating", "V"}},
-                {"id", {"continuous drain current rating", "A"}},
-                {"vrrm", {"reverse voltage rating", "V"}},
-                {"if_avg", {"average forward current rating", "A"}},
-            {"rectified_output_current", {"bridge rectified output current rating", "A"}},
-                {"voltage", {"rated voltage", "V"}},
-                {"vces", {"collector-emitter voltage rating", "V"}},
-                {"vceo", {"collector-emitter voltage rating", "V"}},
-                {"ic", {"continuous collector current rating", "A"}},
-                {"max_continuous_dc_voltage", {"maximum continuous DC voltage", "V"}},
-                {"max_continuous_ac_voltage", {"maximum continuous AC voltage", "V"}},
-                {"energy_absorption", {"energy rating", "J"}},
-                {"energy_absorption_2ms", {"energy rating (2 ms)", "J"}}};
-            const auto it = kWhat.find(r.key);
-            const char* what = it != kWhat.end() ? it->second.first : r.key;
-            const char* unit = it != kWhat.end() ? it->second.second : "";
+            const auto [what, unit] = critical_rating_name(r.key);
             char b[320];
             std::snprintf(b, sizeof b, "%s %g %s against the original's %g %s (%s)", what, *s,
                           unit, *o, unit, signed_pct(100.0 * (*s / *o - 1.0)).c_str());
@@ -10457,7 +10589,12 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                                        "worst-case current and thermal margin are covered"));
         }
         if (v.verdict == FAIL) {
-            if (r.hard && o) return reject("a critical rating falls far below the original");
+            if (r.hard && o) {
+                const auto [what, unit] = critical_rating_name(r.key);
+                return reject(s ? rating_shortfall_reason(what, unit, *o, *s)
+                                : std::string("a critical rating does not cover the original's — ") +
+                                      what);
+            }
             demote();
             penalty += opt.gate_weight * v.penalty;
         } else if (v.verdict == WARN) {
@@ -12034,6 +12171,14 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                 // read as "states no land dimensions" against SB120's same 10.16 mm).
                 std::string why = "the original's record states no land dimensions, so its land "
                                   "pattern could not be established";
+                // The original names a sized case and it is the substitute that states no size
+                // (ABT #4147: EC2600ETTS-14.7456M TR, "7050 4-SMD", against
+                // ASD-14.7456MHZ-LCS-T, "4-SMD, No Lead").
+                if (!original_states_no_land && !o_lp && (!s_dims || !has_any_land(*s_dims)) &&
+                    says_no_land(str(cand, "package")) && says_no_land(str(cand, "case_code")))
+                    why = "the original is " + o_pkg +
+                          "; the substitute's record states no land dimensions and no case size "
+                          "that names a land, so its land pattern could not be established";
                 if (o_lp) {
                     why = "the original's record states no body dimensions and no case size "
                           "that names a land, only a lead pitch of " + mm(*o_lp) + " mm";
@@ -13682,7 +13827,20 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
     //     analog_electricals_unverified)                      primary    note, cap minor_review
     //   resistor power at rating temp (power_basis_unverif.)  primary    cap minor_review
     //   BJT hFE(min) both stated, test currents differ or one
-    //     side states none (ABT #3889; hfe_basis_unverified)  primary    note, cap minor_review
+    //     side states none (ABT #3889; hfe_basis_unverified)  primary    note, cap minor_review,
+    //                                                                    direction 'unknown'
+    //                                                                    (ABT #4146)
+    //   BJT Darlington stated by one record only
+    //     (bjt_darlington_unverified)                         primary    note, demoted, cap
+    //                                                                    minor_review, direction
+    //                                                                    'unknown' (ABT #4146)
+    //   BJT hFE(min) the original states and the substitute
+    //     does not (decided 2026-12-25, ABT #4145;
+    //     hfe_min_absent)                                     primary    note, cap minor_review,
+    //                                                                    direction 'unknown'
+    //                                                                    (ABT #4146)
+    //   BJT Vce(sat) the original states and the substitute
+    //     does not (ABT #4145)                                secondary  note only
     //   TVS polarity unknown on either side (ABT #3738;
     //     tvs_polarity_unverified)                            primary    note, demoted, FAIL
     //                                                                    penalty, cap minor_review
@@ -13794,6 +13952,13 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
     //     (isolation_class_one_sided)                         primary    note, demoted, cap
     //                                                                    minor_review, direction
     //                                                                    'unknown'
+    //   spread-spectrum modulation beyond the original's
+    //     (decided 2026-12-25, ABT #4143;
+    //     spread_spectrum_wider)                              established FAIL, cap major_review
+    //   spread-spectrum modulation stated by the original
+    //     only (spread_spectrum_unverified)                   primary    note, demoted, cap
+    //                                                                    minor_review, direction
+    //                                                                    'unknown'
     //   IGBT isolated tab stated by one record only
     //     (ABT #3245; igbt_isolation_one_sided)               primary    note, demoted, cap
     //                                                                    minor_review, direction
@@ -13844,6 +14009,7 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                                     // hFE(min) on a different / one-sided test-current basis
                                     // (decision 2026-12-22, ABT #3889).
                                     hfe_basis_unverified ||
+                                    hfe_min_absent ||  // ABT #4145
                                     bjt_darlington_unverified || tvs_polarity_unverified ||
                                     timebase_prog_order || current_rating_one_sided ||
                                     hard_rating_unverified ||
@@ -13860,6 +14026,8 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                                     magnetic_application_one_sided ||
                                     // Insulation class stated by one record only (ABT #4064).
                                     isolation_class_one_sided ||
+                                    // Spread spectrum stated by the original only (ABT #4143).
+                                    spread_spectrum_unverified ||
                                     // An analog primary axis of its own block, one side only
                                     // (ABT #4107, #4108).
                                     analog_block_axis_one_sided ||
@@ -13878,6 +14046,8 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                                  magnetic_no_current_data ||
                                  // A lower insulation class (ABT #4064).
                                  isolation_class_lower ||
+                                 // A modulation beyond the original's (ABT #4143).
+                                 spread_spectrum_wider ||
                                  // A flexible termination lost (ABT #2783).
                                  flexible_termination_lost ||
                                  // Different digital interfaces (ABT #3145).
@@ -13951,6 +14121,14 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                                             dielectric_order_unknown ||
                                             analog_electricals_unweighed ||
                                             analog_speed_unweighed || diode_trr_unweighed || bjt_power_unweighed ||
+                                            // A Darlington on one record only, or two hFE minimums
+                                            // on no common test current (decided 2026-12-25, ABT
+                                            // #4146: NJVMJD112T4G -> PHPT610030NK-Q read
+                                            // 'upgrade'), or a minimum only the original states
+                                            // (decided 2026-12-26). A part against its own copy
+                                            // shares all three, so no flag is set for it.
+                                            bjt_darlington_unverified || hfe_basis_unverified ||
+                                            hfe_min_absent ||
                                             // A fully differential amplifier on one record only
                                             // (ABT #3649): not shown to be the same kind of part.
                                             analog_fda_one_sided ||
@@ -13960,6 +14138,9 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                                             // An insulation class stated by one record only
                                             // (ABT #4064): not shown to be level or ahead.
                                             isolation_class_one_sided ||
+                                            // Spread spectrum stated by the original only
+                                            // (ABT #4143).
+                                            spread_spectrum_unverified ||
                                             // An analog primary axis of its own block, one side
                                             // only (ABT #4107, #4108).
                                             analog_block_axis_one_sided ||

@@ -275,6 +275,8 @@
       {"key":"retracted_fields","row":"provenanceRetractedFields","kind":"arrayOrEmpty"},
       {"key":"retraction_reason","row":"provenanceRetractionReason","kind":"orEmpty"},
       {"key":"rms_phase_jitter","row":"rms_phase_jitter","kind":"positive"},
+      {"key":"spread_bandwidth","row":"spread_bandwidth","kind":"positive"},
+      {"key":"spread_mode","row":"spread_mode","kind":"orNull"},
       {"key":"stability_ppm","row":"frequency_stability","kind":"scaled","scale":1000000},
       {"key":"subtype","row":"device_type","kind":"orEmpty"},
       {"key":"supply_max_V","row":"vsupply_max","kind":"positive"},

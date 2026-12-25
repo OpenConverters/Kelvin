@@ -4009,6 +4009,19 @@ std::optional<TimingRow> extract_timing(const json& env) {
         set_if_pos(r.resonant_impedance, get_num(*elec, "resonantImpedance"));
         // A controlled oscillator's absolute pull range, +/- fraction (ABT #3652); NaN when unstated.
         set_if_pos(r.pull_range, get_num(*elec, "pullRange"));
+        // A spread-spectrum oscillator's modulation (ABT #4143). The schema requires both members
+        // when the object is there; half of one, or an unknown mode, is a data error.
+        if (const json* ss = obj_get(*elec, "spreadSpectrum"); ss && !ss->is_null()) {
+            const auto bandwidth = get_num(*ss, "bandwidth");
+            const auto mode = get_str(*ss, "mode");
+            const auto stated = mode ? spread_mode_from(*mode) : std::nullopt;
+            if (!bandwidth || !(*bandwidth > 0) || !stated)
+                throw std::invalid_argument(r.mpn + ": electrical.spreadSpectrum " + ss->dump() +
+                                            " does not state a positive bandwidth and a mode of "
+                                            "downSpread / centerSpread");
+            r.spread_bandwidth = *bandwidth;
+            r.spread_mode = *stated;
+        }
         // v22: the programmable span. Both ends or neither (the schema requires both); a
         // range whose minimum exceeds its maximum states no span and is left unset.
         if (const json* fr = obj_get(*elec, "frequencyRange")) {

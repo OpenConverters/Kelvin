@@ -929,14 +929,24 @@ inline const std::vector<std::string>& smd_tokens() {
         // surface mount) is an SMD outline like DFN / SON. Unclassified, BC847BL3 "TSLP-3-1" read mount 'not
         // stated' and through-hole TO-92 BC550CTA ranked first for it at minor_review instead
         // of being rejected as a different board process (ABT #3186).
-        "TSLP"};
+        "TSLP",
+        // SOJ, small outline with J leads: soldered on the board surface like SOIC / SOP. The only
+        // case strings naming it are 60 crystals ("4-SOJ, 9.40mm pitch"), none with a stated mount;
+        // the ECX-3SX sheet of ECS-60-32-7SX-TR is titled "SMD CRYSTAL". It took the through-hole
+        // ATS060A at minor_review (ABT #4144; every family scanned on TAS 179d9a8).
+        "SOJ"};
     return t;
 }
 
 inline const std::vector<std::string>& leaded_tokens() {
     static const std::vector<std::string> t{
         "DIP", "PDIP", "TO-220", "TO-247", "TO-218", "TO-3P", "TO-126", "TO-92",
-        "SIP", "RADIAL", "AXIAL", "THRU-HOLE", "THROUGH", "THT", "SNAP-IN"};
+        "SIP", "RADIAL", "AXIAL", "THRU-HOLE", "THROUGH", "THT", "SNAP-IN",
+        // TO-264 in all its forms (AA / I / K / JD / U / PLUS / -3 / -5): every family's case
+        // strings were scanned for a surface-mount or module form (ABT #4144, TAS 179d9a8) and none
+        // exists: all 150 MOSFETs and 61 IGBTs naming it state tht, the 15 BJTs state no mount. The
+        // SMD MMSTA42 (SOT323) took MJL4281AG (TO-264-3) at minor_review.
+        "TO-264"};
     // "SCREW-TERMINAL" is not here: a screw-terminal can is its own mount class ("screw",
     // normalize_mount / mount_class), not a soldered leaded part.
     return t;
@@ -1063,6 +1073,7 @@ inline bool is_leaded(const std::string& package) {
 // ("TO220", "TO-220", "I-PAK"). Left unclassified, as ambiguous: a string that also names a
 // surface-mount outline ("I2PAK-3 / D2PAK-3 STRAIGHT LEAD"), and TO-220S / TO-220SM, which are
 // gull-wing forms ("TO-220SM(W)" records state smt); TO-220SIS is a FullPAK and stays.
+// TO-264 joined them with ABT #4144 (all 150 MOSFET records naming it state tht).
 // Separate from leaded_tokens() on purpose: those feed the reject gate of the other families.
 inline bool through_hole_by_outline(const std::string& package) {
     if (is_smd(package)) return false;
@@ -1079,8 +1090,8 @@ inline bool through_hole_by_outline(const std::string& package) {
     if (code.find("TO252") != std::string::npos || code.find("TO263") != std::string::npos)
         return false;
     bool found = false;
-    for (const char* name : {"TO220", "TO247", "TO262", "TO251", "I2PAK", "IPAK", "DO41", "DO15",
-                             "DO201"}) {
+    for (const char* name : {"TO220", "TO247", "TO262", "TO264", "TO251", "I2PAK", "IPAK", "DO41",
+                             "DO15", "DO201"}) {
         const std::string n(name);
         const bool pak = n.back() == 'K', to = n[0] == 'T';
         for (std::size_t k = code.find(n); k != std::string::npos; k = code.find(n, k + 1)) {
@@ -1531,7 +1542,10 @@ inline const std::vector<std::vector<std::string>>& transistor_case_groups() {
     static const std::vector<std::vector<std::string>> kGroups = [] {
         auto g = mosfet_case_groups();
         g.push_back({"TO92", "TO226AA"});
-        g.push_back({"SOT89", "TO243AA"});
+        // onsemi's combined case string "SOT-89 / PCP-1" (34 BJT records) names the SOT-89 itself
+        // (ABT #4144: 2DD1664R, SOT89, called 2SD1624S-TD-E a different land pattern). The whole
+        // string only: a bare "PCP-1" is stated equal to nothing and stays itself.
+        g.push_back({"SOT89", "TO243AA", "SOT89PCP1"});
         // The bare "TO-225" names TO-225AA too (Qarlos r35 seed 36913020: onsemi BD681G,
         // "TO-225-3", case 77, against BD677A "TO-126" read as a different land). JEDEC's
         // outline index files TO-126 under TO-225AA, onsemi's case 77 drawing (10.6-11.1 x
