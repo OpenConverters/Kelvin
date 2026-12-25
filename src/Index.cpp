@@ -291,7 +291,8 @@ constexpr char kCurveMagic[8] = {'K', 'E', 'L', 'V', 'C', 'R', 'V', '\1'};
 // igbt gate voltage limit, Qg, Eon, isolated package, clamp voltage (#4011, #3245, #3641); bjt
 // input voltage limits, package power, power rating basis (#4026, #3652, #3739); varistor 2 ms
 // energy (#4024), diameter kind and minimum (#4023); analog INL, digital interface, surge voltage, creepage, clearance (#4065, #3145,
-// #3652); timing pull range and connector wire range (#3652); magnetic typical DCR (#2779). v33 shards are live, so every one
+// #3652); timing pull range and connector wire range (#3652); timing spread-spectrum bandwidth and
+// mode (#4143); magnetic typical DCR (#2779). v33 shards are live, so every one
 // must be rebuilt and every engine redeployed together.
 constexpr uint32_t kFormatVersion = 34;
 
@@ -994,6 +995,17 @@ void row_io(Ar& ar, TimingRow& r) {
     ar.dbl(r.resonant_impedance);   // v30 (ABT #3426: electrical.resonantImpedance)
     ar.boolean(r.is_production);
     ar.dbl(r.pull_range);           // v34 (ABT #3652: electrical.pullRange)
+    ar.dbl(r.spread_bandwidth);     // v34 (ABT #4143: electrical.spreadSpectrum.bandwidth)
+    {  // v34 (ABT #4143: electrical.spreadSpectrum.mode, SpreadMode as u32)
+        uint32_t mode = static_cast<uint32_t>(r.spread_mode);
+        ar.u32(mode);
+        if constexpr (!Ar::writing) {
+            if (mode > kSpreadModeMax)
+                throw ShardError(ShardFault::BadValue,
+                                 "kelvin: corrupt shard (spread-spectrum mode out of range)");
+            r.spread_mode = static_cast<SpreadMode>(mode);
+        }
+    }
     io_order_code_facts(ar, r);  // v34, keep last
 }
 

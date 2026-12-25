@@ -1596,6 +1596,33 @@ struct AnalogRow : RowBase {
 
 // A catalogue timing device (quartz crystal / MEMS / XO / TCXO / ...). Browse-only projection
 // of timeBase.<subtype>.manufacturerInfo.datasheetInfo.electrical.
+// v34 (ABT #4143): how a spread-spectrum oscillator modulates its output, TDAS oscillator.json
+// electrical.spreadSpectrum.mode. Unstated is its own value: the record states no spread spectrum. A
+// string other than the schema's two is a data error (the extractor throws), never mapped.
+enum class SpreadMode : uint32_t {
+    Unstated = 0,
+    DownSpread = 1,    // below the nominal frequency only
+    CenterSpread = 2,  // symmetrically around it
+};
+inline constexpr uint32_t kSpreadModeMax = static_cast<uint32_t>(SpreadMode::CenterSpread);
+
+// The schema's enum string for a stated mode; throws for Unstated (there is no string).
+inline const char* spread_mode_name(SpreadMode m) {
+    switch (m) {
+        case SpreadMode::DownSpread: return "downSpread";
+        case SpreadMode::CenterSpread: return "centerSpread";
+        case SpreadMode::Unstated: break;
+    }
+    throw std::logic_error("spread_mode_name: the spread-spectrum mode is not stated");
+}
+
+// The mode a schema enum string names; nullopt for any other string (the caller throws).
+inline std::optional<SpreadMode> spread_mode_from(const std::string& s) {
+    for (uint32_t i = 1; i <= kSpreadModeMax; ++i)
+        if (s == spread_mode_name(static_cast<SpreadMode>(i))) return static_cast<SpreadMode>(i);
+    return std::nullopt;
+}
+
 struct TimingRow : RowBase {
     double frequency = kNaN();            // Hz
     double frequency_tolerance = kNaN();  // fraction (±)
@@ -1651,6 +1678,12 @@ struct TimingRow : RowBase {
     // Not carried, no resonator impedance was ever compared. NaN when unstated.
     double resonant_impedance = kNaN();
     bool is_production = false;
+    // v34 (ABT #4143): electrical.spreadSpectrum {bandwidth, mode} — the modulation of a
+    // spread-spectrum oscillator, a fraction of the nominal frequency (+/-2 % is 0.02). Stated by
+    // 54 records (TAS 179d9a8). Not carried, a +/-2 % part ranked first for a fixed-frequency
+    // 100 ppm one with nothing said. Both or neither: NaN / Unstated when the record states none.
+    double spread_bandwidth = kNaN();
+    SpreadMode spread_mode = SpreadMode::Unstated;
 };
 
 // A catalogue connector. Browse-only projection of connector.manufacturerInfo.datasheetInfo

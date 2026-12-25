@@ -1,0 +1,208 @@
+// Fix wave of Qarlos rounds 52-53: spread-spectrum clocks, bipolar transistors, package names and two
+// explanations. Real records, copied verbatim from TAS 179d9a8 into tests/fixtures/w7_misc_*.ndjson,
+// extracted into a shard, serialised and read back, browsed (the row the web receives), turned into
+// the ranker spec the way web/src/crossref.js builds it, and ranked.
+#include <stdexcept>
+#include <string>
+
+#include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+
+#include "Browse.hpp"
+#include "CrossRef.hpp"
+#include "Index.hpp"
+#include "Views.hpp"
+
+using nlohmann::json;
+
+namespace {
+std::string fixture(const char* f) { return std::string(KELVIN_TEST_DIR) + "/fixtures/" + f; }
+
+json nz(const json& v) { return v.is_number() && v.get<double>() > 0 ? v : json(nullptr); }
+json num_at(const json& r, const char* k) { return r.contains(k) ? nz(r[k]) : json(nullptr); }
+json raw(const json& r, const char* k) {
+    return r.contains(k) && !r[k].is_null() ? r[k] : json(nullptr);
+}
+json str_or_null(const json& r, const char* k) {
+    const std::string v = r.contains(k) && r[k].is_string() ? r[k].get<std::string>() : "";
+    return v.empty() ? json(nullptr) : json(v);
+}
+
+// web/src/crossref.js base().
+json base(const json& r) {
+    json s;
+    s["mpn"] = r.at("mpn");
+    s["length_m"] = num_at(r, "lengthM");
+    s["width_m"] = num_at(r, "widthM");
+    s["height_m"] = num_at(r, "heightM");
+    s["case_code"] = r.value("caseCode", "");
+    s["mount"] = r.value("mount", "");
+    s["lead_pitch_m"] = num_at(r, "leadPitchM");
+    s["is_production"] = raw(r, "is_production");
+    s["lifecycle_status"] = raw(r, "lifecycleStatus");
+    s["provenance_retracted"] = r.value("provenanceRetracted", false);
+    s["provenance_inferred_only"] = r.value("provenanceInferredOnly", false);
+    s["retracted_fields"] = r.contains("provenanceRetractedFields") &&
+                                    r["provenanceRetractedFields"].is_array()
+                                ? r["provenanceRetractedFields"]
+                                : json::array();
+    s["retraction_reason"] = r.value("provenanceRetractionReason", "");
+    s["box_axes_ambiguous"] = r.value("boxAxesAmbiguous", false);
+    return s;
+}
+
+// web/src/crossref.js XREF timing spec().
+json timing_spec(const json& r) {
+    json s = base(r);
+    const auto scaled = [&](const char* k, double f) {
+        const json v = raw(r, k);
+        return v.is_null() ? v : json(v.get<double>() * f);
+    };
+    s["subtype"] = r.value("device_type", "");
+    s["technology"] = r.value("technology", "");
+    s["device_type"] = r.value("device_type", "");
+    s["frequency"] = num_at(r, "frequency");
+    s["frequency_range_min"] = num_at(r, "frequency_min");
+    s["frequency_range_max"] = num_at(r, "frequency_max");
+    s["load_capacitance"] = num_at(r, "load_capacitance");
+    s["load_capacitance_pF"] = scaled("load_capacitance", 1e12);
+    s["built_in_capacitance"] = num_at(r, "built_in_capacitance");
+    s["esr"] = num_at(r, "esr");
+    s["resonant_impedance"] = num_at(r, "resonant_impedance");
+    s["output_type"] = str_or_null(r, "output_type");
+    s["mode"] = str_or_null(r, "mode");
+    s["enable_function"] = str_or_null(r, "enable_function");
+    s["supply_min_V"] = num_at(r, "vsupply_min");
+    s["supply_max_V"] = num_at(r, "vsupply_max");
+    s["current_consumption"] = num_at(r, "current_consumption");
+    s["tolerance_ppm"] = scaled("frequency_tolerance", 1e6);
+    s["stability_ppm"] = scaled("frequency_stability", 1e6);
+    s["rms_phase_jitter"] = num_at(r, "rms_phase_jitter");
+    s["pull_range"] = num_at(r, "pull_range");
+    s["spread_bandwidth"] = num_at(r, "spread_bandwidth");  // v34 (ABT #4143)
+    s["spread_mode"] = raw(r, "spread_mode");               // v34 (ABT #4143)
+    s["temp_min_C"] = raw(r, "temp_min_c");
+    s["temp_max_C"] = raw(r, "temp_max_c");
+    return s;
+}
+
+template <class Shard>
+json rows_by_mpn(const Shard& sh) {
+    json m = json::object();
+    const json page = kelvin::browse::browse_rows(sh, json{{"limit", 100}, {"curves", true}});
+    for (const auto& r : page.at("rows")) m[r.at("mpn").template get<std::string>()] = r;
+    return m;
+}
+
+std::string verdict_of(const json& c, const std::string& name) {
+    for (const auto& p : c.at("params"))
+        if (p.value("name", "") == name) return p.value("verdict", "");
+    return "";
+}
+bool has_note(const json& c, const std::string& needle) {
+    if (!c.contains("notes") || !c["notes"].is_array()) return false;
+    for (const auto& n : c["notes"])
+        if (n.get<std::string>().find(needle) != std::string::npos) return true;
+    return false;
+}
+// The original ranked against one substitute on its own; a rejected one is returned as well.
+json rank_in(const char* category, const json& orig, const json& sub) {
+    kelvin::crossref::Options opt;
+    opt.original_verified = true;
+    opt.max_results = 12;
+    const json r = kelvin::crossref::cross_reference(category, orig, json::array({sub}), opt);
+    REQUIRE(r.at("candidates").size() == 1);
+    return r.at("candidates").at(0);
+}
+}  // namespace
+
+// ── ABT #4143: spread-spectrum clocks ────────────────────────────────────────────────────────
+// EC2600ETTS-14.7456M TR (fixed frequency, +/-100 ppm) took ASSVP-14.7456MHZ-R-C16, modulated by
+// +/-2 %, first and with no word. On the old code the row has no spread_bandwidth and the result has
+// neither the parameter nor a note, so every case below fails there.
+namespace {
+json timing_rows() {
+    const json rows = rows_by_mpn(kelvin::deserialize_timing_shard(kelvin::serialize_shard(
+        kelvin::build_timing_shard(fixture("w7_misc_timing.ndjson")))));
+    REQUIRE(rows.size() == 7);
+    return rows;
+}
+json rank_timing(const json& rows, const char* o, const char* s) {
+    return rank_in("timeBase", timing_spec(rows.at(o)), timing_spec(rows.at(s)));
+}
+}  // namespace
+
+TEST_CASE("ABT #4143: the timing row carries the spread-spectrum bandwidth and mode",
+          "[w7-misc][w7-4143][timing][index]") {
+    const json r = timing_rows();
+    CHECK(r.at("ASSVP-14.7456MHZ-R-C16").at("spread_bandwidth") == 0.02);
+    CHECK(r.at("ASSVP-14.7456MHZ-R-C16").at("spread_mode") == "centerSpread");
+    CHECK(r.at("ASSVP-25.000MHZ-D02-T").at("spread_bandwidth") == 0.005);
+    CHECK(r.at("ASSVP-25.000MHZ-D02-T").at("spread_mode") == "downSpread");
+    CHECK(r.at("EC2600ETTS-14.7456M TR").at("spread_bandwidth").is_null());
+    CHECK(r.at("EC2600ETTS-14.7456M TR").at("spread_mode").is_null());
+}
+
+TEST_CASE("ABT #4143: a spread-spectrum part for a fixed-frequency original fails, major_review",
+          "[w7-misc][w7-4143][crossref][timing]") {
+    const json c = rank_timing(timing_rows(), "EC2600ETTS-14.7456M TR", "ASSVP-14.7456MHZ-R-C16");
+    INFO(c.dump(1));
+    CHECK(verdict_of(c, "spread_bandwidth") == "fail");
+    CHECK(c.at("grade") == "major_review");
+    CHECK(has_note(c, "modulated +/-2 % around the nominal frequency (20000 ppm)"));
+    CHECK(has_note(c, "the original's record states no spread spectrum"));
+    CHECK(c.at("direction") != "upgrade");
+    CHECK(c.at("direction") != "equivalent");
+}
+
+TEST_CASE("ABT #4143: two spread-spectrum parts are compared on the band they cover",
+          "[w7-misc][w7-4143][crossref][timing]") {
+    const json r = timing_rows();
+    {  // +/-0.25 % -> +/-1 %: outside.
+        const json c = rank_timing(r, "ASSVP-25.000MHZ-C02-T", "ASSVP-25.000MHZ-C08-T");
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "spread_bandwidth") == "fail");
+        CHECK(c.at("grade") == "major_review");
+    }
+    {  // 0.5 % down -> +/-0.25 %: a smaller figure, but it goes above the nominal frequency.
+        const json c = rank_timing(r, "ASSVP-25.000MHZ-D02-T", "ASSVP-25.000MHZ-C02-T");
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "spread_bandwidth") == "fail");
+        CHECK(has_note(c, "0.5 % below the nominal frequency"));
+    }
+    {  // +/-1 % -> +/-0.25 %: inside, less EMI reduction.
+        const json c = rank_timing(r, "ASSVP-25.000MHZ-C08-T", "ASSVP-25.000MHZ-C02-T");
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "spread_bandwidth") == "warn");
+        CHECK(has_note(c, "less spread-spectrum modulation"));
+        CHECK(c.at("grade") == "minor_review");
+    }
+    {  // The same modulation.
+        const json c = rank_timing(r, "ASSVP-25.000MHZ-C08-T", "ASSVP-25.000MHZ-C08");
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "spread_bandwidth") == "pass");
+        CHECK_FALSE(has_note(c, "spread"));
+    }
+}
+
+TEST_CASE("ABT #4143: a spread-spectrum original against a record stating none is unverified",
+          "[w7-misc][w7-4143][crossref][timing]") {
+    const json c = rank_timing(timing_rows(), "ASSVP-25.000MHZ-C08", "ASVDVN-25.000MHz-LC-T");
+    INFO(c.dump(1));
+    CHECK(verdict_of(c, "spread_bandwidth") == "unverified");
+    CHECK(has_note(c, "the original is a spread-spectrum clock, modulated +/-1 % around"));
+    CHECK(c.at("grade") != "drop_in");
+    CHECK(c.at("direction") != "upgrade");
+    CHECK(c.at("direction") != "equivalent");
+}
+
+TEST_CASE("ABT #4143: half of a spread-spectrum modulation, or an unknown mode, throws",
+          "[w7-misc][w7-4143][crossref][timing]") {
+    const json r = timing_rows();
+    const json orig = timing_spec(r.at("EC2600ETTS-14.7456M TR"));
+    json half = timing_spec(r.at("ASSVP-14.7456MHZ-R-C16"));
+    half["spread_mode"] = nullptr;
+    CHECK_THROWS_AS(rank_in("timeBase", orig, half), std::invalid_argument);
+    half["spread_mode"] = "upSpread";
+    CHECK_THROWS_AS(rank_in("timeBase", orig, half), std::invalid_argument);
+}

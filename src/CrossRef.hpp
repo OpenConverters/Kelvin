@@ -578,6 +578,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "rms_phase_jitter") return {"electrical.rmsPhaseJitter"};  // ABT #3115
         if (name == "resonant_impedance") return {"electrical.resonantImpedance"};  // ABT #3426
         if (name == "pull_range") return {"electrical.pullRange"};  // ABT #3652
+        if (name == "spread_bandwidth") return {"electrical.spreadSpectrum"};  // ABT #4143
         if (name == "supply_min_V" || name == "supply_max_V" || name == "current_consumption")
             return {"electrical.supply"};
         if (name == "technology") return {"electrical.technology"};
@@ -3542,6 +3543,8 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
     bool analog_primary_one_sided = false;
     bool isolation_class_lower = false;      // ABT #4064: established FAIL, cap major_review
     bool isolation_class_one_sided = false;  // ABT #4064: primary, cap minor_review
+    bool spread_spectrum_wider = false;      // ABT #4143: established FAIL, cap major_review
+    bool spread_spectrum_unverified = false;  // ABT #4143: primary, cap minor_review
     bool flexible_termination_lost = false;  // ABT #2783: established WARN, cap major_review
     bool digital_interface_differs = false;  // ABT #3145: established FAIL, cap major_review
     // A primary axis or identity compared outside the PARAM_SPECS loop, stated by one record only
@@ -8676,6 +8679,85 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                             "relying on the barrier for safety");
         }
     }
+    // A spread-spectrum clock (ABT #4143: ASSVP-14.7456MHZ-R-C16, +/-2 %, 20,000 ppm, came back
+    // first for EC2600ETTS-14.7456M TR, a fixed-frequency +/-100 ppm part, with no word on it).
+    // Decision 2026-12-25; TDAS states spreadSpectrum on spread-spectrum parts only, so an
+    // original without it is a fixed-frequency one:
+    //   * the substitute's modulation reaches outside the band the original's covers (none, for an
+    //     original that states none; [-b, 0] for downSpread, [-b, +b] for centerSpread): FAIL,
+    //     demoted, a note giving the spread, at best major_review (spread_spectrum_wider);
+    //   * both spread, the substitute's band inside the original's but not the same: WARN and
+    //     noted, the clock stays where the design accepts it but its EMI is spread less;
+    //   * the original spreads and the substitute's record states none: UNVERIFIED with a note,
+    //     demoted, at best minor_review, the direction 'unknown' (spread_spectrum_unverified);
+    //   * the same band: PASS; neither: no row.
+    if (cat == "timeBase") {
+        struct Spread {
+            double bandwidth;
+            SpreadMode mode;
+            double below() const { return bandwidth; }
+            double above() const { return mode == SpreadMode::CenterSpread ? bandwidth : 0.0; }
+            std::string said() const {
+                char b[64];
+                std::snprintf(b, sizeof b,
+                              mode == SpreadMode::CenterSpread ? "+/-%g %% around the nominal "
+                                                                 "frequency"
+                                                               : "%g %% below the nominal "
+                                                                 "frequency",
+                              bandwidth * 100.0);
+                return b;
+            }
+        };
+        const auto spread_of = [](const json& j) -> std::optional<Spread> {
+            const auto bandwidth = num(j, "spread_bandwidth");
+            const std::string mode = str(j, "spread_mode");
+            if (!bandwidth && mode.empty()) return std::nullopt;
+            const auto m = spread_mode_from(mode);
+            if (!bandwidth || !m)
+                throw std::invalid_argument("cross_reference: '" + str(j, "mpn") +
+                                            "' states half of a spread-spectrum modulation: "
+                                            "spread_bandwidth and spread_mode (downSpread / "
+                                            "centerSpread) go together");
+            return Spread{*bandwidth, *m};
+        };
+        const auto o_ss = spread_of(original), s_ss = spread_of(cand);
+        const auto beyond = [](double s, double o) { return s > o && !same_stated_value(s, o); };
+        if (s_ss && (!o_ss || beyond(s_ss->below(), o_ss->below()) ||
+                     beyond(s_ss->above(), o_ss->above()))) {
+            params.push_back({{"name", "spread_bandwidth"}, {"verdict", FAIL}});
+            demote();
+            penalty += opt.gate_weight * kVerdictFailPenalty;
+            ++worse;
+            spread_spectrum_wider = true;
+            char ppm[48];
+            std::snprintf(ppm, sizeof ppm, " (%.0f ppm)", s_ss->bandwidth * 1e6);
+            notes.push_back("spread-spectrum clock: the substitute's output is modulated " +
+                            s_ss->said() + ppm + "; the original's " +
+                            (o_ss ? "is modulated " + o_ss->said()
+                                  : std::string("record states no spread spectrum")) +
+                            " — not a substitute where the design relies on the original's "
+                            "frequency accuracy");
+        } else if (s_ss && (beyond(o_ss->below(), s_ss->below()) ||
+                            beyond(o_ss->above(), s_ss->above()))) {
+            params.push_back({{"name", "spread_bandwidth"}, {"verdict", WARN}});
+            demote();
+            penalty += opt.gate_weight * kVerdictWarnPenalty;
+            ++worse;
+            notes.push_back("less spread-spectrum modulation: the substitute's output is modulated " +
+                            s_ss->said() + ", the original's " + o_ss->said() +
+                            " — it lowers the clock's EMI peaks less; confirm the design's EMI "
+                            "margin");
+        } else if (s_ss) {
+            params.push_back({{"name", "spread_bandwidth"}, {"verdict", PASS}});
+        } else if (o_ss) {
+            params.push_back({{"name", "spread_bandwidth"}, {"verdict", UNVERIFIED}});
+            demote();
+            spread_spectrum_unverified = true;
+            notes.push_back("the original is a spread-spectrum clock, modulated " + o_ss->said() +
+                            "; the substitute's record states no spread spectrum — the design may "
+                            "rely on it to meet its EMI limit; confirm it from the datasheet");
+        }
+    }
     // A digital potentiometer's own ratings (ABT #4107: AD5270BCPZ20RL7, 20 kohm, took the 100 kohm
     // and 50 kohm parts of its series as drop_in, and TPL0401A-10, 10 kohm +/-20 % with 128
     // positions, for its 1024). Decision 2026-12-25; a digital-potentiometer original only:
@@ -13596,6 +13678,13 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
     //     (isolation_class_one_sided)                         primary    note, demoted, cap
     //                                                                    minor_review, direction
     //                                                                    'unknown'
+    //   spread-spectrum modulation beyond the original's
+    //     (decided 2026-12-25, ABT #4143;
+    //     spread_spectrum_wider)                              established FAIL, cap major_review
+    //   spread-spectrum modulation stated by the original
+    //     only (spread_spectrum_unverified)                   primary    note, demoted, cap
+    //                                                                    minor_review, direction
+    //                                                                    'unknown'
     //   IGBT isolated tab stated by one record only
     //     (ABT #3245; igbt_isolation_one_sided)               primary    note, demoted, cap
     //                                                                    minor_review, direction
@@ -13662,6 +13751,8 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                                     magnetic_application_one_sided ||
                                     // Insulation class stated by one record only (ABT #4064).
                                     isolation_class_one_sided ||
+                                    // Spread spectrum stated by the original only (ABT #4143).
+                                    spread_spectrum_unverified ||
                                     // An analog primary axis of its own block, one side only
                                     // (ABT #4107, #4108).
                                     analog_block_axis_one_sided ||
@@ -13678,6 +13769,8 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                                  magnetic_application_differs ||
                                  // A lower insulation class (ABT #4064).
                                  isolation_class_lower ||
+                                 // A modulation beyond the original's (ABT #4143).
+                                 spread_spectrum_wider ||
                                  // A flexible termination lost (ABT #2783).
                                  flexible_termination_lost ||
                                  // Different digital interfaces (ABT #3145).
@@ -13760,6 +13853,9 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                                             // An insulation class stated by one record only
                                             // (ABT #4064): not shown to be level or ahead.
                                             isolation_class_one_sided ||
+                                            // Spread spectrum stated by the original only
+                                            // (ABT #4143).
+                                            spread_spectrum_unverified ||
                                             // An analog primary axis of its own block, one side
                                             // only (ABT #4107, #4108).
                                             analog_block_axis_one_sided ||
