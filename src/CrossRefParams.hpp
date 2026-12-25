@@ -1018,7 +1018,9 @@ inline ParamOutcome isat_against_original_rating(const ParamSpec& spec, const nl
     const auto o_rated = detail::jnum(orig, "rated_current");
     const auto s_isat = isat_highest_stated(sp);
     if (!o_rated || !(*o_rated > 0) || !s_isat) return UNVERIFIED;
-    if (*s_isat >= *o_rated) return UNVERIFIED;
+    // The same stated figure in another binary rendering (0.7 against 0.7000000000000001 A) is
+    // not a shortfall (ABT #4038: LQW18AS22NG00 -> CW161009A-22NJ).
+    if (*s_isat >= *o_rated || same_stated_value(*s_isat, *o_rated)) return UNVERIFIED;
     return (*s_isat >= spec.tol_factor * *o_rated) ? WARN : FAIL;
 }
 // True when the saturation_current verdict for this pair came from the rule above
@@ -1027,7 +1029,8 @@ inline bool isat_below_original_rating(const nlohmann::json& orig, const nlohman
     if (!isat::resolve_points(orig).empty()) return false;
     const auto o_rated = detail::jnum(orig, "rated_current");
     const auto s_isat = isat_highest_stated(isat::resolve_points(sub));
-    return o_rated && *o_rated > 0 && s_isat && *s_isat < *o_rated;
+    return o_rated && *o_rated > 0 && s_isat && *s_isat < *o_rated &&
+           !same_stated_value(*s_isat, *o_rated);
 }
 
 // saturation_current gate: %-drop-normalized when either side states a real
