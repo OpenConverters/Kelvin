@@ -322,3 +322,67 @@ TEST_CASE("ABT #4146: each gap alone makes the direction unknown, a part's own c
     CHECK(verdict_of(h, "hfe_basis") == "unverified");
     CHECK(h.at("direction") == "unknown");
 }
+
+// ── ABT #4147: two explanations that did not match the pair ──────────────────────────────────
+namespace {
+// web/src/crossref.js XREF varistor spec().
+json varistor_spec(const json& r) {
+    json s = base(r);
+    s["value_si"] = num_at(r, "varistor_voltage");
+    s["max_continuous_dc_voltage"] = num_at(r, "max_continuous_dc_voltage");
+    s["max_continuous_ac_voltage"] = num_at(r, "max_continuous_ac_voltage");
+    s["energy_absorption"] = num_at(r, "energy_absorption");
+    s["energy_absorption_2ms"] = num_at(r, "energy_absorption_2ms");
+    s["clamping_voltage"] = num_at(r, "clamping_voltage");
+    s["peak_surge_current"] = num_at(r, "peak_surge_current");
+    s["capacitance"] = num_at(r, "capacitance");
+    s["diameter_kind"] = raw(r, "diameter_kind");
+    s["diameter_min"] = num_at(r, "diameter_min");
+    s["surge_waveform"] = r.value("surge_waveform", "");
+    s["clamping_current"] = num_at(r, "clamping_current");
+    s["temp_min_C"] = raw(r, "temp_min_c");
+    s["temp_max_C"] = raw(r, "temp_max_c");
+    s["technology"] = r.value("technology", "");
+    return s;
+}
+}  // namespace
+
+// The old reason was "a critical rating falls far below the original", with no figure.
+TEST_CASE("ABT #4147: a rejection on a critical rating names the rating and both values",
+          "[w7-misc][w7-4147][crossref][varistor]") {
+    const json rows = rows_by_mpn(kelvin::deserialize_varistor_shard(kelvin::serialize_shard(
+        kelvin::build_varistor_shard(fixture("w7_misc_varistor.ndjson")))));
+    const json o = varistor_spec(rows.at("V10P75P")), s = varistor_spec(rows.at("CV75K14BL1"));
+    REQUIRE(o.at("max_continuous_dc_voltage") == 102.0);
+    REQUIRE(s.at("max_continuous_dc_voltage") == 100.0);
+    const json c = rank_in("varistor", o, s);
+    INFO(c.dump(1));
+    CHECK(c.at("status") == "no_substitute");
+    CHECK(verdict_of(c, "max_continuous_dc_voltage") == "fail");
+    const std::string reason = c.at("reason");
+    CHECK(reason.find("maximum continuous DC voltage") != std::string::npos);
+    CHECK(reason.find("100 V is below the original's 102 V") != std::string::npos);
+    CHECK(reason.find("far below") == std::string::npos);
+}
+
+// "7050 4-SMD" against "4-SMD, No Lead": the old note said the ORIGINAL states no land dimensions.
+TEST_CASE("ABT #4147: a substitute that states no land is named as the one that does not",
+          "[w7-misc][w7-4147][crossref][timing][footprint]") {
+    const json rows = rows_by_mpn(kelvin::deserialize_timing_shard(kelvin::serialize_shard(
+        kelvin::build_timing_shard(fixture("w7_misc_timing_land.ndjson")))));
+    const char *sized = "EC2600ETTS-14.7456M TR", *generic = "ASD-14.7456MHZ-LCS-T";
+    REQUIRE(rows.at(sized).at("caseCode") == "7050 4-SMD");
+    REQUIRE(rows.at(generic).at("caseCode") == "4-SMD, No Lead");
+    const json c = rank_timing(rows, sized, generic);
+    INFO(c.dump(1));
+    CHECK(verdict_of(c, "footprint") == "unverified");
+    CHECK(has_note(c, "the original is 7050 4-SMD; the substitute's record states no land "
+                      "dimensions and no case size"));
+    CHECK_FALSE(has_note(c, "the original's record states no land dimensions"));
+
+    // The other way round it is the original that states none: that sentence stays.
+    const json r = rank_timing(rows, generic, sized);
+    INFO(r.dump(1));
+    CHECK(has_note(r, "the original's record states no land dimensions"));
+    CHECK_FALSE(has_note(r, "the substitute's record states no land"));
+}

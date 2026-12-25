@@ -24,7 +24,7 @@
 // The honesty rule (the FAE finding): when the ORIGINAL's specs are unverified,
 // a candidate can never be a clean 'recommended' — it is capped at 'partial' and
 // flagged original_unverified. A candidate whose primary value is out of range,
-// whose critical rating falls far below a KNOWN original, whose identity
+// whose critical rating falls short of a KNOWN original's, whose identity
 // parameters differ, or whose mount type is incompatible, is rejected outright.
 #pragma once
 #include <algorithm>
@@ -2189,6 +2189,36 @@ inline std::optional<std::string> fail_shortfall_note(const ParamSpec& spec, con
            " — not a match for the original; confirm the design accepts it";
 }
 
+// A critical rating (critical_ratings) as the notes and the reject text name it, with its unit.
+inline std::pair<const char*, const char*> critical_rating_name(const std::string& key) {
+    static const std::map<std::string, std::pair<const char*, const char*>> kWhat = {
+        {"vds", {"drain-source voltage rating", "V"}},
+        {"id", {"continuous drain current rating", "A"}},
+        {"vrrm", {"reverse voltage rating", "V"}},
+        {"if_avg", {"average forward current rating", "A"}},
+        {"rectified_output_current", {"bridge rectified output current rating", "A"}},
+        {"voltage", {"rated voltage", "V"}},
+        {"vces", {"collector-emitter voltage rating", "V"}},
+        {"vceo", {"collector-emitter voltage rating", "V"}},
+        {"ic", {"continuous collector current rating", "A"}},
+        {"max_continuous_dc_voltage", {"maximum continuous DC voltage", "V"}},
+        {"max_continuous_ac_voltage", {"maximum continuous AC voltage", "V"}},
+        {"energy_absorption", {"energy rating", "J"}},
+        {"energy_absorption_2ms", {"energy rating (2 ms)", "J"}}};
+    return kWhat.at(key);
+}
+// The reject text for a hard rating that falls short: which one, and both values (ABT #4147:
+// V10P75P, 102 Vdc, refused CV75K14BL1, 100 Vdc, as "falls far below" with no figure).
+inline std::string rating_shortfall_reason(const std::string& what, const std::string& unit,
+                                           double o, double s) {
+    const std::string u = unit.empty() ? "" : " " + unit;
+    char b[256];
+    std::snprintf(b, sizeof b, ": the substitute's %g%s is below the original's %g%s", s,
+                  u.c_str(), o, u.c_str());
+    return "a critical rating does not cover the original's — " + what + b +
+           (o != 0.0 ? " (" + signed_pct(100.0 * (s / o - 1.0)) + ")" : std::string());
+}
+
 // Score one candidate against the original. Returns a per-candidate JSON verdict.
 inline json score_candidate(const std::string& cat, const json& original_stated,
                             const json& cand_stated, const Options& opt) {
@@ -2477,7 +2507,7 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
     // regression nobody measured (Qarlos r17 27173223: AISC-0402HP-21NJ-T -> AC2218SQ-23NG,
     // rejected for no dimensions, read 'downgrade' though its every compared parameter was
     // equal or better).
-    auto reject = [&](const char* reason, bool unverifiable = false) {
+    auto reject = [&](const std::string& reason, bool unverifiable = false) {
         out["status"] = "no_substitute";
         out["reason"] = reason;
         out["penalty"] = 1e9;
@@ -6232,10 +6262,16 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
             // So does one resting on the end of the original's curve against the substitute's.
             if (hard_gate && isat::decided_past_curve_end(isat_curves))
                 notes.push_back(isat::two_curve_note(isat_curves));
-            if (hard_gate)
-                return reject(spec.dir == Dir::ExactMatch
-                                  ? "an identity parameter differs from the original"
-                                  : "a critical rating falls far below the original");
+            if (hard_gate) {
+                if (spec.dir == Dir::ExactMatch)
+                    return reject("an identity parameter differs from the original");
+                // A curve reading can decide against the stated figures: its note gives the values.
+                if (o && s && *s < *o)
+                    return reject(rating_shortfall_reason(param_label(spec.key),
+                                                          param_unit(spec.key), *o, *s));
+                return reject("a critical rating does not cover the original's — " +
+                              param_label(spec.key));
+            }
             demote();
             // A primary rating's FAIL grows with log(shortfall) beyond the fail limit (ABT #3888,
             // primary_fail_scale); every other FAIL keeps the flat penalty.
@@ -10388,23 +10424,7 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
         // the standoff-band rule above already notes every standoff below the original's.
         if ((v.verdict == WARN || (v.verdict == FAIL && !(r.hard && o))) && o && s &&
             !(protection && std::string(r.key) == "vrrm")) {
-            static const std::map<std::string, std::pair<const char*, const char*>> kWhat = {
-                {"vds", {"drain-source voltage rating", "V"}},
-                {"id", {"continuous drain current rating", "A"}},
-                {"vrrm", {"reverse voltage rating", "V"}},
-                {"if_avg", {"average forward current rating", "A"}},
-            {"rectified_output_current", {"bridge rectified output current rating", "A"}},
-                {"voltage", {"rated voltage", "V"}},
-                {"vces", {"collector-emitter voltage rating", "V"}},
-                {"vceo", {"collector-emitter voltage rating", "V"}},
-                {"ic", {"continuous collector current rating", "A"}},
-                {"max_continuous_dc_voltage", {"maximum continuous DC voltage", "V"}},
-                {"max_continuous_ac_voltage", {"maximum continuous AC voltage", "V"}},
-                {"energy_absorption", {"energy rating", "J"}},
-                {"energy_absorption_2ms", {"energy rating (2 ms)", "J"}}};
-            const auto it = kWhat.find(r.key);
-            const char* what = it != kWhat.end() ? it->second.first : r.key;
-            const char* unit = it != kWhat.end() ? it->second.second : "";
+            const auto [what, unit] = critical_rating_name(r.key);
             char b[320];
             std::snprintf(b, sizeof b, "%s %g %s against the original's %g %s (%s)", what, *s,
                           unit, *o, unit, signed_pct(100.0 * (*s / *o - 1.0)).c_str());
@@ -10418,7 +10438,12 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                                        "worst-case current and thermal margin are covered"));
         }
         if (v.verdict == FAIL) {
-            if (r.hard && o) return reject("a critical rating falls far below the original");
+            if (r.hard && o) {
+                const auto [what, unit] = critical_rating_name(r.key);
+                return reject(s ? rating_shortfall_reason(what, unit, *o, *s)
+                                : std::string("a critical rating does not cover the original's — ") +
+                                      what);
+            }
             demote();
             penalty += opt.gate_weight * v.penalty;
         } else if (v.verdict == WARN) {
@@ -11974,6 +11999,14 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                 // read as "states no land dimensions" against SB120's same 10.16 mm).
                 std::string why = "the original's record states no land dimensions, so its land "
                                   "pattern could not be established";
+                // The original names a sized case and it is the substitute that states no size
+                // (ABT #4147: EC2600ETTS-14.7456M TR, "7050 4-SMD", against
+                // ASD-14.7456MHZ-LCS-T, "4-SMD, No Lead").
+                if (!original_states_no_land && !o_lp && (!s_dims || !has_any_land(*s_dims)) &&
+                    says_no_land(str(cand, "package")) && says_no_land(str(cand, "case_code")))
+                    why = "the original is " + o_pkg +
+                          "; the substitute's record states no land dimensions and no case size "
+                          "that names a land, so its land pattern could not be established";
                 if (o_lp) {
                     why = "the original's record states no body dimensions and no case size "
                           "that names a land, only a lead pitch of " + mm(*o_lp) + " mm";
