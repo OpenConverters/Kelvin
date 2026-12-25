@@ -2580,6 +2580,9 @@ std::optional<BjtRow> extract_bjt(const json& env) {
             pos(h))
             r.hfe_max = *h;
     if (auto pd = get_num(*elec, "powerDissipation"); pos(pd)) r.power_dissipation = *pd;
+    // The package total of a multi-die part (v34, ABT #3652), beside dies[], not in electrical.
+    if (auto pp = get_num(*di, "packagePowerDissipation"); pos(pp))
+        r.package_power_dissipation = *pp;
     r.technology = get_str(*part, "technology").value_or("");
     r.polarity = polarity;
     // The stated qualification (v27, ABT #2990), verbatim; "" = not stated (the ranker reads that

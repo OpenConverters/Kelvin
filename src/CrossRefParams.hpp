@@ -1173,6 +1173,9 @@ inline const std::vector<ParamSpec>& params_for(const std::string& category) {
         // -> UNVERIFIED with a note; by neither, or against a plain BJT -> no row.
         {"input_voltage_max", D::Higher, 0.0, std::nullopt, false, false, nullptr},
         {"input_reverse_voltage_max", D::Higher, 0.0, std::nullopt, false, false, nullptr},
+        // The total power of a dual's package (ABT #3652; rule R1), as V_CBO: any lower value
+        // WARNs. The per-transistor power_dissipation above keeps its own band.
+        {"package_power_dissipation", D::Higher, 0.0, std::nullopt, false, false, nullptr},
         // The stated maximum DC current gain, the gain group's upper bound (ABT #3187; rule R1,
         // 2026-12-08). Natural direction: a maximum, so lower or equal passes (the substitute's
         // gain stays inside the original's upper bound) and ANY higher value WARNs (an infinite
@@ -1673,6 +1676,7 @@ inline std::string param_label(const std::string& key) {
         {"hfe_max", "maximum DC current gain (hFE max)"},
         {"input_voltage_max", "maximum input voltage"},                  // v34 (ABT #4026)
         {"input_reverse_voltage_max", "maximum reverse input voltage"},  // v34 (ABT #4026)
+        {"package_power_dissipation", "package power dissipation rating"},  // v34 (ABT #3652)
         {"max_continuous_dc_voltage", "maximum continuous DC voltage"},
         {"max_continuous_ac_voltage", "maximum continuous AC voltage"},
         {"energy_absorption", "energy rating"},

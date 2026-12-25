@@ -441,6 +441,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "vcbo") return {"electrical.collectorBaseVoltage"};
         if (name == "input_voltage_max") return {"electrical.inputVoltageMax"};  // #4026
         if (name == "input_reverse_voltage_max") return {"electrical.inputReverseVoltageMax"};
+        if (name == "package_power_dissipation") return {"packagePowerDissipation"};  // #3652
         if (name == "hfe_max") return {"electrical.dcCurrentGain"};
         if (name == "power_dissipation") return {"electrical.powerDissipation"};
         if (name == "vce_sat" || name == "vce_sat_basis") return {"electrical.saturationVoltage"};
@@ -5744,8 +5745,11 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // A BJT's power dissipation rating, stated by the original and not by the substitute (ABT
     // #3294): whether the substitute carries the heat is not known, so 'upgrade' and
     // 'equivalent' read 'unknown', as for direction_blind. No cap.
-    const bool bjt_power_unweighed = cat == "bjt" && num(original, "power_dissipation") &&
-                                     !num(cand, "power_dissipation");
+    // The package total of a dual likewise (ABT #3652).
+    const bool bjt_power_unweighed =
+        cat == "bjt" &&
+        ((num(original, "power_dissipation") && !num(cand, "power_dissipation")) ||
+         (num(original, "package_power_dissipation") && !num(cand, "package_power_dissipation")));
     bool analog_speed_unweighed = false;
     // The original's gain-bandwidth product is not on the substitute's record (ABT #3432:
     // LM224PT, 1.3 MHz, took ADA4084-4S and OP484S as drop_in): an amplifier is chosen on it, so
@@ -7039,6 +7043,39 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                               "the original's record states none",
                               *s_p);
                 notes.push_back(std::string(b) + " — confirm it from the datasheet");
+            }
+        }
+        // The total power of a dual BJT's package (package_power_dissipation in kBjt; ABT #3652,
+        // rule R1 2026-12-08: PEMB13, 0.3 W, took MUN5133DW1T1G, 0.25 W, with no word). Named as
+        // the ratings above; stated by one record only is UNVERIFIED and noted, no demotion and
+        // no cap (the direction: bjt_power_unweighed); neither, no row.
+        if (cat == "bjt") {
+            const auto o_t = num(original, "package_power_dissipation"),
+                       s_t = num(cand, "package_power_dissipation");
+            const std::string v = verdict_of("package_power_dissipation");
+            char b[240];
+            if (v == WARN && o_t && s_t) {
+                std::snprintf(b, sizeof b,
+                              "lower package power dissipation rating (all transistors "
+                              "conducting): %g W against the original's %g W (%s)",
+                              *s_t, *o_t, signed_pct(100.0 * (*s_t / *o_t - 1.0)).c_str());
+                notes.push_back(std::string(b) +
+                                " — re-verify the junction temperature with every transistor "
+                                "loaded");
+            } else if (v == UNVERIFIED && o_t.has_value() != s_t.has_value()) {
+                if (o_t)
+                    std::snprintf(b, sizeof b,
+                                  "the original's package power dissipation rating (all "
+                                  "transistors conducting) is %g W; the substitute's record "
+                                  "states none",
+                                  *o_t);
+                else
+                    std::snprintf(b, sizeof b,
+                                  "package power dissipation rating (all transistors conducting) "
+                                  "stated by the substitute only (%g W); the original's record "
+                                  "states none",
+                                  *s_t);
+                notes.push_back(std::string(b) + " — confirm it from the datasheets");
             }
         }
         // A BJT's collector-base voltage rating V_CBO (vcbo in kBjt; ABT #3093, rule R1

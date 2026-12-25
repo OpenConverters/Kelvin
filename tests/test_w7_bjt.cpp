@@ -79,6 +79,7 @@ json bjt_spec(const json& r) {
     s["hfe_max"] = num_at(r, "hfe_max");
     s["input_voltage_max"] = num_at(r, "input_voltage_max");                  // v34 (ABT #4026)
     s["input_reverse_voltage_max"] = num_at(r, "input_reverse_voltage_max");  // v34 (ABT #4026)
+    s["package_power_dissipation"] = num_at(r, "package_power_dissipation");  // v34 (ABT #3652)
     s["die_configuration"] = str_or_null(r, "die_configuration");
     s["internal_connection"] = str_or_null(r, "internal_connection");
     return s;
@@ -189,4 +190,62 @@ TEST_CASE("ABT #4026: a plain transistor has no input limit to compare: no row, 
     CHECK(verdict_of(c, "configuration") == "fail");  // what the difference is
     CHECK(verdict_of(c, "input_voltage_max").empty());
     CHECK_FALSE(has_note(c, "input voltage"));
+}
+
+// ── ABT #3652: the total power of a dual BJT's package ───────────────────────────────────────
+// PEMB13 (0.3 W for the package) took MUN5133DW1T1G (0.25 W) with no row and no word: the field
+// sits beside dies[] and was never read. The first two cases fail on the old code, which has no
+// such row; the last one pins that neither record stating it stays silent.
+namespace {
+const char* const k3652 = "w7_3652_bjt_package_power.ndjson";
+}
+
+TEST_CASE("ABT #3652: a dual BJT's lower package power warns and names both ratings",
+          "[w7-3652][crossref][bjt]") {
+    const json r = bjt_rows(k3652, 4);
+    REQUIRE(r.at("PEMB13").at("package_power_dissipation") == 0.3);
+    REQUIRE(r.at("MUN5133DW1T1G").at("package_power_dissipation") == 0.25);
+    CHECK(r.at("PEMB13").at("power_dissipation") == 0.2);  // still per transistor
+    CHECK(r.at("BC857S").at("package_power_dissipation").is_null());
+
+    const json c = rank_one(r, "PEMB13", "MUN5133DW1T1G");
+    INFO(c.dump(1));
+    CHECK(verdict_of(c, "package_power_dissipation") == "warn");
+    CHECK(has_note(c, "lower package power dissipation rating (all transistors conducting): "
+                      "0.25 W against the original's 0.3 W"));
+    const json u = rank_one(r, "MUN5133DW1T1G", "PEMB13");
+    INFO(u.dump(1));
+    CHECK(verdict_of(u, "package_power_dissipation") == "pass");
+    CHECK_FALSE(has_note(u, "package power dissipation"));
+
+    const auto back = kelvin::deserialize_bjt_shard(
+        kelvin::serialize_shard(kelvin::build_bjt_shard(fixture(k3652))));
+    REQUIRE(back.rows.size() == 4);
+    CHECK(back.rows[0].package_power_dissipation == 0.3);
+}
+
+TEST_CASE("ABT #3652: a package power stated by one record only is unverified with a note",
+          "[w7-3652][crossref][bjt]") {
+    const json r = bjt_rows(k3652, 4);
+    // Infineon BC857S (none) -> Toshiba HN1A01FU (0.2 W), both dual PNP in SOT-363.
+    const json s = rank_one(r, "BC857S", "HN1A01FU");
+    INFO(s.dump(1));
+    CHECK(verdict_of(s, "package_power_dissipation") == "unverified");
+    CHECK(has_note(s, "stated by the substitute only (0.2 W)"));
+
+    // The same dual with the rating taken off its row: nothing else differs, and 'equivalent'
+    // would claim the package carries the same heat.
+    json bare = bjt_spec(r.at("PEMB13"));
+    bare["package_power_dissipation"] = nullptr;
+    const json o = kelvin::crossref::cross_reference("bjt", bjt_spec(r.at("PEMB13")),
+                                                     json::array({bare}))
+                       .at("candidates").at(0);
+    INFO(o.dump(1));
+    CHECK(verdict_of(o, "package_power_dissipation") == "unverified");
+    CHECK(has_note(o, "the original's package power dissipation rating (all transistors "
+                      "conducting) is 0.3 W; the substitute's record states none"));
+    CHECK(o.at("direction") == "unknown");
+
+    const json n = rank_one(r, "BC857S", "BC857S");
+    CHECK(verdict_of(n, "package_power_dissipation").empty());
 }

@@ -716,6 +716,7 @@ void row_io(Ar& ar, BjtRow& r) {
     ar.boolean(r.darlington_stated); // v30
     ar.dbl(r.input_voltage_max);          // v34 (ABT #4026: electrical.inputVoltageMax)
     ar.dbl(r.input_reverse_voltage_max);  // v34 (ABT #4026)
+    ar.dbl(r.package_power_dissipation);  // v34 (ABT #3652: packagePowerDissipation)
 }
 
 template <class Ar>

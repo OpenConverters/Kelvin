@@ -272,6 +272,7 @@ inline const FieldTable<BjtRow>& fields<BjtRow>() {
          {"hfe_max", &BjtRow::hfe_max},        // v27 (ABT #3187)
          {"input_voltage_max", &BjtRow::input_voltage_max},  // v34 (ABT #4026)
          {"input_reverse_voltage_max", &BjtRow::input_reverse_voltage_max},
+         {"package_power_dissipation", &BjtRow::package_power_dissipation},  // v34 (ABT #3652)
          {"body_length", &BjtRow::length_m},
          {"body_width", &BjtRow::width_m},
          {"body_height", &BjtRow::height_m}},  // v25

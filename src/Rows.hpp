@@ -937,6 +937,11 @@ struct BjtRow : RowBase {
     // 590 records state both at top level and 209 identical duals per transistor (TAS 179d9a8).
     double input_voltage_max = kNaN();
     double input_reverse_voltage_max = kNaN();
+    // v34 (ABT #3652): the total power of a multi-die PACKAGE with every die conducting, W, SAS
+    // bjt.json datasheetInfo.packagePowerDissipation (legal only beside dies[]).
+    // power_dissipation above stays the per-transistor rating. NaN when unstated; never derived
+    // from the per-transistor figure. 247 of the 249 identical duals state it (TAS 179d9a8).
+    double package_power_dissipation = kNaN();
     bool no_thermal() const { return !present(tj_max); }
 };
 

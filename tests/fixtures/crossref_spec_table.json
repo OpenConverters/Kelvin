@@ -500,6 +500,7 @@
       {"key":"manufacturer","row":"manufacturer","kind":"verbatim"},
       {"key":"mount","row":"mount","kind":"orEmpty"},
       {"key":"mpn","row":"mpn","kind":"verbatim"},
+      {"key":"package_power_dissipation","row":"package_power_dissipation","kind":"positive"},
       {"key":"polarity","row":"polarity","kind":"truthyOrNull"},
       {"key":"power_dissipation","row":"power_dissipation","kind":"positive"},
       {"key":"prebiased","row":"prebiased","kind":"booleanOrNull"},
