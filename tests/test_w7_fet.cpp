@@ -186,3 +186,18 @@ TEST_CASE("ABT #4049: a forward voltage with no test current is said to state no
     CHECK_FALSE(has_note(c, "at no forward current"));
 }
 
+
+// ABT #3268. BSC010N04LS6 stores the sheet's MAXIMUM 2.3 V as its nominal (a TAS defect), and the
+// note then said "its maximum is higher still", which is false. All the record proves is that the
+// maximum is at least the stated figure, so above the original's 2 V. Old code fails both notes.
+TEST_CASE("ABT #3268: a nominal gate threshold above the original's maximum claims no higher one",
+          "[qarlos-3268][crossref][mosfet]") {
+    const json rows = mosfets();
+    const json c = rank("mosfet", mosfet_spec(rows.at("Diodes Inc.|DMTH3002LPS")),
+                        mosfet_spec(rows.at("Infineon|BSC010N04LS6")));
+    INFO(c.dump(1));
+    CHECK(verdict_of(c, "vgs_threshold_max") == "warn");
+    CHECK(has_note(c, "so its maximum is above it too"));
+    CHECK_FALSE(has_note(c, "higher still"));
+}
+

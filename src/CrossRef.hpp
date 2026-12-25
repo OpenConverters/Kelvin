@@ -10712,7 +10712,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                     "TYPICAL Vgs(th) is " + volts(*s_typ) +
                                     " V, already above the original's guaranteed maximum of " +
                                     volts(*o_th) +
-                                    " V, so its maximum is higher still — a downgrade for the "
+                                    " V, so its maximum is above it too — a downgrade for the "
                                     "original's gate drive (a logic-level drive may not enhance "
                                     "it fully); check the drive voltage against the substitute's "
                                     "datasheet");
