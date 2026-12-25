@@ -4884,7 +4884,10 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             // the rail the board provides — a 3.3 V-only ECX-P35BN offered for a 2.5-3.3 V
             // AK2F3PBQ1 came back major_review (Qarlos r16 26859036). The note names both
             // ranges so the rejection says why. One side unstated stays UNVERIFIED (below).
-            if (verdict == FAIL) {
+            // Only the two ends of the range reject (ABT #4022). A supply current past the table's
+            // fail limit is a FAIL row with its own note below: ASA2-26.000MHZ-L-T (1.8 V, 5 mA)
+            // -> 7XL-26.000MDD-T (1.8 V, 30 mA) was rejected as "supply range does not cover".
+            if (verdict == FAIL && spec.key != "current_consumption") {
                 // ABT #3233 (R4: a note states only what the records support). The records give
                 // the original's specified WINDOW, not the rail the design uses. A substitute
                 // window that overlaps it runs on the rails inside the overlap and not on the
@@ -4911,7 +4914,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             }
             // A higher supply current is a verdict, so it says so (Qarlos r34, seed 36389375:
             // SG-8018CG 16.0000M-TJHSA0, 3.5 mA against AMPMAFB-16.0000T's 1.3 mA, carried a bare
-            // 'warn' current_consumption row and no word). Verdict, penalty and grade unchanged.
+            // 'warn' current_consumption row and no word). Verdict and penalty are the table's.
             if (spec.key == "current_consumption" && (verdict == WARN || verdict == FAIL)) {
                 const auto oi = num(original, "current_consumption"),
                            si = num(cand, "current_consumption");
