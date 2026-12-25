@@ -3448,6 +3448,13 @@ std::optional<MagneticRow> extract_magnetic(const json& env) {
             // Which bound the resolver returned (owner 2026-11-14): the MAXIMUM when the
             // record states one, else its nominal (a bare number reads as a nominal).
             r.dcr_is_maximum = dcr_src && dcr_src->is_object() && dcr_src->contains("maximum");
+            // The typical figure on its own (ABT #2779), from the same field: a stated nominal,
+            // or a bare number.
+            if (dcr_src && (dcr_src->is_number() || get_num(*dcr_src, "nominal")))
+                if (const double typ = PEAS::resolve_dimensional_values(
+                        *dcr_src, PEAS::DimensionalValues::NOMINAL);
+                    typ > 0)
+                    r.dcr_typical = typ;
         }
         auto srf = get_num(elec, "selfResonantFrequency");
         if (srf && *srf > 0) r.srf = *srf;

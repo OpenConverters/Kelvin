@@ -48,6 +48,9 @@ export const XREF = [
       saturation_points: Array.isArray(r.saturation_points) && r.saturation_points.length
         ? r.saturation_points : null,
       rated_current: nz(r.rated_current), dcr: nz(r.dcr), srf: nz(r.srf),
+      // v34 (Alf 2026-12-24, ABT #2779): the maximum and the typical DCR the record states, null
+      // when not that kind; the ranker compares the kind both records state.
+      dcr_maximum: nz(r.dcr_maximum), dcr_typical: nz(r.dcr_typical),
       // v20 (Qarlos 2026-11-09): the operating range, which the substitute must cover at both
       // ends. Raw, NOT through nz(): a cold limit is negative and 0 degC is a real rating.
       // Absent -> null -> UNVERIFIED in the ranker.
@@ -965,6 +968,8 @@ const BEAD_VARIANT = {
   spec: (r) => ({ ...base(r), impedance_100mhz: nz(r.impedance_100mhz),
     impedance_peak: nz(r.impedance_peak), impedance_peak_freq: nz(r.impedance_peak_freq),
     srf: nz(r.srf), dcr: nz(r.dcr), rated_current: nz(r.rated_current),
+    // v34 (Alf 2026-12-24, ABT #2779): as on the inductor model.
+    dcr_maximum: nz(r.dcr_maximum), dcr_typical: nz(r.dcr_typical),
     // The operating range, compared as for an inductor (the ranker's kChipBead carries the
     // magnetic rule): MFBA3V1608K-471-R (to 150 degC) took a 125 degC MMZ1608 as 'upgrade'
     // because the bead spec never passed it (Qarlos r9 seed 23088792). Raw, NOT through

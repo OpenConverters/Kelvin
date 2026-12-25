@@ -853,6 +853,7 @@ void row_io(Ar& ar, MagneticRow& r) {
     }
     ar.boolean(r.is_production);
     io_order_code_facts(ar, r);  // v34, keep last
+    ar.dbl(r.dcr_typical);  // v34 (Alf 2026-12-24, ABT #2779)
 }
 
 template <class Ar>
