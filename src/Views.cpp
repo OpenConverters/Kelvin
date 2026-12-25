@@ -684,8 +684,10 @@ CurvePts read_ripple_table(const json* c, std::initializer_list<const char*> x_u
 // diameter is read as an upright can, which turned a 9.53 mm-long PTF65 into a 3.68 x 3.68 mm
 // footprint standing 9.53 mm tall (ABT #2032).
 // `upright_disc`: the body is a disc standing on its leads (see the diameter fold below).
+// `diameter_at`: which bound of a tolerated diameter is the body's (a varistor's: MAXIMUM).
 void fill_dimensions(RowBase& r, const json& di, const json& part, bool lies_flat = false,
-                     bool upright_disc = false) {
+                     bool upright_disc = false,
+                     PEAS::DimensionalValues diameter_at = PEAS::DimensionalValues::NOMINAL) {
     // Mount type first: `thickness` below needs it, because the same T label names a
     // different axis on a chip than on a leaded body. Three schemas spell the SAME fact
     // three ways: `mechanical.assemblyType` (semiconductors, magnetics),
@@ -710,7 +712,7 @@ void fill_dimensions(RowBase& r, const json& di, const json& part, bool lies_fla
         if (auto v = resolve_field(src, "length"); pos(v)) r.length_m = *v;
         if (auto v = resolve_field(src, "width"); pos(v)) r.width_m = *v;
         if (auto v = resolve_field(src, "height"); pos(v)) r.height_m = *v;
-        std::optional<double> dia = resolve_field(src, "diameter");
+        std::optional<double> dia = resolve_field(src, "diameter", diameter_at);
         // Lead pitch of a leaded body: CAS states it as mechanical.dimensions.pitch (only
         // in the nested drawing — a connector's mechanical.pitch is its CONTACT pitch, its
         // own axis). Else the record's own drilled two-hole landPattern states it as the
@@ -737,7 +739,7 @@ void fill_dimensions(RowBase& r, const json& di, const json& part, bool lies_fla
                 if (auto v = resolve_field(*mech, "width"); pos(v)) r.width_m = *v;
             if (!present(r.height_m))
                 if (auto v = resolve_field(*mech, "height"); pos(v)) r.height_m = *v;
-            if (!pos(dia)) dia = resolve_field(*mech, "diameter");
+            if (!pos(dia)) dia = resolve_field(*mech, "diameter", diameter_at);
         }
         // A cylindrical body (an electrolytic can, an axial part) states a DIAMETER
         // instead of a footprint: the board area it occupies is diameter x diameter,
@@ -2753,7 +2755,31 @@ std::optional<VaristorRow> extract_varistor(const json& env) {
     r.mpn = *mpn;
     r.order_codes = read_orderable_codes(*mi, *mpn);  // v28
     r.manufacturer = *manuf;
-    fill_dimensions(r, *di, *part);
+    // A metal-oxide varistor whose record states a diameter and no length or width is a disc, not
+    // a can (ABT #4023): 2,051 records, folded into a D x D land (201KD14, "15.25 x 15.25 mm").
+    // Its diameter is read at the MAXIMUM (then nominal, then minimum): the body has to fit, and at
+    // the midpoint 511KH20J (19 to 23.5 mm) read smaller than 511KK20J (at most 23 mm).
+    //  * stated leaded (tht): the upright disc of fill_dimensions, D along the board and D tall,
+    //    the thickness its depth (unstated on every record so far, so the width stays unstated);
+    //  * mount not stated (1,782 of them): nothing says how the disc sits, so only what holds
+    //    either way is read, one land axis of D. No width and no height is claimed.
+    //  * stated surface-mount: the D x D fold stands (a disc lying flat).
+    const json* mech = obj_get(*di, "mechanical");
+    const std::string mount =
+        mech ? crossref::normalize_mount(get_str(*mech, "assemblyType").value_or("")) : "";
+    auto drawn = [&](const char* key) {
+        if (!mech) return false;
+        const json* nested = obj_get(*mech, "dimensions");
+        return mech->contains(key) || (nested && nested->contains(key));
+    };
+    const bool disc = get_str(*part, "technology").value_or("") == "metalOxide" &&
+                      drawn("diameter") && !drawn("length") && !drawn("width") && mount != "smd";
+    fill_dimensions(r, *di, *part, /*lies_flat=*/false, /*upright_disc=*/disc,
+                    PEAS::DimensionalValues::MAXIMUM);
+    if (disc && mount != "leaded") {
+        r.width_m = kNaN();
+        if (!drawn("height")) r.height_m = kNaN();
+    }
     r.varistor_voltage = *vnom;
     // Unstated stays NaN (owner 2026-11-15): unknown, never 0.
     if (auto x = get_num(*elec, "clampingVoltage"); pos(x)) r.clamping_voltage = *x;

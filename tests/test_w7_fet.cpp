@@ -351,3 +351,30 @@ TEST_CASE("ABT #4046: a MOSFET's time-limited Id and ambient-only Pd are named w
         CHECK_FALSE(has_note(c, "7.5 A at 25 degC ambient"));
     }
 }
+
+
+// ABT #4023. A disc varistor states a diameter only. Old code folded it like an upright can (D x D,
+// no height) at the midpoint of the tolerance: 511KH20J 21.25 x 21.25 mm, so every CHECK on the
+// rows fails, and 511KK20J (at most 23 mm) read "one case size larger" than it.
+TEST_CASE("ABT #4023: a disc varistor's diameter is one land axis, read at its maximum",
+          "[qarlos-4023][crossref][varistor]") {
+    const json rows = varistors();
+    // Neither YAGEO record states a mount: one axis, nothing claimed for the other two.
+    const json &kh = rows.at("YAGEO|511KH20J"), &kk = rows.at("YAGEO|511KK20J");
+    CHECK(kh.at("lengthM") == 0.0235);
+    CHECK(kh.at("widthM").is_null());
+    CHECK(kh.at("heightM").is_null());
+    CHECK(kk.at("lengthM") == 0.023);
+    CHECK(kk.at("widthM").is_null());
+    // MOV-20D201K states tht: an upright disc, D along the board and D tall, no thickness.
+    const json& mov = rows.at("Bourns|MOV-20D201K");
+    CHECK(mov.at("lengthM") == 0.02);
+    CHECK(mov.at("widthM").is_null());
+    CHECK(mov.at("heightM") == 0.02);
+
+    const json c = rank("varistor", varistor_spec(kh), varistor_spec(kk));
+    INFO(c.dump(1));
+    CHECK(verdict_of(c, "footprint") == "unverified");
+    CHECK(has_note(c, "width not stated"));
+    CHECK_FALSE(has_note(c, "one case size larger"));
+}
