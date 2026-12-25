@@ -1136,6 +1136,65 @@ inline int isolation_class_level(IsolationClass c) {
     throw std::logic_error("isolation_class_level: the isolation class is not stated");
 }
 
+// v34 (ABT #3145, #3304): one digital interface a programmable analog IC offers, AAS
+// utils.json#/$defs/digitalInterface. A part may offer several, so a row holds a set of them (one
+// bit each, digital_interface_bit); an empty set is "not stated", never "none". A string outside
+// the schema's list is a data error (the extractor throws).
+enum class DigitalInterface : uint32_t {
+    Spi = 0,
+    I2c = 1,
+    Parallel = 2,
+    Microwire = 3,
+    PinStrap = 4,
+    SerialLvds = 5,
+    ParallelLvds = 6,
+    Jesd204 = 7,
+    UpDown = 8,
+    PushButton = 9,
+    BitstreamCmos = 10,
+    BitstreamLvds = 11,
+    Manchester = 12,
+};
+inline constexpr uint32_t kDigitalInterfaceCount = 13;
+inline constexpr uint32_t kDigitalInterfaceMask = (1u << kDigitalInterfaceCount) - 1u;
+inline constexpr uint32_t digital_interface_bit(DigitalInterface i) {
+    return 1u << static_cast<uint32_t>(i);
+}
+// The 1-bit output of a bare delta-sigma modulator: a different class from a host interface, the
+// design's own decimation filter makes the samples.
+inline constexpr uint32_t kModulatorBitstreamMask =
+    digital_interface_bit(DigitalInterface::BitstreamCmos) |
+    digital_interface_bit(DigitalInterface::BitstreamLvds) |
+    digital_interface_bit(DigitalInterface::Manchester);
+
+// The schema's enum string.
+inline const char* digital_interface_name(DigitalInterface i) {
+    switch (i) {
+        case DigitalInterface::Spi: return "SPI";
+        case DigitalInterface::I2c: return "I2C";
+        case DigitalInterface::Parallel: return "parallel";
+        case DigitalInterface::Microwire: return "microwire";
+        case DigitalInterface::PinStrap: return "pinStrap";
+        case DigitalInterface::SerialLvds: return "serialLVDS";
+        case DigitalInterface::ParallelLvds: return "parallelLVDS";
+        case DigitalInterface::Jesd204: return "JESD204";
+        case DigitalInterface::UpDown: return "upDown";
+        case DigitalInterface::PushButton: return "pushButton";
+        case DigitalInterface::BitstreamCmos: return "bitstreamCmos";
+        case DigitalInterface::BitstreamLvds: return "bitstreamLvds";
+        case DigitalInterface::Manchester: return "manchester";
+    }
+    throw std::logic_error("digital_interface_name: not a digital interface");
+}
+
+// The interface a schema enum string names; nullopt for any other string (the caller throws).
+inline std::optional<DigitalInterface> digital_interface_from(const std::string& s) {
+    for (uint32_t i = 0; i < kDigitalInterfaceCount; ++i)
+        if (s == digital_interface_name(static_cast<DigitalInterface>(i)))
+            return static_cast<DigitalInterface>(i);
+    return std::nullopt;
+}
+
 // A catalogue magnetic (inductor / transformer / coupled-inductor / choke / chip-bead). Every
 // electrical datum is nullable (NaN when the datasheet omits it) — that is deliberate: the
 // magnetic selector RANKS on what is present rather than gating on it, so a part with a null
@@ -1400,6 +1459,22 @@ struct AnalogRow : RowBase {
     // isolated converters, amplifiers and current sensors (TAS 2bf5301).
     IsolationClass isolation_class = IsolationClass::Unstated;
     bool is_production = false;
+    // v34 (ABT #4065): a converter's integral nonlinearity (AAS adc / dac
+    // electrical.integralNonlinearity), in LSB as stated: an LSB is full scale / 2^resolution, so
+    // two parts are compared as a fraction of full scale, never on this number. Stated by 1,135
+    // ADC and 28 DAC records (TAS 179d9a8); NaN when unstated.
+    double integral_nonlinearity = kNaN();
+    // v34 (ABT #3145): the digital interfaces the record states (electrical.digitalInterface), a
+    // set of digital_interface_bit; 0 = not stated. Stated by 51 ADC and 46 DAC records (TAS
+    // 179d9a8), and by the digital potentiometers.
+    uint32_t digital_interface = 0;
+    // v34 (ABT #3652): the insulation of an isolation barrier (PEAS isolationRating
+    // electrical.isolation), NaN when unstated: the maximum surge isolation voltage (surgeVoltage,
+    // V) and the external creepage and clearance (m). Of 358 digital isolators 245 state the
+    // surge voltage, 248 the creepage and 212 the clearance (TAS 179d9a8).
+    double surge_isolation_voltage = kNaN();
+    double creepage = kNaN();
+    double clearance = kNaN();
 };
 
 // A catalogue timing device (quartz crystal / MEMS / XO / TCXO / ...). Browse-only projection

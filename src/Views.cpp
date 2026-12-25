@@ -3660,6 +3660,25 @@ std::optional<AnalogRow> extract_analog(const json& env) {
         set_if_pos(r.cmrr, get_num(*elec, "commonModeRejectionRatio"));
         set_if_pos(r.resolution, get_num(*elec, "resolution"));
         set_if_pos(r.sample_rate, get_num(*elec, "sampleRate"));
+        // The stated digital interfaces (ABT #3145), the schema's enum, as a set. Absent, null or
+        // an empty list states none; anything else that is not a list of the enum is a data
+        // error, never a guess.
+        if (const json* di_list = obj_get(*elec, "digitalInterface");
+            di_list && !di_list->is_null()) {
+            if (!di_list->is_array())
+                throw std::invalid_argument(r.mpn + ": electrical.digitalInterface " +
+                                            di_list->dump() + " is not a list");
+            for (const json& s : *di_list) {
+                const auto i = s.is_string() ? digital_interface_from(s.get<std::string>())
+                                             : std::nullopt;
+                if (!i)
+                    throw std::invalid_argument(r.mpn + ": electrical.digitalInterface " +
+                                                s.dump() + " is not an AAS digital interface");
+                r.digital_interface |= digital_interface_bit(*i);
+            }
+        }
+        // A converter's INL (ABT #4065), in LSB as the schema defines it.
+        set_if_pos(r.integral_nonlinearity, get_num(*elec, "integralNonlinearity"));
         set_if_pos(r.on_resistance, get_num(*elec, "onResistance"));
         set_if_pos(r.offset_drift, get_num(*elec, "inputOffsetVoltageDrift"));
         // A comparator states its propagation delay as a number, a digital isolator as a PEAS
@@ -3716,6 +3735,10 @@ std::optional<AnalogRow> extract_analog(const json& env) {
             set_if_pos(r.isolation_duration_s, resolve_field(*iso, "withstandVoltageDuration"));
             // Common-mode transient immunity (ABT #3171), V/s.
             set_if_pos(r.cmti, resolve_field(*iso, "cmti"));
+            // The surge isolation voltage (V), creepage and clearance (m) (ABT #3652).
+            set_if_pos(r.surge_isolation_voltage, resolve_field(*iso, "surgeVoltage"));
+            set_if_pos(r.creepage, resolve_field(*iso, "creepage"));
+            set_if_pos(r.clearance, resolve_field(*iso, "clearance"));
             // The insulation class (ABT #4064), the schema's enum. Absent or null stays
             // Unstated; any other value is a data error, never a guess.
             if (const json* cls = obj_get(*iso, "isolationType"); cls && !cls->is_null()) {

@@ -393,6 +393,10 @@ inline const FieldTable<AnalogRow>& fields<AnalogRow>() {
          {"isolated_power_vout_max", &AnalogRow::isolated_power_vout_max},  // v27 (ABT #3169)
          {"cmti", &AnalogRow::cmti},                          // v27 (ABT #3171)
          {"output_current", &AnalogRow::output_current},      // ABT #3731
+         {"integral_nonlinearity", &AnalogRow::integral_nonlinearity},  // v34 (ABT #4065), LSB
+         {"surge_isolation_voltage", &AnalogRow::surge_isolation_voltage},  // v34 (ABT #3652)
+         {"creepage", &AnalogRow::creepage},                  // v34 (ABT #3652)
+         {"clearance", &AnalogRow::clearance},                // v34 (ABT #3652)
          {"body_length", &AnalogRow::length_m},
          {"body_width", &AnalogRow::width_m},
          {"body_height", &AnalogRow::height_m}},
@@ -516,6 +520,13 @@ inline void scalar_extra_json(const AnalogRow& r, json& o) {
     o["isolation_class"] = r.isolation_class == IsolationClass::Unstated
                                ? json(nullptr)
                                : json(isolation_class_name(r.isolation_class));
+    // The stated digital interfaces (v34, ABT #3145) as the schema's enum strings, null when the
+    // record states none. For the cross-reference, not a filter field.
+    json interfaces = json::array();
+    for (uint32_t i = 0; i < kDigitalInterfaceCount; ++i)
+        if (r.digital_interface & digital_interface_bit(static_cast<DigitalInterface>(i)))
+            interfaces.push_back(digital_interface_name(static_cast<DigitalInterface>(i)));
+    o["digital_interface"] = interfaces.empty() ? json(nullptr) : std::move(interfaces);
 }
 // The basis a BJT's power rating is stated at (v34, ABT #3739) as the schema's enum string, null
 // when the record states none. Not a filter field.

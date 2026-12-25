@@ -534,6 +534,10 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "cmti") return {"electrical.isolation"};                           // #3171
         if (name == "isolation_class") return {"electrical.isolation"};                // #4064
         if (name == "output_current") return {"electrical.outputCurrent"};             // #3731
+        if (name == "integral_nonlinearity") return {"electrical.integralNonlinearity"};  // #4065
+        if (name == "surge_isolation_voltage" || name == "creepage_m" || name == "clearance_m")
+            return {"electrical.isolation"};                                           // #3652
+        if (name == "digital_interface") return {"electrical.digitalInterface"};       // #3145
         if (name == "on_resistance") return {"electrical.onResistance"};
         if (name == "architecture") return {"electrical.architecture"};
         if (name == "gain_min") return {"electrical.minimumGain"};
@@ -730,6 +734,10 @@ inline std::optional<double> stated_lead_count(const json& p) {
     if (const auto n = num(p, "pinout_pins")) return n;
     return package_stated_lead_count(str(p, "case_code"));
 }
+// A comparator this many times faster than the original, or more, is a different speed class (ABT
+// #2874: HMC974, 88 ps, for the 700 ns LM293-N), not a better one: noted, and never counted as a
+// gain. Rule of 2026-12-25 (coordinating session, non-magnetic).
+inline constexpr double kComparatorSpeedClassRatio = 10.0;
 inline const char* analog_primary_axis(const std::string& key, const std::string& orig_subtype) {
     if (key == "supply_min_V" || key == "supply_max_V") return "supply range";
     if (key == "rail_to_rail_input" && orig_subtype == "operationalAmplifier")
@@ -3353,6 +3361,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     bool isolation_class_lower = false;      // ABT #4064: established FAIL, cap major_review
     bool isolation_class_one_sided = false;  // ABT #4064: primary, cap minor_review
     bool flexible_termination_lost = false;  // ABT #2783: established WARN, cap major_review
+    bool digital_interface_differs = false;  // ABT #3145: established FAIL, cap major_review
     // The supply range among them (ABT #3347): the direction is then unproven too, see
     // out["direction"].
     bool analog_supply_unverified = false;
@@ -4697,6 +4706,14 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     bool capacitor_life_unweighed = false;
     // Two stated dielectric codes that differ and have no known order (ABT #3354).
     bool dielectric_order_unknown = false;
+    // A comparator at least kComparatorSpeedClassRatio times faster (ABT #2874).
+    const bool comparator_speed_class_differs = [&] {
+        if (cat != "analog" || str(original, "subtype") != "comparator") return false;
+        const auto o = num(original, "propagation_delay"), s = num(cand, "propagation_delay");
+        if (!o || !s || *o <= 0 || *s <= 0) return false;
+        const double scaled = *s * kComparatorSpeedClassRatio;
+        return scaled < *o || same_stated_value(scaled, *o);
+    }();
     // ── PARAM_SPECS verdicts (the shared Heaviside table) ────────────────────
     for (const ParamSpec& spec : params_for(cat)) {
         // Where this row's notes start: a FAIL that reaches the end of the row with none of its
@@ -6104,7 +6121,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                 if (is_hard_param(cat, spec.key)) isat_basis_blind = true;
             } else if (verdict == WARN || verdict == FAIL) {
                 ++worse;
-            } else if (!(rds_on_lead_unproven && od && sd && *sd < *od)) {
+            } else if (!(rds_on_lead_unproven && od && sd && *sd < *od) &&
+                       !(comparator_speed_class_differs && spec.key == "propagation_delay")) {
                 note_direction(spec.dir, od, sd);
             }
         }
@@ -8008,6 +8026,129 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             }
         }
     }
+    // A comparator of another speed class (ABT #2874; comparator_speed_class_differs): the delay
+    // row passes, the direction does not count it, and the note says why it matters. Note only:
+    // no demotion, no cap.
+    if (comparator_speed_class_differs) {
+        const double o_d = *num(original, "propagation_delay"),
+                     s_d = *num(cand, "propagation_delay");
+        char b[256];
+        std::snprintf(b, sizeof b,
+                      "much faster comparator: %g ns propagation delay against the original's %g "
+                      "ns (%.3gx)",
+                      s_d * 1e9, o_d * 1e9, o_d / s_d);
+        notes.push_back(std::string(b) +
+                        " — a different speed class, not counted as better: confirm its supply, "
+                        "output levels and input range, and that the layout and hysteresis keep "
+                        "it from oscillating on slow or noisy inputs");
+    }
+    // The digital interface (ABT #3145: AD7933, parallel, took the serial ADS7863A, and MAX1204,
+    // serial, took the I2C TLA2528, with no word; ABT #3304: ADS1203, a bare delta-sigma
+    // modulator, offered as a 16-bit ADC). Each record states a set of the interfaces its part
+    // offers, the schema's enum; every analog subtype that states one:
+    //   * none of the original's is offered by the substitute: FAIL, demoted, the fail penalty,
+    //     a regression, the grade capped at major_review (digital_interface_differs). A
+    //     modulator's bitstream (kModulatorBitstreamMask) against a host interface is a
+    //     different class of part, and the note says so;
+    //   * the substitute offers all of the original's: PASS;
+    //   * some of them only: which one the design uses is not known, UNVERIFIED and noted;
+    //   * stated by one record only: UNVERIFIED and noted; no cap.
+    // Neither: no row. No interface is ever read from a pin name or a part number.
+    if (cat == "analog") {
+        auto interfaces = [](const json& j) -> uint32_t {
+            const auto it = j.find("digital_interface");
+            if (it == j.end() || it->is_null()) return 0;
+            uint32_t set = 0;
+            if (it->is_array())
+                for (const json& s : *it) {
+                    const auto i = s.is_string() ? digital_interface_from(s.get<std::string>())
+                                                 : std::nullopt;
+                    if (!i) {
+                        set = 0;
+                        break;
+                    }
+                    set |= digital_interface_bit(*i);
+                }
+            if (set == 0)
+                throw std::invalid_argument("cross_reference: '" + str(j, "mpn") +
+                                            "' digital_interface " + it->dump() +
+                                            " is not a non-empty list of AAS digital interfaces "
+                                            "or null");
+            return set;
+        };
+        auto names = [](uint32_t set) {
+            std::string out;
+            for (uint32_t i = 0; i < kDigitalInterfaceCount; ++i)
+                if (set & digital_interface_bit(static_cast<DigitalInterface>(i)))
+                    out += (out.empty() ? "" : " / ") +
+                           std::string(digital_interface_name(static_cast<DigitalInterface>(i)));
+            return out;
+        };
+        const uint32_t o_i = interfaces(original), s_i = interfaces(cand);
+        const auto bare_modulator = [](uint32_t set) {
+            return set != 0 && (set & ~kModulatorBitstreamMask) == 0;
+        };
+        if (o_i && s_i && (o_i & s_i) == 0) {
+            params.push_back({{"name", "digital_interface"}, {"verdict", FAIL}});
+            demote();
+            penalty += opt.gate_weight * kVerdictFailPenalty;
+            ++worse;
+            digital_interface_differs = true;
+            std::string note = "digital interface differs: the original's is " + names(o_i) +
+                               ", the substitute's " + names(s_i);
+            if (bare_modulator(o_i) != bare_modulator(s_i))
+                note += std::string(" — the ") + (bare_modulator(s_i) ? "substitute" : "original") +
+                        " outputs a delta-sigma modulator's bitstream, which needs a decimation "
+                        "filter outside the part to become samples: a different class of part";
+            else
+                note += " — the host's connection and its driver must change";
+            notes.push_back(note);
+        } else if (o_i && s_i && (o_i & ~s_i) == 0) {
+            params.push_back({{"name", "digital_interface"}, {"verdict", PASS}});
+        } else if (o_i && s_i) {
+            params.push_back({{"name", "digital_interface"}, {"verdict", UNVERIFIED}});
+            notes.push_back("the original offers " + names(o_i) + ", the substitute only " +
+                            names(s_i) + " — not a substitute where the design uses the "
+                                         "original's " + names(o_i & ~s_i));
+        } else if (o_i || s_i) {
+            params.push_back({{"name", "digital_interface"}, {"verdict", UNVERIFIED}});
+            notes.push_back(std::string("digital interface stated by one record only: the ") +
+                            (o_i ? "original's" : "substitute's") + " is " + names(o_i | s_i) +
+                            (bare_modulator(o_i | s_i)
+                                 ? " (a delta-sigma modulator's bitstream, which needs a "
+                                   "decimation filter outside the part)"
+                                 : "") +
+                            "; the " + (o_i ? "substitute's" : "original's") +
+                            " record states none — confirm it from the datasheet");
+        }
+    }
+    // The sample rate and the CMRR stated by one record only (ABT #4067: ADC3581, 10 MS/s, took
+    // ADE9153B, no sample rate, and INA106, 86 dB, took LT6376, no CMRR, with no word on it). Rule
+    // R1 (2026-12-08): the table's row is UNVERIFIED already; the note says which record states
+    // it and the figure. Every subtype, a difference amplifier's CMRR included. No demotion, no
+    // cap: whether CMRR (or bandwidth) is a primary axis of a difference amplifier is undecided.
+    if (cat == "analog") {
+        const auto one_sided = [&](const char* key, const char* what, auto print) {
+            const auto o_v = num(original, key), s_v = num(cand, key);
+            if (o_v.has_value() == s_v.has_value()) return;
+            notes.push_back(std::string(o_v ? "the original's " : "the substitute's ") + what +
+                            " is " + print(o_v ? *o_v : *s_v) + "; the " +
+                            (o_v ? "substitute's" : "original's") +
+                            " record states none — confirm it from the datasheet");
+        };
+        one_sided("sample_rate", "sample rate", [](double v) {
+            char b[48];
+            if (v >= 1e6) std::snprintf(b, sizeof b, "%g MS/s", v / 1e6);
+            else if (v >= 1e3) std::snprintf(b, sizeof b, "%g kS/s", v / 1e3);
+            else std::snprintf(b, sizeof b, "%g S/s", v);
+            return std::string(b);
+        });
+        one_sided("cmrr_db", "common-mode rejection ratio (CMRR)", [](double v) {
+            char b[48];
+            std::snprintf(b, sizeof b, "%g dB", v);
+            return std::string(b);
+        });
+    }
     // A converter's spurious-free dynamic range (ABT #3146: ADS42JB46, 100 dB, took AD9652, 94 dB,
     // with no word; the field was not extracted). Decided rule R1 (2026-12-08): a stated field is
     // compared in its natural direction, higher is better. Any lower figure is a WARN (demoted,
@@ -8048,6 +8189,56 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                               : "the substitute's spurious-free dynamic range (SFDR) is %g dB; the "
                                 "original's record states none",
                           o_v ? *o_v : *s_v);
+            notes.push_back(std::string(b) + " — confirm it from the datasheet");
+        }
+    }
+    // A converter's integral nonlinearity (ABT #4065: AD7273, 0.5 LSB, took MAX11117, 1 LSB at the
+    // same 10 bits, as 'recommended' / 'upgrade' with no word). Rule R1 (2026-12-08): lower is
+    // better; a higher figure is a WARN (demoted, the warn penalty, a regression) with a note
+    // naming both. An LSB is full scale / 2^resolution, so the two are compared as a fraction of
+    // full scale: 4 LSB at 16 bits is a straighter converter than 1 LSB at 12. One side unstated,
+    // or an INL whose record states no resolution, is UNVERIFIED and noted; no cap. ADC and DAC
+    // originals, the two subtypes AAS defines it for, in the same unit.
+    if (cat == "analog" &&
+        (str(original, "subtype") == "adc" || str(original, "subtype") == "dac")) {
+        const auto o_l = num(original, "integral_nonlinearity"),
+                   s_l = num(cand, "integral_nonlinearity");
+        const auto o_n = num(original, "resolution"), s_n = num(cand, "resolution");
+        char b[320];
+        if (o_l && s_l && o_n && s_n) {
+            const double o_f = *o_l / std::pow(2.0, *o_n);
+            const double s_f = *s_l / std::pow(2.0, *s_n);
+            if (s_f > o_f && !same_stated_value(s_f, o_f)) {
+                params.push_back({{"name", "integral_nonlinearity"}, {"verdict", WARN}});
+                demote();
+                penalty += opt.gate_weight * kVerdictWarnPenalty;
+                ++worse;
+                std::snprintf(b, sizeof b,
+                              "higher integral nonlinearity (INL): %g LSB at %g bits (%.3g ppm of "
+                              "full scale) against the original's %g LSB at %g bits (%.3g ppm)",
+                              *s_l, *s_n, s_f * 1e6, *o_l, *o_n, o_f * 1e6);
+                notes.push_back(std::string(b) + " — check the design's linearity budget "
+                                                 "against it");
+            } else {
+                params.push_back({{"name", "integral_nonlinearity"}, {"verdict", PASS}});
+                note_direction(Dir::Lower, o_f, s_f);
+            }
+        } else if (o_l && s_l) {
+            params.push_back({{"name", "integral_nonlinearity"}, {"verdict", UNVERIFIED}});
+            std::snprintf(b, sizeof b,
+                          "integral nonlinearity (INL) %g LSB against the original's %g LSB, but "
+                          "not both records state the resolution that sizes an LSB",
+                          *s_l, *o_l);
+            notes.push_back(std::string(b) + " — not comparable; confirm both from the "
+                                             "datasheets");
+        } else if (o_l || s_l) {
+            params.push_back({{"name", "integral_nonlinearity"}, {"verdict", UNVERIFIED}});
+            std::snprintf(b, sizeof b,
+                          o_l ? "the original's integral nonlinearity (INL) is %g LSB; the "
+                                "substitute's record states none"
+                              : "the substitute's integral nonlinearity (INL) is %g LSB; the "
+                                "original's record states none",
+                          o_l ? *o_l : *s_l);
             notes.push_back(std::string(b) + " — confirm it from the datasheet");
         }
     }
@@ -8173,6 +8364,51 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                 "kV/us; the original's record states none",
                           (o_c ? *o_c : *s_c) / 1e9);
             notes.push_back(std::string(b) + " — confirm it from the datasheet");
+        }
+    }
+    // A digital isolator's surge isolation voltage, creepage and clearance (ABT #3652: ADUM6424A,
+    // 8000 V and 8.3 mm, took ISOW7844DWE, 6250 V and 8 mm, with no word). Rule R1: higher is
+    // better; a lower figure is a WARN (demoted, the warn penalty, a regression) with a note
+    // naming both — the withstand voltage above is the FAIL of the barrier. One side unstated is
+    // UNVERIFIED and noted; no cap. Isolator originals only, as for the CMTI and the withstand
+    // voltage.
+    if (cat == "analog" && str(original, "subtype") == "digitalIsolator") {
+        struct BarrierAxis {
+            const char *key, *what, *unit;
+            double scale;
+            const char* check;
+        };
+        for (const BarrierAxis& a :
+             {BarrierAxis{"surge_isolation_voltage", "surge isolation voltage", "V", 1.0,
+                          "check the surge the barrier must survive (the design's overvoltage "
+                          "category and safety standard) against it"},
+              BarrierAxis{"creepage_m", "creepage distance", "mm", 1e3,
+                          "check the creepage the design's working voltage, pollution degree and "
+                          "safety standard require against it"},
+              BarrierAxis{"clearance_m", "clearance distance", "mm", 1e3,
+                          "check the clearance the design's overvoltage category, altitude and "
+                          "safety standard require against it"}}) {
+            const auto o_v = num(original, a.key), s_v = num(cand, a.key);
+            char b[256];
+            if (o_v && s_v && *s_v < *o_v && !same_stated_value(*s_v, *o_v)) {
+                params.push_back({{"name", a.key}, {"verdict", WARN}});
+                demote();
+                penalty += opt.gate_weight * kVerdictWarnPenalty;
+                ++worse;
+                std::snprintf(b, sizeof b, "lower %s: %g %s against the original's %g %s", a.what,
+                              *s_v * a.scale, a.unit, *o_v * a.scale, a.unit);
+                notes.push_back(std::string(b) + " — " + a.check);
+            } else if (o_v && s_v) {
+                params.push_back({{"name", a.key}, {"verdict", PASS}});
+                note_direction(Dir::Higher, o_v, s_v);
+            } else if (o_v || s_v) {
+                params.push_back({{"name", a.key}, {"verdict", UNVERIFIED}});
+                std::snprintf(b, sizeof b, "the %s %s is %g %s; the %s record states none",
+                              o_v ? "original's" : "substitute's", a.what,
+                              (o_v ? *o_v : *s_v) * a.scale, a.unit,
+                              o_v ? "substitute's" : "original's");
+                notes.push_back(std::string(b) + " — confirm it from the datasheet");
+            }
         }
     }
     // The insulation class (Alf 2026-12-24, ABT #4064: ISOW7741DFMR, reinforced, took ISOW7741BDFMR,
@@ -12677,6 +12913,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     //   capacitor flexible termination for a standard one
     //     (Alf 2026-12-03, ABT #2783;
     //     flexible_termination_lost)                          established WARN, cap major_review
+    //   analog digital interface, none of the original's on the substitute
+    //     (ABT #3145; digital_interface_differs)              established FAIL, cap major_review
     // Identity rows of a connector, the land, and the ratings in the owner's list are
     // primary; every other axis is secondary.
     // * primary, but never had a one-sided cap: "primary axes keep their caps" keeps what
@@ -12727,6 +12965,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                  isolation_class_lower ||
                                  // A flexible termination lost (ABT #2783).
                                  flexible_termination_lost ||
+                                 // Different digital interfaces (ABT #3145).
+                                 digital_interface_differs ||
                                  // A bare die against an unstated package (ABT #3763).
                                  bare_die_unstated,
                              hfit);
@@ -12876,11 +13116,20 @@ inline bool known_category(const std::string& c) {
 //              connector rated_current_A, rated_voltage_V; varistor clamping_voltage,
 //              peak_surge_current, max_continuous_dc_voltage, max_continuous_ac_voltage,
 //              energy_absorption, energy_absorption_2ms; resistor power_rating
-// analog and timeBase have no primary set and are never reordered.
+//   analog     the axes the grade treats as primary for the ORIGINAL's subtype
+//              (analog_primary_axis), and the gain-bandwidth product (analog_gbw_unverified);
+//              ABT #2874, orders_on_analog_primary
+// timeBase has no primary set and is never reordered.
 inline bool orders_on_primary_rating(const std::string& category, const std::string& name) {
     if (category == "magnetic")
         return name == "dcr" || name == "rated_current" || name == "saturation_current";
     return is_primary_rating(category, name);
+}
+// ABT #2874: HMC974 and ADCMP563, no supply range on record, ranked above LM293PT and LM393WDT,
+// whose 2-36 V matches LM293-N's, all at minor_review. An analog part's primary axes depend on
+// the original's subtype, so they are not in is_primary_rating's per-category sets.
+inline bool orders_on_analog_primary(const json& original, const std::string& name) {
+    return name == "gbw" || analog_primary_axis(name, str(original, "subtype")) != nullptr;
 }
 // Whether the ORIGINAL states the rating its row is read from: the scalar under the row's own
 // name, or the rating table the row reads in its place (a magnetic's saturation_points; a
@@ -12907,7 +13156,9 @@ inline PrimaryRatingTier primary_rating_tier(const std::string& category, const 
     PrimaryRatingTier tier = PrimaryRatingTier::AllPass;
     for (const json& p : scored.at("params")) {
         const std::string name = p.at("name").get<std::string>();
-        if (!orders_on_primary_rating(category, name)) continue;
+        if (!(category == "analog" ? orders_on_analog_primary(original, name)
+                                   : orders_on_primary_rating(category, name)))
+            continue;
         const std::string v = p.at("verdict").get<std::string>();
         if (v != UNVERIFIED && v != FAIL) continue;
         if (!original_states_rating(category, original, name)) continue;

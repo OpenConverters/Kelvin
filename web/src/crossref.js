@@ -766,7 +766,17 @@ export const XREF = [
       output_current: nz(r.output_current),
       // v33 (Alf 2026-12-24, ABT #4064): the stated insulation class ('functional' / 'basic' /
       // 'supplementary' / 'double' / 'reinforced'), null when unstated. A lower one FAILs.
-      isolation_class: r.isolation_class ?? null }),
+      isolation_class: r.isolation_class ?? null,
+      // v34 (ABT #4065): a converter's INL in LSB; the ranker compares it as a fraction of full
+      // scale (LSB / 2^resolution), a higher one WARNs (rule R1).
+      integral_nonlinearity: nz(r.integral_nonlinearity),
+      // v34 (ABT #3145): the digital interfaces the record states, a list of the AAS enum
+      // strings, null when it states none. No common one FAILs.
+      digital_interface: r.digital_interface ?? null,
+      // v34 (ABT #3652): an isolator's surge isolation voltage (V), creepage and clearance (m); a
+      // lower one WARNs (rule R1).
+      surge_isolation_voltage: nz(r.surge_isolation_voltage),
+      creepage_m: nz(r.creepage), clearance_m: nz(r.clearance) }),
     // For an ADC original the architecture is a hard key too, so an ADC that does not state it
     // is not a verified original (the FAE honesty rule); for a switch or a multiplexer the
     // configuration is. Other subtypes compare neither.
@@ -818,6 +828,11 @@ export const XREF = [
       { key: 'cmti', label: 'CMTI', row: 'cmti', unit: 'V/s' },
       { key: 'isolation_class', label: 'insulation', row: 'isolation_class', str: true },
       { key: 'output_current', label: 'Iout', row: 'output_current', unit: 'A' },
+      { key: 'integral_nonlinearity', label: 'INL', row: 'integral_nonlinearity', unit: 'LSB' },
+      { key: 'digital_interface', label: 'interface', row: 'digital_interface', str: true },
+      { key: 'surge_isolation_voltage', label: 'Vsurge', row: 'surge_isolation_voltage', unit: 'V' },
+      { key: 'creepage_m', label: 'creepage', row: 'creepage', unit: 'm' },
+      { key: 'clearance_m', label: 'clearance', row: 'clearance', unit: 'm' },
     ],
   },
   {

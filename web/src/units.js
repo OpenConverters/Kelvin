@@ -39,7 +39,7 @@ const UNIT_SPELLINGS = {
   bits: ['bits', 'bit'], '°C': ['°C', 'degC', 'C'], 'V/s': ['V/s'], 'S/s': ['S/s', 'sps'],
 }
 // Units that never carry an SI prefix: "100 m%" and "1 kppm" are nobody's notation.
-const NO_PREFIX = new Set(['%', 'ppm', '°C', 'dB', 'bits', 'mm', 'ppm/K'])
+const NO_PREFIX = new Set(['%', 'ppm', '°C', 'dB', 'bits', 'LSB', 'mm', 'ppm/K'])
 
 export const Parse = Object.freeze({
   OK: 'ok', EMPTY: 'empty', UNREADABLE: 'unreadable', UNIT_MISMATCH: 'unitMismatch',

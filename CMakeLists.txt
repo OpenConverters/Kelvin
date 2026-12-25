@@ -236,6 +236,7 @@ if (KELVIN_BUILD_TESTS AND NOT EMSCRIPTEN AND KELVIN_TOP)
         tests/test_w7_mag.cpp
         tests/test_w7_range.cpp
         tests/test_w7_fet.cpp
+        tests/test_w7_analog.cpp
         tests/test_review_index.cpp
         tests/test_review_exact.cpp
         tests/test_review_engine.cpp

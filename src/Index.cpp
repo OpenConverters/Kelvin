@@ -887,6 +887,16 @@ void row_io(Ar& ar, AnalogRow& r) {
         }
     }
     ar.boolean(r.is_production);
+    ar.dbl(r.integral_nonlinearity);  // v34 (ABT #4065: electrical.integralNonlinearity, LSB)
+    ar.u32(r.digital_interface);      // v34 (ABT #3145: electrical.digitalInterface, a bit set)
+    if constexpr (!Ar::writing) {
+        if (r.digital_interface & ~kDigitalInterfaceMask)
+            throw ShardError(ShardFault::BadValue,
+                             "kelvin: corrupt shard (digital interface out of range)");
+    }
+    ar.dbl(r.surge_isolation_voltage);  // v34 (ABT #3652: electrical.isolation.surgeVoltage)
+    ar.dbl(r.creepage);                 // v34 (ABT #3652: electrical.isolation.creepage)
+    ar.dbl(r.clearance);                // v34 (ABT #3652: electrical.isolation.clearance)
 }
 
 template <class Ar>

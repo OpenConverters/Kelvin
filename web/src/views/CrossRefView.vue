@@ -152,7 +152,8 @@ function cellValue(r, p) {
   const v = r?.[p.row]
   // Categorical columns (contact plating, …) are printed as they are stated: si()
   // would render every one of them "NaN".
-  if (p.str) return v || '—'
+  // A part may state several (an analog IC's digital interfaces).
+  if (p.str) return Array.isArray(v) ? v.join(' / ') || '—' : v || '—'
   // A stated yes / no flag (an IGBT's built-in diode): '—' when the record states neither.
   if (p.statedRow) return r?.[p.statedRow] === true ? (v === true ? 'yes' : 'no') : '—'
   // A list of figures (a connector's mated height per counterpart).
