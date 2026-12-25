@@ -186,3 +186,27 @@ TEST_CASE("ABT #4135: either current on the substitute, or none on the original,
         CHECK_FALSE(has_note(c, "neither a rated nor a saturation current"));
     }
 }
+
+// Alf 2026-12-25: the capped part "then can't outrank a part with a known shortfall just because
+// its data is missing". Before: all five are major_review in one tier (unverified: the original
+// states no Isat, so the failed one does not count) and the chips' lower penalty listed them first.
+TEST_CASE("ABT #4135: inside major_review a part with no current data ranks after one stating it",
+          "[w7-mag2][abt4135][crossref][magnetic]") {
+    const json rows = load_rows();
+    const json orig = magnetic_spec(rows.at("IHDM1008BCEV3R3M30"));
+    const std::vector<std::string> chips = {"NLFV32T-3R3M-EFT", "LQH32DZ3R3M23L",
+                                            "LQH44NN3R3M03L", "LQH66SN3R3M03L"};
+    json pool = json::array();
+    for (const auto& mpn : chips) pool.push_back(magnetic_spec(rows.at(mpn)));
+    pool.push_back(magnetic_spec(rows.at("SPM12565VT-3R3M-D")));
+    const json ranked = kelvin::crossref::cross_reference("magnetic", orig, pool).at("candidates");
+    INFO(ranked.dump(1));
+    REQUIRE(ranked.size() == 5);
+    for (const auto& c : ranked) REQUIRE(c.at("grade") == "major_review");
+    CHECK(ranked[0].at("mpn") == "SPM12565VT-3R3M-D");
+    // The order is not the penalty's: that is what put the chips first.
+    CHECK(ranked[1].at("penalty").get<double>() < ranked[0].at("penalty").get<double>());
+    // Among the parts with no current data the penalty still orders.
+    for (size_t i = 2; i < ranked.size(); ++i)
+        CHECK(ranked[i - 1].at("penalty").get<double>() <= ranked[i].at("penalty").get<double>());
+}

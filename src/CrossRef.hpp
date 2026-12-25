@@ -13832,6 +13832,9 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
     // stated waveform: grade and verdict unchanged, ranked after the others of its tier
     // (owner 2026-12-08, ABT #3090; see cross_reference).
     if (varistor_surge_below_unweighed) out["surge_below_original_unweighed"] = true;
+    // A magnetic with no current on record against an original that states one: last inside
+    // major_review (Alf 2026-12-25, ABT #4135; see cross_reference).
+    if (magnetic_no_current_data) out["no_current_data"] = true;
     // A magnetic / bead rated more than 100x the original's current (Alf 2026-12-21, ABT #3736;
     // see magnetic_rated_current_far): capped at major_review, a worse grade stands.
     if (magnetic_rated_current_far) {
@@ -13899,7 +13902,8 @@ inline bool original_states_rating(const std::string& category, const json& orig
 // original states passes (or warns) first, then any UNVERIFIED, then any FAILED last. A row
 // counts only when the ORIGINAL states that rating: a rating the original leaves unstated is
 // unverified for every candidate alike, and must not reorder them. A candidate with both an
-// unverified and a failed primary rating is in the failed tier. Decided on verdicts only.
+// unverified and a failed primary rating is in the failed tier. Decided on verdicts only. A
+// magnetic with no current on record goes after all three (ABT #4135; see cross_reference).
 enum class PrimaryRatingTier { AllPass = 0, Unverified = 1, Failed = 2 };
 inline PrimaryRatingTier primary_rating_tier(const std::string& category, const json& original,
                                              const json& scored) {
@@ -13989,6 +13993,15 @@ inline json cross_reference(const std::string& category, const json& original,
         std::vector<bool> surge_below(scored.size());
         for (size_t i = 0; i < scored.size(); ++i)
             surge_below[i] = scored[i].value("surge_below_original_unweighed", false);
+        // Ahead of the tiers, a magnetic whose record states no current at all (Alf 2026-12-25,
+        // ABT #4135): inside major_review, the grade it is capped at, it ranks after the parts
+        // that state one, a failed one included, so missing data never outranks a known
+        // shortfall. For IHDM1008BCEV3R3M30 the cap alone left four such chips in the tier of
+        // SPM12565VT-3R3M-D, ahead of it on penalty.
+        std::vector<bool> no_current(scored.size());
+        for (size_t i = 0; i < scored.size(); ++i)
+            no_current[i] = scored[i].value("no_current_data", false) &&
+                            scored[i].at("grade").get_ref<const std::string&>() == "major_review";
         std::map<std::tuple<bool, bool, std::string>, std::vector<size_t>> slots;
         for (size_t i = 0; i < scored.size(); ++i) {
             const json& c = scored[i];
@@ -14004,6 +14017,7 @@ inline json cross_reference(const std::string& category, const json& original,
                              [&](size_t a, size_t b) {
                                  if (bias_mismatch[a] != bias_mismatch[b])
                                      return !bias_mismatch[a];
+                                 if (no_current[a] != no_current[b]) return !no_current[a];
                                  if (tier[a] != tier[b]) return tier[a] < tier[b];
                                  return !surge_below[a] && surge_below[b];
                              });
