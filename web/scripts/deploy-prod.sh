@@ -8,7 +8,7 @@
 #
 # It refuses, before anything is copied, when (ABT #3944):
 #   - the C++ sources, CMakeLists.txt or web/ have uncommitted changes, or git cannot say;
-#   - the shard format the built engine reads is not the format of the live manifest. A format bump
+#   - the shard format the built engine reads is not the format of the live shards. A format bump
 #     therefore ships its data first (deploy-kelvin-data.sh) and this script right after it.
 #
 # Data note: the SPA reads /kelvin/{manifest.json,*.kidx,*.ndjson} from /cache/kelvin
@@ -22,7 +22,7 @@ REPO="$(cd "$HERE/.." && pwd)"
 HOST=root@51.15.253.66
 SSH="ssh -i $HOME/.ssh/om_scaleway -o StrictHostKeyChecking=no"
 DOCROOT=/opt/kelvin/dist
-LIVE_MANIFEST=/cache/kelvin/manifest.json
+LIVE_SHARDS=/cache/kelvin
 BASE=https://kelvin.openconverters.com
 
 # 0. Clean sources, checked BEFORE the engine is compiled: ninja builds the working tree, so an
@@ -69,10 +69,15 @@ ENGINE_FMT="$(node --input-type=module -e '
   process.stdout.write(String(M.shard_format_version()))' "$HERE/dist/kelvin.js")" \
   || { echo "REFUSING to deploy: the built engine does not start, or cannot say its shard format." >&2; exit 1; }
 SOURCE_FMT="$(sed -n 's/.*kFormatVersion *= *\([0-9][0-9]*\).*/\1/p' "$REPO/src/Index.cpp")"
-LIVE_JSON="$($SSH "$HOST" "cat $LIVE_MANIFEST")" \
-  || { echo "REFUSING to deploy: could not read $LIVE_MANIFEST on $HOST" >&2; exit 1; }
-LIVE_FMT="$(python3 -c 'import json, sys; print(int(json.load(sys.stdin)["formatVersion"]))' <<<"$LIVE_JSON")" \
-  || { echo "REFUSING to deploy: the live manifest states no shard format" >&2; exit 1; }
+# The live format is read from the header of every live shard, as deploy-kelvin-data.sh does. The
+# manifest's "formatVersion" is the layout of the manifest itself (always 1), not the shard format.
+LIVE_FMT="$($SSH "$HOST" "set -e; for f in $LIVE_SHARDS/*.kidx; do od -An -tu4 -j8 -N4 \"\$f\"; done" \
+  | tr -d ' ' | sort -u)" \
+  || { echo "REFUSING to deploy: could not read the live shards in $LIVE_SHARDS on $HOST" >&2; exit 1; }
+if ! [[ "$LIVE_FMT" =~ ^[0-9]+$ ]]; then
+  echo "REFUSING to deploy: the live shards are not all one format:" ${LIVE_FMT:-none read} >&2
+  exit 1
+fi
 if [[ "$ENGINE_FMT" != "$SOURCE_FMT" ]]; then
   echo "REFUSING to deploy: kelvin.js reads shard format v$ENGINE_FMT but src/Index.cpp declares" \
        "v${SOURCE_FMT:-?}. The WASM build is stale; rebuild it (drop SKIP_WASM_BUILD)." >&2
@@ -84,7 +89,7 @@ if [[ "$ENGINE_FMT" != "$LIVE_FMT" ]]; then
        "(web/scripts/deploy-kelvin-data.sh), then this script." >&2
   exit 1
 fi
-echo "shard format ok: engine and live manifest are both v$ENGINE_FMT"
+echo "shard format ok: engine and live shards are both v$ENGINE_FMT"
 
 # 2. SPA rsync (the /kelvin data path is served off /cache, never from the docroot).
 $SSH "$HOST" "mkdir -p $DOCROOT"
