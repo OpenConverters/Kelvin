@@ -136,6 +136,7 @@
       {"key":"temp_max_C","row":"temp_max_c","kind":"verbatim"},
       {"key":"temp_min_C","row":"temp_min_c","kind":"verbatim"},
       {"key":"terminal_form","row":"terminal_form","kind":"truthyOrNull"},
+      {"key":"termination","row":"termination","kind":"orNull"},
       {"key":"value_si","row":"capacitance","kind":"positive"},
       {"key":"voltage","row":"v_rated","kind":"positive"},
       {"key":"voltage_ac","row":"v_rated_ac","kind":"positive"},

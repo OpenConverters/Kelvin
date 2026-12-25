@@ -215,3 +215,55 @@ TEST_CASE("an axial capacitor's maximum diameter is its maximum height", "[w7][a
     CHECK(s.at("height_max") == 0.00775);
     CHECK(has_note(rank_one("capacitor", o, s), "height compared maximum against maximum"));
 }
+
+// Before: no termination row and no note; the row field did not exist. 27,180 records state
+// 'flexible' and none 'standard', so the standard side is an in-test variant of the real KEMET
+// C0805C270J1HACAUTO, whose record states no termination.
+TEST_CASE("a flexible termination is not silently lost", "[w7][abt2783]") {
+    const auto r = specs("capacitor");
+    const json &flex = r.at("C0805X270J1HACAUTO"), &unstated = r.at("C0805C270J1HACAUTO");
+    REQUIRE(flex.at("termination") == "flexible");
+    REQUIRE(unstated.at("termination").is_null());
+    json standard = unstated;
+    standard["termination"] = "standard";
+
+    const json none = rank_one("capacitor", flex, unstated);
+    const json lost = rank_one("capacitor", flex, standard);
+    CHECK(verdict_of(lost, "flexible_termination") == "warn");
+    CHECK(has_note(lost, "the original has flexible terminations, the substitute standard ones"));
+    CHECK(lost.at("grade") == "major_review");
+    CHECK(lost.at("status") == "partial");
+    CHECK(lost.at("penalty").get<double>() > none.at("penalty").get<double>());
+    CHECK(lost.at("direction") != "upgrade");
+    CHECK(lost.at("direction") != "equivalent");
+
+    const json gained = rank_one("capacitor", standard, flex);
+    CHECK(verdict_of(gained, "flexible_termination") == "pass");
+    CHECK_FALSE(has_note(gained, "flexible terminations"));
+    CHECK(gained.at("direction") == "upgrade");
+    CHECK(gained.at("penalty") == rank_one("capacitor", unstated, flex).at("penalty"));
+
+    // Either side unstated: no row and no note (Alf 2026-12-03).
+    CHECK(verdict_of(none, "flexible_termination").empty());
+    CHECK_FALSE(has_note(none, "flexible terminations"));
+    CHECK(verdict_of(rank_one("capacitor", unstated, flex), "flexible_termination").empty());
+
+    standard["termination"] = "soft";
+    CHECK_THROWS_AS(rank_one("capacitor", flex, standard), std::invalid_argument);
+}
+
+// A termination outside the schema's enum is a data error, never read as one of the two.
+TEST_CASE("an unknown capacitor termination throws at extraction", "[w7][abt2783]") {
+    std::ifstream in(fixture("w7_pass_capacitors.ndjson"));
+    for (std::string line; std::getline(in, line);) {
+        json rec = json::parse(line);
+        json& mi = rec.at("capacitor").at("manufacturerInfo");
+        if (mi.at("reference") != "C0805X270J1HACAUTO") continue;
+        CHECK(kelvin::extract_capacitor(rec)->termination ==
+              kelvin::CapacitorTermination::Flexible);
+        mi["datasheetInfo"]["part"]["termination"] = "soft";
+        CHECK_THROWS_AS(kelvin::extract_capacitor(rec), std::invalid_argument);
+        return;
+    }
+    FAIL("C0805X270J1HACAUTO is not in the fixture");
+}

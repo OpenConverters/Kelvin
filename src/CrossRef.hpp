@@ -360,6 +360,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "safety_class") return {"part.safetyClass"};
         if (name == "qualified_reliability") return {"part.qualifiedReliability"};
         if (name == "lead_form" || name == "terminal_form") return {"mechanical.shape"};
+        if (name == "flexible_termination") return {"part.termination"};  // ABT #2783
         if (name == "automotive_grade")
             return {"application", "part.safetyClass", "part.qualification"};
         if (name == "temp_min_C" || name == "temp_max_C")
@@ -3108,6 +3109,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     bool analog_primary_one_sided = false;
     bool isolation_class_lower = false;      // ABT #4064: established FAIL, cap major_review
     bool isolation_class_one_sided = false;  // ABT #4064: primary, cap minor_review
+    bool flexible_termination_lost = false;  // ABT #2783: established WARN, cap major_review
     // The supply range among them (ABT #3347): the direction is then unproven too, see
     // out["direction"].
     bool analog_supply_unverified = false;
@@ -9266,6 +9268,45 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         }
     }
 
+    // ── flexible termination (capacitors; Alf 2026-12-03, ABT #2783) ─────────
+    // KEMET's C1210X123F5JAC7800 (FT-CAP) took standard parts with no word on the termination it
+    // was chosen for. Decided on the stated construction only (CAS part.termination):
+    //   * flexible -> standard: WARN, demoted with the warn penalty, a board-flex note, and the
+    //     grade capped at major_review (flexible_termination_lost);
+    //   * standard -> flexible: PASS, counted as better;
+    //   * the same construction: PASS; either side unstated: no row and no note.
+    if (cat == "capacitor") {
+        auto termination = [](const json& j) -> CapacitorTermination {
+            const auto it = j.find("termination");
+            if (it == j.end() || it->is_null()) return CapacitorTermination::Unstated;
+            const auto t = it->is_string() ? capacitor_termination_from(it->get<std::string>())
+                                           : std::nullopt;
+            if (!t)
+                throw std::invalid_argument("cross_reference: '" + str(j, "mpn") +
+                                            "' termination " + it->dump() +
+                                            " is not standard / flexible or null");
+            return *t;
+        };
+        const CapacitorTermination o_t = termination(original), s_t = termination(cand);
+        if (o_t != CapacitorTermination::Unstated && s_t != CapacitorTermination::Unstated) {
+            const bool lost = o_t == CapacitorTermination::Flexible &&
+                              s_t == CapacitorTermination::Standard;
+            params.push_back({{"name", "flexible_termination"}, {"verdict", lost ? WARN : PASS}});
+            if (lost) {
+                demote();
+                penalty += opt.gate_weight * kVerdictWarnPenalty;
+                ++worse;
+                flexible_termination_lost = true;
+                notes.push_back("the original has flexible terminations, the substitute standard "
+                                "ones — board flex (depanelling, mounting screws, connectors) can "
+                                "crack the ceramic of a standard part; use it only where the board "
+                                "does not bend at this position");
+            } else if (o_t != s_t) {
+                ++better;
+            }
+        }
+    }
+
     // ── physical fit ─────────────────────────────────────────────────────────
     if (opt.check_footprint) {
         auto o_dims = dims_of(original, cat), s_dims = dims_of(cand, cat);
@@ -11826,6 +11867,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     //     (isolation_class_one_sided)                         primary    note, demoted, cap
     //                                                                    minor_review, direction
     //                                                                    'unknown'
+    //   capacitor flexible termination for a standard one
+    //     (Alf 2026-12-03, ABT #2783;
+    //     flexible_termination_lost)                          established WARN, cap major_review
     // Identity rows of a connector, the land, and the ratings in the owner's list are
     // primary; every other axis is secondary.
     // * primary, but never had a one-sided cap: "primary axes keep their caps" keeps what
@@ -11870,6 +11914,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                  magnetic_application_differs ||
                                  // A lower insulation class (ABT #4064).
                                  isolation_class_lower ||
+                                 // A flexible termination lost (ABT #2783).
+                                 flexible_termination_lost ||
                                  // A bare die against an unstated package (ABT #3763).
                                  bare_die_unstated,
                              hfit);

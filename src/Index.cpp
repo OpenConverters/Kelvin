@@ -644,6 +644,17 @@ void row_io(Ar& ar, CapacitorRow& r) {
     r.terminal_form = terminal_form_from_u32(terminal_form);
     ar.str(r.qualification);  // NEW FIELD (ABT #3392), needs the next format version
     ar.boolean(r.dissipation_factor_is_maximum);  // v32 (Alf ruling 193, 2026-12-20)
+    {  // NEW FIELD (ABT #2783: CAS part.termination, CapacitorTermination as u32), needs the next
+       // format version
+        uint32_t termination = static_cast<uint32_t>(r.termination);
+        ar.u32(termination);
+        if constexpr (!Ar::writing) {
+            if (termination > kCapacitorTerminationMax)
+                throw ShardError(ShardFault::BadValue,
+                                 "kelvin: corrupt shard (capacitor termination out of range)");
+            r.termination = static_cast<CapacitorTermination>(termination);
+        }
+    }
 }
 
 template <class Ar>

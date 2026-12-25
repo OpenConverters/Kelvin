@@ -2045,6 +2045,16 @@ std::optional<CapacitorRow> extract_capacitor(const json& env) {
                           : general    ? "Non-automotive"
                                        : "";
     }
+    // The termination construction (ABT #2783), the schema's enum. Absent or null stays Unstated;
+    // any other value is a data error, never a guess.
+    if (const json* t = obj_get(*part, "termination"); t && !t->is_null()) {
+        const auto stated = t->is_string() ? capacitor_termination_from(t->get<std::string>())
+                                           : std::nullopt;
+        if (!stated)
+            throw std::invalid_argument(r.mpn + ": part.termination " + t->dump() +
+                                        " is not one of standard / flexible");
+        r.termination = *stated;
+    }
     // The body height's stated MAXIMUM (v25, owner 2026-11-21, C8): read from the same drawing
     // object height_m resolved from (the nested `dimensions`, else `mechanical`), and kept only
     // while height_m is still that field's own height (a diameter rule may have replaced it).
