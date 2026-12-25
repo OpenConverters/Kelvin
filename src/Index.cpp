@@ -937,6 +937,20 @@ void row_io(Ar& ar, AnalogRow& r) {
     ar.dbl(r.surge_isolation_voltage);  // v34 (ABT #3652: electrical.isolation.surgeVoltage)
     ar.dbl(r.creepage);                 // v34 (ABT #3652: electrical.isolation.creepage)
     ar.dbl(r.clearance);                // v34 (ABT #3652: electrical.isolation.clearance)
+    ar.dbl(r.total_resistance);         // v34 (ABT #4107: electrical.totalResistance)
+    ar.dbl(r.wiper_positions);          // v34 (ABT #4107: electrical.numberOfPositions)
+    ar.dbl(r.resistance_tolerance);     // v34 (ABT #4107: electrical.resistanceTolerance)
+    ar.dbl(r.temperature_coefficient);  // v34 (ABT #4107: electrical.temperatureCoefficient)
+    {  // v34 (ABT #4107: electrical.configuration, PotentiometerConfiguration as u32)
+        uint32_t cfg = static_cast<uint32_t>(r.potentiometer_configuration);
+        ar.u32(cfg);
+        if constexpr (!Ar::writing) {
+            if (cfg > kPotentiometerConfigurationMax)
+                throw ShardError(ShardFault::BadValue,
+                                 "kelvin: corrupt shard (potentiometer configuration out of range)");
+            r.potentiometer_configuration = static_cast<PotentiometerConfiguration>(cfg);
+        }
+    }
     io_order_code_facts(ar, r);  // v34, keep last
 }
 

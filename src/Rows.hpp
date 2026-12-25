@@ -1229,6 +1229,30 @@ inline std::optional<DigitalInterface> digital_interface_from(const std::string&
     return std::nullopt;
 }
 
+// v34 (ABT #4107): what a digital potentiometer brings out per channel, AAS digitalPotentiometer
+// electrical.configuration: both ends and the wiper, or one end and the wiper.
+enum class PotentiometerConfiguration : uint32_t { Unstated = 0, Potentiometer = 1, Rheostat = 2 };
+inline constexpr uint32_t kPotentiometerConfigurationMax = 2;
+
+// The schema's enum string; throws for Unstated.
+inline const char* potentiometer_configuration_name(PotentiometerConfiguration c) {
+    switch (c) {
+        case PotentiometerConfiguration::Potentiometer: return "potentiometer";
+        case PotentiometerConfiguration::Rheostat: return "rheostat";
+        case PotentiometerConfiguration::Unstated: break;
+    }
+    throw std::logic_error("potentiometer_configuration_name: the configuration is not stated");
+}
+
+// The configuration a schema enum string names; nullopt for any other string (the caller throws).
+inline std::optional<PotentiometerConfiguration> potentiometer_configuration_from(
+    const std::string& s) {
+    for (uint32_t i = 1; i <= kPotentiometerConfigurationMax; ++i)
+        if (s == potentiometer_configuration_name(static_cast<PotentiometerConfiguration>(i)))
+            return static_cast<PotentiometerConfiguration>(i);
+    return std::nullopt;
+}
+
 // A catalogue magnetic (inductor / transformer / coupled-inductor / choke / chip-bead). Every
 // electrical datum is nullable (NaN when the datasheet omits it) — that is deliberate: the
 // magnetic selector RANKS on what is present rather than gating on it, so a part with a null
@@ -1512,6 +1536,17 @@ struct AnalogRow : RowBase {
     double surge_isolation_voltage = kNaN();
     double creepage = kNaN();
     double clearance = kNaN();
+    // v34 (ABT #4107): a digital potentiometer's own ratings, NaN when unstated or another subtype.
+    // All 434 records state the first two, 433 a tolerance and 426 a coefficient (TAS 179d9a8).
+    double total_resistance = kNaN();  // ohm, end to end (electrical.totalResistance)
+    double wiper_positions = kNaN();   // taps per channel (electrical.numberOfPositions)
+    // Fraction (0.2 = +/-20 %): electrical.resistanceTolerance, or the larger distance from
+    // total_resistance to the ends of its window when the record states the window instead (as
+    // TPL0401A-10 does, 8 / 10 / 12 kohm).
+    double resistance_tolerance = kNaN();
+    double temperature_coefficient = kNaN();  // ppm/K, signed as stated
+    PotentiometerConfiguration potentiometer_configuration =
+        PotentiometerConfiguration::Unstated;  // electrical.configuration, stated by 9
 };
 
 // A catalogue timing device (quartz crystal / MEMS / XO / TCXO / ...). Browse-only projection

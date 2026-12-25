@@ -3738,6 +3738,33 @@ std::optional<AnalogRow> extract_analog(const json& env) {
                 r.digital_interface |= digital_interface_bit(*i);
             }
         }
+        // A digital potentiometer's ratings (ABT #4107). The tolerance is the stated fraction, or
+        // what the stated resistance window says; the coefficient is signed, so read as stated.
+        if (node->subtype == "digitalPotentiometer") {
+            set_if_pos(r.total_resistance, resolve_field(*elec, "totalResistance"));
+            set_if_pos(r.wiper_positions, get_num(*elec, "numberOfPositions"));
+            if (const auto t = get_num(*elec, "resistanceTolerance")) {
+                set_if_pos(r.resistance_tolerance, t);
+            } else if (const json* tr = obj_get(*elec, "totalResistance");
+                       tr && tr->is_object() && r.total_resistance > 0) {
+                const auto lo = get_num(*tr, "minimum"), hi = get_num(*tr, "maximum");
+                if (lo && hi)
+                    set_if_pos(r.resistance_tolerance,
+                               std::max(r.total_resistance - *lo, *hi - r.total_resistance) /
+                                   r.total_resistance);
+            }
+            if (const auto tc = get_num(*elec, "temperatureCoefficient"))
+                r.temperature_coefficient = *tc;
+            if (const json* c = obj_get(*elec, "configuration"); c && !c->is_null()) {
+                const auto cfg = c->is_string()
+                                     ? potentiometer_configuration_from(c->get<std::string>())
+                                     : std::nullopt;
+                if (!cfg)
+                    throw std::invalid_argument(r.mpn + ": electrical.configuration " + c->dump() +
+                                                " is not potentiometer / rheostat");
+                r.potentiometer_configuration = *cfg;
+            }
+        }
         // A converter's INL (ABT #4065), in LSB as the schema defines it.
         set_if_pos(r.integral_nonlinearity, get_num(*elec, "integralNonlinearity"));
         set_if_pos(r.on_resistance, get_num(*elec, "onResistance"));

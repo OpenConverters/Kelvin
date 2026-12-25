@@ -539,6 +539,13 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "surge_isolation_voltage" || name == "creepage_m" || name == "clearance_m")
             return {"electrical.isolation"};                                           // #3652
         if (name == "digital_interface") return {"electrical.digitalInterface"};       // #3145
+        if (name == "total_resistance") return {"electrical.totalResistance"};         // #4107
+        if (name == "wiper_positions") return {"electrical.numberOfPositions"};        // #4107
+        if (name == "resistance_tolerance")
+            return {"electrical.resistanceTolerance", "electrical.totalResistance"};   // #4107
+        if (name == "temperature_coefficient")
+            return {"electrical.temperatureCoefficient"};                              // #4107
+        if (name == "potentiometer_configuration") return {"electrical.configuration"};  // #4107
         if (name == "on_resistance") return {"electrical.onResistance"};
         if (name == "architecture") return {"electrical.architecture"};
         if (name == "gain_min") return {"electrical.minimumGain"};
@@ -739,6 +746,21 @@ inline std::optional<double> stated_lead_count(const json& p) {
 // #2874: HMC974, 88 ps, for the 700 ns LM293-N), not a better one: noted, and never counted as a
 // gain. Rule of 2026-12-25 (coordinating session, non-magnetic).
 inline constexpr double kComparatorSpeedClassRatio = 10.0;
+// A value with its SI prefix and unit, for a note: 20000, "ohm" -> "20 kohm".
+inline std::string analog_si(double v, const char* unit) {
+    static constexpr std::pair<double, const char*> kPrefixes[] = {
+        {1e9, "G"}, {1e6, "M"}, {1e3, "k"}, {1.0, ""}, {1e-3, "m"}, {1e-6, "u"}, {1e-9, "n"}};
+    const std::pair<double, const char*>* use = &kPrefixes[std::size(kPrefixes) - 1];
+    for (const auto& p : kPrefixes)
+        // A stored 1e-06 may sit a representation error below its own prefix.
+        if (std::fabs(v) >= p.first || same_stated_value(std::fabs(v), p.first)) {
+            use = &p;
+            break;
+        }
+    char b[64];
+    std::snprintf(b, sizeof b, "%g %s%s", v / use->first, use->second, unit);
+    return b;
+}
 inline const char* analog_primary_axis(const std::string& key, const std::string& orig_subtype) {
     if (key == "supply_min_V" || key == "supply_max_V") return "supply range";
     if (key == "rail_to_rail_input" && orig_subtype == "operationalAmplifier")
@@ -754,6 +776,10 @@ inline const char* analog_primary_axis(const std::string& key, const std::string
         return "isolation voltage";
     // A difference amplifier's fixed gain (owner 2026-11-21, B12).
     if (key == "fixed_gain" && orig_subtype == "differenceAmplifier") return "fixed gain";
+    // A digital potentiometer's end-to-end resistance (ABT #4107): compared by its own block, not
+    // by the PARAM_SPECS loop; named here for the order within a grade (ABT #2874).
+    if (key == "total_resistance" && orig_subtype == "digitalPotentiometer")
+        return "end-to-end resistance";
     return nullptr;
 }
 // Both-unknown primary cap (owner decision 2026-11-14; both_unstated_primary in
@@ -3470,6 +3496,12 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
     bool isolation_class_one_sided = false;  // ABT #4064: primary, cap minor_review
     bool flexible_termination_lost = false;  // ABT #2783: established WARN, cap major_review
     bool digital_interface_differs = false;  // ABT #3145: established FAIL, cap major_review
+    // A primary axis or identity compared outside the PARAM_SPECS loop, stated by one record only
+    // (ABT #4107): what analog_primary_one_sided does, and the direction 'unknown'.
+    bool analog_block_axis_one_sided = false;
+    // Set when a stated identity differs; the rejection waits until every analog row and note is
+    // written (the supply window's own rule).
+    const char* analog_identity_reject = nullptr;
     bool modulator_unproven = false;  // ABT #3304: a bare modulator, no interface to match, cap major
     // The supply range among them (ABT #3347): the direction is then unproven too, see
     // out["direction"].
@@ -8580,6 +8612,151 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                             "relying on the barrier for safety");
         }
     }
+    // A digital potentiometer's own ratings (ABT #4107: AD5270BCPZ20RL7, 20 kohm, took the 100 kohm
+    // and 50 kohm parts of its series as drop_in, and TPL0401A-10, 10 kohm +/-20 % with 128
+    // positions, for its 1024). Decision 2026-12-25; a digital-potentiometer original only:
+    //   * end-to-end resistance, the primary value: inside the original's stated tolerance PASS
+    //     (a figure that is not the same is named), outside it FAIL and rejected; an original
+    //     stating no tolerance passes only its own value;
+    //   * wiper positions: fewer FAIL (major_review), more WARN and noted (another code scale);
+    //   * a wider tolerance or a larger temperature coefficient (magnitude): WARN and noted;
+    //   * potentiometer against rheostat: FAIL (major_review);
+    //   * stated by one record only: UNVERIFIED and noted. The resistance is a primary axis, so
+    //     it also takes their rule (owner 2026-11-21, B2): demoted, capped at minor_review.
+    // Neither: no row.
+    if (cat == "analog" && str(original, "subtype") == "digitalPotentiometer") {
+        const auto row = [&](const char* name, const char* verdict) {
+            params.push_back({{"name", name}, {"verdict", verdict}});
+            if (verdict != WARN && verdict != FAIL) return;
+            demote();
+            penalty += opt.gate_weight *
+                       (verdict == FAIL ? kVerdictFailPenalty : kVerdictWarnPenalty);
+        };
+        const auto one_side = [&](const char* name, const char* what, bool original_states,
+                                  const std::string& figure) {
+            row(name, UNVERIFIED);
+            notes.push_back(std::string(original_states ? "the original's " : "the substitute's ") +
+                            what + " is " + figure + "; the " +
+                            (original_states ? "substitute's" : "original's") +
+                            " record states none — confirm it from the datasheet");
+        };
+        const auto fmt = [](const char* f, double v) {
+            char b[64];
+            std::snprintf(b, sizeof b, f, v);
+            return std::string(b);
+        };
+
+        const auto o_r = num(original, "total_resistance"), s_r = num(cand, "total_resistance");
+        const auto o_t = num(original, "resistance_tolerance"),
+                   s_t = num(cand, "resistance_tolerance");
+        if (o_r && s_r) {
+            const double off = std::fabs(*s_r - *o_r), allowed = o_t ? *o_r * *o_t : 0.0;
+            const bool same = same_stated_value(*s_r, *o_r);
+            const bool inside = same || off <= allowed || same_stated_value(off, allowed);
+            const std::string both =
+                "the original's is " + analog_si(*o_r, "ohm") +
+                (o_t ? fmt(" +/-%g %%", *o_t * 100.0) : std::string(" (no tolerance stated)")) +
+                ", the substitute's " + analog_si(*s_r, "ohm");
+            row("total_resistance", inside ? PASS : FAIL);
+            if (!inside) {
+                ++worse;
+                analog_identity_reject = "a different end-to-end resistance";
+                notes.push_back("end-to-end resistance differs: " + both);
+            } else if (!same) {
+                notes.push_back("end-to-end resistance within the original's tolerance but not "
+                                "the same value: " + both);
+            }
+        } else if (o_r || s_r) {
+            one_side("total_resistance", "end-to-end resistance", o_r.has_value(),
+                     analog_si(o_r ? *o_r : *s_r, "ohm"));
+            demote();
+            analog_block_axis_one_sided = true;
+        }
+
+        const auto o_p = num(original, "wiper_positions"), s_p = num(cand, "wiper_positions");
+        if (o_p && s_p) {
+            const std::string both = fmt("%g", *s_p) + " against the original's " + fmt("%g", *o_p);
+            if (*s_p < *o_p) {
+                row("wiper_positions", FAIL);
+                ++worse;
+                notes.push_back("fewer wiper positions: " + both +
+                                " — a coarser setting, and the design's codes must be rescaled");
+            } else if (*s_p > *o_p) {
+                row("wiper_positions", WARN);
+                notes.push_back("more wiper positions: " + both +
+                                " — the design's codes must be rescaled");
+            } else {
+                row("wiper_positions", PASS);
+            }
+        } else if (o_p || s_p) {
+            one_side("wiper_positions", "number of wiper positions", o_p.has_value(),
+                     fmt("%g", o_p ? *o_p : *s_p));
+        }
+
+        if (o_t && s_t) {
+            const bool worse_t = *s_t > *o_t && !same_stated_value(*s_t, *o_t);
+            row("resistance_tolerance", worse_t ? WARN : PASS);
+            if (worse_t) {
+                ++worse;
+                notes.push_back("wider end-to-end resistance tolerance: +/-" +
+                                fmt("%g %%", *s_t * 100.0) + " against the original's +/-" +
+                                fmt("%g %%", *o_t * 100.0));
+            } else {
+                note_direction(Dir::Lower, o_t, s_t);
+            }
+        } else if (o_t || s_t) {
+            one_side("resistance_tolerance", "end-to-end resistance tolerance", o_t.has_value(),
+                     "+/-" + fmt("%g %%", (o_t ? *o_t : *s_t) * 100.0));
+        }
+
+        const auto o_c = num(original, "temperature_coefficient"),
+                   s_c = num(cand, "temperature_coefficient");
+        if (o_c && s_c) {
+            const double o_m = std::fabs(*o_c), s_m = std::fabs(*s_c);
+            const bool worse_c = s_m > o_m && !same_stated_value(s_m, o_m);
+            row("temperature_coefficient", worse_c ? WARN : PASS);
+            if (worse_c) {
+                ++worse;
+                notes.push_back("larger resistance temperature coefficient: " +
+                                fmt("%g ppm/K", *s_c) + " against the original's " +
+                                fmt("%g ppm/K", *o_c));
+            } else {
+                note_direction(Dir::Lower, o_m, s_m);
+            }
+        } else if (o_c || s_c) {
+            one_side("temperature_coefficient", "resistance temperature coefficient",
+                     o_c.has_value(), fmt("%g ppm/K", o_c ? *o_c : *s_c));
+        }
+
+        const auto configuration = [](const json& j) {
+            const auto it = j.find("potentiometer_configuration");
+            if (it == j.end() || it->is_null()) return PotentiometerConfiguration::Unstated;
+            const auto c = it->is_string()
+                               ? potentiometer_configuration_from(it->get<std::string>())
+                               : std::nullopt;
+            if (!c)
+                throw std::invalid_argument("cross_reference: '" + str(j, "mpn") +
+                                            "' potentiometer_configuration " + it->dump() +
+                                            " is not potentiometer / rheostat or null");
+            return *c;
+        };
+        const PotentiometerConfiguration o_cfg = configuration(original),
+                                         s_cfg = configuration(cand);
+        const bool o_st = o_cfg != PotentiometerConfiguration::Unstated,
+                   s_st = s_cfg != PotentiometerConfiguration::Unstated;
+        if (o_st && s_st) {
+            row("potentiometer_configuration", o_cfg == s_cfg ? PASS : FAIL);
+            if (o_cfg != s_cfg)
+                notes.push_back(std::string("configuration differs: the original is a ") +
+                                potentiometer_configuration_name(o_cfg) + ", the substitute a " +
+                                potentiometer_configuration_name(s_cfg) +
+                                " — a potentiometer brings out both ends and the wiper, a "
+                                "rheostat one end and the wiper");
+        } else if (o_st || s_st) {
+            one_side("potentiometer_configuration", "configuration", o_st,
+                     potentiometer_configuration_name(o_st ? o_cfg : s_cfg));
+        }
+    }
     // ── analog supply window (owner 2026-12-05, ABT #2963) ────────────────────
     // LT1125 (8-44 V) took OPA4397 / OPA4392 / OPA4328 (1.7-5.5 V) at major_review: the table's
     // supply rows only band each end. A substitute that does not cover the original's window
@@ -8615,6 +8792,7 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                                    : " — confirm the substitute runs on the design's rail"));
         if (apart) return reject("supply window does not overlap the original's");
     }
+    if (analog_identity_reject) return reject(analog_identity_reject);
     // A capacitor's rated endurance (endurance_h in kCapacitor; ABT #2676). A WARN / FAIL is
     // already counted worse and penalised by the table loop; name both figures, the share of the
     // original's life and the temperature they are rated at. Two figures at different rated
@@ -13191,6 +13369,11 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
     //     #3304; modulator_unproven)                          primary    note, demoted, cap
     //                                                                    major_review, direction
     //                                                                    'unknown'
+    //   digital potentiometer's end-to-end resistance, stated by
+    //     one record only (ABT #4107;
+    //     analog_block_axis_one_sided)                        primary    note, demoted, cap
+    //                                                                    minor_review, direction
+    //                                                                    'unknown'
     //   lifecycle: the part says production, all its orderable
     //     codes say otherwise (decided 2026-12-25, ABT #4012;
     //     lifecycle_contradiction)                            primary    note, demoted, cap
@@ -13232,6 +13415,9 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                                     magnetic_application_one_sided ||
                                     // Insulation class stated by one record only (ABT #4064).
                                     isolation_class_one_sided ||
+                                    // An analog primary axis of its own block, one side only
+                                    // (ABT #4107).
+                                    analog_block_axis_one_sided ||
                                     // An IGBT's isolated tab on one record only (ABT #3245).
                                     igbt_isolation_one_sided ||
                                     // An IGBT's clamp stated by the original only (ABT #3641).
@@ -13323,6 +13509,9 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                                             // An insulation class stated by one record only
                                             // (ABT #4064): not shown to be level or ahead.
                                             isolation_class_one_sided ||
+                                            // An analog primary axis of its own block, one side
+                                            // only (ABT #4107).
+                                            analog_block_axis_one_sided ||
                                             // A bare modulator against an unstated interface
                                             // (ABT #3304).
                                             modulator_unproven ||

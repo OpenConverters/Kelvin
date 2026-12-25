@@ -1834,6 +1834,11 @@ inline std::string param_label(const std::string& key) {
         {"surge_isolation_voltage", "surge isolation voltage"},    // v34 (ABT #3652)
         {"creepage_m", "creepage distance"},                       // v34 (ABT #3652)
         {"clearance_m", "clearance distance"},                     // v34 (ABT #3652)
+        {"total_resistance", "end-to-end resistance"},             // v34 (ABT #4107)
+        {"wiper_positions", "wiper positions"},                    // v34 (ABT #4107)
+        {"resistance_tolerance", "resistance tolerance"},      // v34 (ABT #4107)
+        {"temperature_coefficient", "resistance temperature coefficient"},  // v34 (ABT #4107)
+        {"potentiometer_configuration", "potentiometer / rheostat configuration"},  // v34 (ABT #4107)
         {"isolation_class", "insulation class"},             // v33 (ABT #4064)
         {"endurance_h", "rated endurance"},
     };

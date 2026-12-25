@@ -503,6 +503,7 @@
       {"key":"output_enable","row":"output_enable","kind":"truthyOrNull"},
       {"key":"output_stage","row":"output_stage","kind":"truthyOrNull"},
       {"key":"pinout_pins","row":"pinout_pins","kind":"orNull"},
+      {"key":"potentiometer_configuration","row":"potentiometer_configuration","kind":"orNull"},
       {"key":"propagation_delay","row":"propagation_delay","kind":"positive"},
       {"key":"provenance_inferred_only","row":"provenanceInferredOnly","kind":"isTrue"},
       {"key":"provenance_retracted","row":"provenanceRetracted","kind":"isTrue"},
@@ -510,6 +511,7 @@
       {"key":"quiescent_current","row":"quiescent_current","kind":"positive"},
       {"key":"rail_to_rail_input","row":"rail_to_rail_input","kind":"truthyOrNull"},
       {"key":"rail_to_rail_output","row":"rail_to_rail_output","kind":"truthyOrNull"},
+      {"key":"resistance_tolerance","row":"resistance_tolerance","kind":"positive"},
       {"key":"resolution","row":"resolution","kind":"positive"},
       {"key":"retracted_fields","row":"provenanceRetractedFields","kind":"arrayOrEmpty"},
       {"key":"retraction_reason","row":"provenanceRetractionReason","kind":"orEmpty"},
@@ -526,7 +528,10 @@
       {"key":"surge_isolation_voltage","row":"surge_isolation_voltage","kind":"positive"},
       {"key":"temp_max_C","row":"temp_max_c","kind":"orNull"},
       {"key":"temp_min_C","row":"temp_min_c","kind":"orNull"},
-      {"key":"width_m","row":"widthM","kind":"positive"}
+      {"key":"temperature_coefficient","row":"temperature_coefficient","kind":"orNull"},
+      {"key":"total_resistance","row":"total_resistance","kind":"positive"},
+      {"key":"width_m","row":"widthM","kind":"positive"},
+      {"key":"wiper_positions","row":"wiper_positions","kind":"positive"}
     ]},
     "bjt": {"family": "bjt", "category": "bjt", "fields": [
       {"key":"bias_r1","row":"bias_r1","kind":"positive"},

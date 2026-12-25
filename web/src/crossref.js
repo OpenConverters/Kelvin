@@ -782,7 +782,14 @@ export const XREF = [
       // v34 (ABT #3652): an isolator's surge isolation voltage (V), creepage and clearance (m); a
       // lower one WARNs (rule R1).
       surge_isolation_voltage: nz(r.surge_isolation_voltage),
-      creepage_m: nz(r.creepage), clearance_m: nz(r.clearance) }),
+      creepage_m: nz(r.creepage), clearance_m: nz(r.clearance),
+      // v34 (ABT #4107): a digital potentiometer's end-to-end resistance (ohm; outside the
+      // original's tolerance rejects), wiper positions (fewer FAILs), tolerance (a fraction),
+      // temperature coefficient (ppm/K, signed, raw), configuration ('potentiometer' / 'rheostat').
+      total_resistance: nz(r.total_resistance), wiper_positions: nz(r.wiper_positions),
+      resistance_tolerance: nz(r.resistance_tolerance),
+      temperature_coefficient: r.temperature_coefficient ?? null,
+      potentiometer_configuration: r.potentiometer_configuration ?? null }),
     // For an ADC original the architecture is a hard key too, so an ADC that does not state it
     // is not a verified original (the FAE honesty rule); for a switch or a multiplexer the
     // configuration is. Other subtypes compare neither.
@@ -839,6 +846,11 @@ export const XREF = [
       { key: 'surge_isolation_voltage', label: 'Vsurge', row: 'surge_isolation_voltage', unit: 'V' },
       { key: 'creepage_m', label: 'creepage', row: 'creepage', unit: 'm' },
       { key: 'clearance_m', label: 'clearance', row: 'clearance', unit: 'm' },
+      { key: 'total_resistance', label: 'Rab', row: 'total_resistance', unit: 'Ω' },
+      { key: 'wiper_positions', label: 'positions', row: 'wiper_positions', unit: '' },
+      { key: 'resistance_tolerance', label: 'Rab tol', row: 'resistance_tolerance', unit: '%', scale: 100 },
+      { key: 'temperature_coefficient', label: 'Rab TC', row: 'temperature_coefficient', unit: 'ppm/K' },
+      { key: 'potentiometer_configuration', label: 'pot config', row: 'potentiometer_configuration', str: true },
     ],
   },
   {

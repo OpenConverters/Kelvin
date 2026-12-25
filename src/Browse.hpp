@@ -397,6 +397,10 @@ inline const FieldTable<AnalogRow>& fields<AnalogRow>() {
          {"surge_isolation_voltage", &AnalogRow::surge_isolation_voltage},  // v34 (ABT #3652)
          {"creepage", &AnalogRow::creepage},                  // v34 (ABT #3652)
          {"clearance", &AnalogRow::clearance},                // v34 (ABT #3652)
+         {"total_resistance", &AnalogRow::total_resistance},  // v34 (ABT #4107)
+         {"wiper_positions", &AnalogRow::wiper_positions},    // v34 (ABT #4107)
+         {"resistance_tolerance", &AnalogRow::resistance_tolerance},        // v34 (ABT #4107)
+         {"temperature_coefficient", &AnalogRow::temperature_coefficient},  // v34 (ABT #4107)
          {"body_length", &AnalogRow::length_m},
          {"body_width", &AnalogRow::width_m},
          {"body_height", &AnalogRow::height_m}},
@@ -527,6 +531,11 @@ inline void scalar_extra_json(const AnalogRow& r, json& o) {
         if (r.digital_interface & digital_interface_bit(static_cast<DigitalInterface>(i)))
             interfaces.push_back(digital_interface_name(static_cast<DigitalInterface>(i)));
     o["digital_interface"] = interfaces.empty() ? json(nullptr) : std::move(interfaces);
+    // A digital potentiometer's configuration (v34, ABT #4107), null when unstated.
+    o["potentiometer_configuration"] =
+        r.potentiometer_configuration == PotentiometerConfiguration::Unstated
+            ? json(nullptr)
+            : json(potentiometer_configuration_name(r.potentiometer_configuration));
 }
 // The basis a BJT's power rating is stated at (v34, ABT #3739) as the schema's enum string, null
 // when the record states none. Not a filter field.
