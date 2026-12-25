@@ -429,6 +429,9 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "rth_jc") return {"thermal.thermalResistanceJunctionCase"};
         if (name == "eoff") return {"electrical.turnOffEnergy"};
         if (name == "short_circuit_time") return {"electrical.shortCircuitTime"};
+        if (name == "gate_voltage_max") return {"electrical.gateEmitterVoltageMax"};  // ABT #4011
+        if (name == "qg") return {"electrical.totalGateCharge"};                      // ABT #4011
+        if (name == "eon") return {"electrical.turnOnEnergy"};                        // ABT #4011
         if (name == "anti_parallel_diode") return {"part.antiParallelDiode"};  // R7 (ABT #3089)
         if (name == "process") return {"part.technology"};
         return {};
@@ -4647,6 +4650,49 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                               "the original's is not in its record; confirm both from the "
                               "datasheets",
                               *s_e * 1e3);
+            notes.push_back(buf);
+        }
+        // IGBT gate voltage rating, gate charge and turn-on energy (ABT #4011, rule R1
+        // 2026-12-08): AOB15B65M1 (30 V) took IXYA15N65C3D1 (20 V), and STGP20NC60V (0.22 mJ,
+        // 100 nC) IGP50N60T (1.2 mJ, 310 nC), as drop-ins with no word. A worse value WARNs, one
+        // stated by one record only is UNVERIFIED; both say so in a note.
+        if (cat == "igbt" &&
+            (spec.key == "gate_voltage_max" || spec.key == "qg" || spec.key == "eon") &&
+            (verdict == UNVERIFIED || verdict == WARN)) {
+            const bool vge = spec.key == "gate_voltage_max", q = spec.key == "qg";
+            const char* what = vge ? "maximum gate-emitter voltage"
+                               : q ? "total gate charge Qg"
+                                   : "turn-on energy Eon";
+            const char* unit = vge ? "V" : q ? "nC" : "mJ";
+            const double scale = vge ? 1.0 : q ? 1e9 : 1e3;
+            const auto o_v = num(original, spec.key.c_str()), s_v = num(cand, spec.key.c_str());
+            char buf[480];
+            if (verdict == WARN && o_v && s_v)
+                std::snprintf(
+                    buf, sizeof buf, "%s %s %.4g %s against the original's %.4g %s — %s",
+                    vge ? "lower" : "higher", what, *s_v * scale, unit, *o_v * scale, unit,
+                    vge ? "check that the gate drive, with its overshoot, stays within the "
+                          "substitute's rating"
+                    : q ? "the driver supplies more charge each cycle and the device switches "
+                          "slower at the same gate current; check the driver, and that both "
+                          "figures are at the same test conditions (Vge, Ic, Vce), from the "
+                          "datasheets"
+                        : "more switching loss at the same frequency; confirm the converter's "
+                          "loss and thermal budget, and that both figures are at the same test "
+                          "conditions (Vce, Ic, Rg, Tj), from the datasheets");
+            else if (o_v)
+                std::snprintf(buf, sizeof buf,
+                              "%s stated by the original only (%.4g %s) — the substitute's "
+                              "record states none; confirm it from its datasheet",
+                              what, *o_v * scale, unit);
+            else if (s_v)
+                std::snprintf(buf, sizeof buf,
+                              "%s stated by the substitute only (%.4g %s) — the original's is "
+                              "not in its record; confirm both from the datasheets",
+                              what, *s_v * scale, unit);
+            else
+                throw std::logic_error("cross_reference: igbt '" + spec.key +
+                                       "' graded with no stated value on either record");
             notes.push_back(buf);
         }
         // IGBT short-circuit withstand time (ABT #3285, rule R1 2026-12-08): AFGY120T65SPD-B4's

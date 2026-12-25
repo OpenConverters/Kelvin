@@ -566,6 +566,8 @@ export const XREF = [
       vce_sat: nz(r.vce_sat), vce_sat_ic: nz(r.vce_sat_ic), technology: r.technology ?? '',
       rth_jc: nz(r.rth_jc), eoff: nz(r.eoff),
       short_circuit_time: nz(r.short_circuit_time),
+      // ABT #4011 (rule R1): gate voltage rating, gate charge, turn-on energy; a worse one WARNs.
+      gate_voltage_max: nz(r.gate_voltage_max), qg: nz(r.qg), eon: nz(r.eon),
       // Rule R7 (ABT #3089): SAS part.antiParallelDiode as stated; null when the record states
       // neither (unknown, never read as "no diode").
       anti_parallel_diode: r.anti_parallel_diode_stated === true ? r.anti_parallel_diode === true : null,
@@ -580,6 +582,9 @@ export const XREF = [
       { key: 'tj_max', label: 'Tj max', row: 'tj_max', unit: '°C' },
       { key: 'rth_jc', label: 'Rth(j-c)', row: 'rth_jc', unit: 'K/W' },
       { key: 'eoff', label: 'Eoff', row: 'eoff', unit: 'J' },
+      { key: 'eon', label: 'Eon', row: 'eon', unit: 'J' },
+      { key: 'qg', label: 'Qg', row: 'qg', unit: 'C' },
+      { key: 'gate_voltage_max', label: 'Vge max', row: 'gate_voltage_max', unit: 'V' },
       { key: 'short_circuit_time', label: 'tsc', row: 'short_circuit_time', unit: 's' },
       // statedRow: the row flag that says the boolean is stated (yes / no), else '—' (R7).
       { key: 'anti_parallel_diode', label: 'diode', row: 'anti_parallel_diode', statedRow: 'anti_parallel_diode_stated' },

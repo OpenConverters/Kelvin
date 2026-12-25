@@ -1,0 +1,173 @@
+// The r50/r51 fix wave, semiconductor batch (IGBT and varistor part, 2026-12-25). Real catalogue
+// records, copied verbatim from TAS 179d9a8 into tests/fixtures/w7_<id>_*.ndjson, extracted by the
+// real shard builder, read back through browse_rows (the row the web receives), turned into the
+// ranker spec the way web/src/crossref.js builds it, and ranked. Where a test needs a value no
+// record states yet, the record is copied in the test with ONLY that field added (named there).
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <string>
+
+#include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+
+#include "Browse.hpp"
+#include "CrossRef.hpp"
+#include "Index.hpp"
+#include "TempDir.hpp"
+
+using nlohmann::json;
+
+namespace {
+std::string fixture(const char* f) { return std::string(KELVIN_TEST_DIR) + "/fixtures/" + f; }
+
+json nz(const json& v) { return v.is_number() && v.get<double>() > 0 ? v : json(nullptr); }
+json num_at(const json& r, const char* k) { return r.contains(k) ? nz(r[k]) : json(nullptr); }
+json raw(const json& r, const char* k) {
+    return r.contains(k) && !r[k].is_null() ? r[k] : json(nullptr);
+}
+
+// web/src/crossref.js base().
+json base(const json& r) {
+    json s;
+    s["mpn"] = r.at("mpn");
+    s["length_m"] = num_at(r, "lengthM");
+    s["width_m"] = num_at(r, "widthM");
+    s["height_m"] = num_at(r, "heightM");
+    s["case_code"] = r.value("caseCode", "");
+    s["mount"] = r.value("mount", "");
+    s["lead_pitch_m"] = num_at(r, "leadPitchM");
+    s["is_production"] = raw(r, "is_production");
+    s["lifecycle_status"] = raw(r, "lifecycleStatus");
+    s["provenance_retracted"] = r.value("provenanceRetracted", false);
+    s["provenance_inferred_only"] = r.value("provenanceInferredOnly", false);
+    s["retracted_fields"] = r.contains("provenanceRetractedFields") &&
+                                    r["provenanceRetractedFields"].is_array()
+                                ? r["provenanceRetractedFields"]
+                                : json::array();
+    s["retraction_reason"] = r.value("provenanceRetractionReason", "");
+    s["box_axes_ambiguous"] = r.value("boxAxesAmbiguous", false);
+    return s;
+}
+
+// web/src/crossref.js XREF igbt spec().
+json igbt_spec(const json& r) {
+    json s = base(r);
+    s["vces"] = num_at(r, "vces_rated");
+    s["ic"] = num_at(r, "ic_continuous");
+    s["vce_sat"] = num_at(r, "vce_sat");
+    s["vce_sat_ic"] = num_at(r, "vce_sat_ic");
+    s["technology"] = r.value("technology", "");
+    s["rth_jc"] = num_at(r, "rth_jc");
+    s["eoff"] = num_at(r, "eoff");
+    s["short_circuit_time"] = num_at(r, "short_circuit_time");
+    s["gate_voltage_max"] = num_at(r, "gate_voltage_max");  // ABT #4011
+    s["qg"] = num_at(r, "qg");                              // ABT #4011
+    s["eon"] = num_at(r, "eon");                            // ABT #4011
+    s["anti_parallel_diode"] = r.value("anti_parallel_diode_stated", false)
+                                   ? json(r.at("anti_parallel_diode").get<bool>())
+                                   : json(nullptr);
+    s["ic_points_tc"] = raw(r, "ic_points_tc");
+    s["ic_points_a"] = raw(r, "ic_points_a");
+    s["tj_max"] = raw(r, "tj_max");
+    return s;
+}
+
+// The fixture's records through the real shard builder and browse_rows. `patch` maps an MPN to a
+// JSON merge patch applied to that record's datasheetInfo first (the in-test copies); an empty
+// object leaves every record verbatim.
+json rows(const char* file, size_t n, const json& patch = json::object()) {
+    std::ifstream in(fixture(file));
+    const kelvin_test::TempDir dir;
+    const std::string tmp = dir.file(file);
+    std::ofstream out(tmp);
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line.empty()) continue;
+        json rec = json::parse(line);
+        json& mi = rec["semiconductor"]["igbt"]["manufacturerInfo"];
+        const std::string mpn = mi.at("reference");
+        if (patch.contains(mpn)) mi["datasheetInfo"].merge_patch(patch[mpn]);
+        out << rec.dump() << "\n";
+    }
+    out.close();
+    json m = json::object();
+    const json page =
+        kelvin::browse::browse_rows(kelvin::build_igbt_shard(tmp), json{{"limit", 100}});
+    for (const auto& r : page.at("rows")) m[r.at("mpn").get<std::string>()] = r;
+    std::remove(tmp.c_str());
+    REQUIRE(m.size() == n);
+    return m;
+}
+
+json rank(const json& rs, const char* o, const char* s) {
+    const json r = kelvin::crossref::cross_reference("igbt", igbt_spec(rs.at(o)),
+                                                     json::array({igbt_spec(rs.at(s))}));
+    REQUIRE(r.at("candidates").size() == 1);
+    return r["candidates"][0];
+}
+std::string verdict_of(const json& c, const std::string& name) {
+    for (const auto& p : c.at("params"))
+        if (p.value("name", "") == name) return p.value("verdict", "");
+    return "";
+}
+bool has_note(const json& c, const std::string& needle) {
+    if (!c.contains("notes") || !c["notes"].is_array()) return false;
+    for (const auto& n : c["notes"])
+        if (n.get<std::string>().find(needle) != std::string::npos) return true;
+    return false;
+}
+}  // namespace
+
+// ABT #4011 (Qarlos r50/r51; rule R1, 2026-12-08). The three fields were never extracted, so on
+// the old code each named row is missing (verdict "") and nothing is said.
+TEST_CASE("ABT #4011: an IGBT's gate voltage rating, gate charge and turn-on energy are compared",
+          "[w7][abt-4011][crossref][igbt]") {
+    const json rs = rows("w7_4011_igbt_gate_eon.ndjson", 8);
+    // Premise: the figures as the records state them.
+    REQUIRE(rs.at("AOB15B65M1").at("gate_voltage_max") == 30.0);
+    REQUIRE(rs.at("IXYA15N65C3D1").at("gate_voltage_max") == 20.0);
+    REQUIRE(rs.at("IXYA15N65C3D1").at("eon").is_null());
+    REQUIRE(rs.at("STGP20NC60V").at("gate_voltage_max").is_null());
+    REQUIRE(rs.at("FGH40N60UFDTU").at("qg").is_null());
+    {  // 30 V -> 20 V: WARN and a note with both; the lower Qg (19 nC against 32 nC) passes.
+        const json c = rank(rs, "AOB15B65M1", "IXYA15N65C3D1");
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "gate_voltage_max") == "warn");
+        CHECK(verdict_of(c, "qg") == "pass");
+        CHECK(verdict_of(c, "eon").empty());  // stated by neither: no row
+        CHECK(has_note(c, "lower maximum gate-emitter voltage 20 V against the original's 30 V"));
+        CHECK(c.at("grade") != "drop_in");
+    }
+    {  // 30 V -> 20 V, 104 nC -> 385 nC, Eon stated by the substitute only (2.85 mJ).
+        const json c = rank(rs, "RGTV00TS65GC11", "FGH75T65UPD");
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "gate_voltage_max") == "warn");
+        CHECK(verdict_of(c, "qg") == "warn");
+        CHECK(verdict_of(c, "eon") == "unverified");
+        CHECK(has_note(c, "higher total gate charge Qg 385 nC against the original's 104 nC"));
+        CHECK(has_note(c, "turn-on energy Eon stated by the substitute only (2.85 mJ)"));
+        CHECK(c.at("grade") != "drop_in");
+    }
+    {  // 0.22 mJ -> 1.2 mJ, 100 nC -> 310 nC; far above the original's, still WARN, never FAIL.
+        const json c = rank(rs, "STGP20NC60V", "IGP50N60T");
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "eon") == "warn");
+        CHECK(verdict_of(c, "qg") == "warn");
+        CHECK(verdict_of(c, "gate_voltage_max") == "unverified");
+        CHECK(has_note(c, "higher turn-on energy Eon 1.2 mJ against the original's 0.22 mJ"));
+        CHECK(has_note(c, "maximum gate-emitter voltage stated by the substitute only (20 V)"));
+        CHECK(c.at("grade") != "drop_in");
+        const json back = rank(rs, "IGP50N60T", "STGP20NC60V");
+        INFO(back.dump(1));
+        CHECK(verdict_of(back, "eon") == "pass");
+        CHECK(has_note(back, "maximum gate-emitter voltage stated by the original only (20 V)"));
+    }
+    {  // Stated by neither record: no row, no note.
+        const json c = rank(rs, "STGFW35HF60W", "FGH40N60UFDTU");
+        INFO(c.dump(1));
+        for (const char* k : {"gate_voltage_max", "qg", "eon"})
+            CHECK(verdict_of(c, k).empty());
+        CHECK_FALSE(has_note(c, "gate charge"));
+    }
+}

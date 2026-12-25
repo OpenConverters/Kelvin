@@ -1149,6 +1149,17 @@ inline const std::vector<ParamSpec>& params_for(const std::string& category) {
         // UNVERIFIED with a note; by neither -> no row (CrossRef.hpp). SAS states no test
         // conditions (Vce, Vge, Tj) for it; the two times are compared as stated.
         {"short_circuit_time", D::Higher, 0.0, std::nullopt, false, false, nullptr},
+        // The gate-emitter voltage rating, the total gate charge and the turn-on energy Eon
+        // (ABT #4011; rule R1, 2026-12-08), on the Eoff / tsc pattern: ANY worse value WARNs (a
+        // zero floor / an infinite ceiling, no FAIL band: none is one of the IGBT's primary
+        // limits) with a note naming both. Stated by one record only -> UNVERIFIED with a note,
+        // by neither -> no row (CrossRef.hpp). SAS states no test conditions for Qg (Vge, Ic,
+        // Vce) or Eon (Vce, Ic, Rg, Tj), so they are compared as stated.
+        {"gate_voltage_max", D::Higher, 0.0, std::nullopt, false, false, nullptr},
+        {"qg", D::Lower, std::numeric_limits<double>::infinity(), std::nullopt, false, false,
+         nullptr},
+        {"eon", D::Lower, std::numeric_limits<double>::infinity(), std::nullopt, false, false,
+         nullptr},
     };
     // A BJT (owner 2026-11-15), on the IGBT / MOSFET pattern: Vceo / Ic are critical_ratings
     // (CrossRef.hpp); the polarity is an identity like the MOSFET channel (an NPN is never a
@@ -1661,6 +1672,8 @@ inline std::string param_label(const std::string& key) {
         {"rth_jc", "junction-to-case thermal resistance Rth(j-c)"},
         {"eoff", "turn-off energy Eoff"},
         {"short_circuit_time", "short-circuit withstand time"},
+        {"gate_voltage_max", "maximum gate-emitter voltage"},  // ABT #4011
+        {"eon", "turn-on energy Eon"},                         // ABT #4011
         {"hfe_min", "minimum DC current gain (hFE)"},
         {"transition_frequency", "transition frequency (fT)"},
         {"vcbo", "collector-base voltage rating (Vcbo)"},

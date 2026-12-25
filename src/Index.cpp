@@ -686,6 +686,9 @@ void row_io(Ar& ar, IgbtRow& r) {
     ar.dbl(r.short_circuit_time);  // next format after v29 (ABT #3285)
     ar.boolean(r.anti_parallel_diode);         // next format after v30 (R7, ABT #3089)
     ar.boolean(r.anti_parallel_diode_stated);  // next format after v30
+    ar.dbl(r.gate_voltage_max);  // next format after v33 (ABT #4011)
+    ar.dbl(r.qg);                // next format after v33 (ABT #4011)
+    ar.dbl(r.eon);               // next format after v33 (ABT #4011)
 }
 
 template <class Ar>

@@ -244,6 +244,9 @@ inline const FieldTable<IgbtRow>& fields<IgbtRow>() {
          {"vce_sat_ic", &IgbtRow::vce_sat_ic},
          {"eoff", &IgbtRow::eoff},
          {"short_circuit_time", &IgbtRow::short_circuit_time},
+         {"gate_voltage_max", &IgbtRow::gate_voltage_max},  // ABT #4011
+         {"qg", &IgbtRow::qg},                              // ABT #4011
+         {"eon", &IgbtRow::eon},                            // ABT #4011
          {"body_length", &IgbtRow::length_m},
          {"body_width", &IgbtRow::width_m},
          {"body_height", &IgbtRow::height_m}},

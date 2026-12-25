@@ -870,6 +870,13 @@ struct IgbtRow : RowBase {
     // is false when the record states neither: unknown, never "no diode".
     bool anti_parallel_diode = false;
     bool anti_parallel_diode_stated = false;
+    // Next format after v33 (ABT #4011): the maximum gate-emitter voltage [V]
+    // (electrical.gateEmitterVoltageMax), the total gate charge [C] (electrical.totalGateCharge)
+    // and the turn-on energy Eon [J] (electrical.turnOnEnergy). NaN when unstated. SAS states no
+    // test conditions for the last two, so none is carried.
+    double gate_voltage_max = kNaN();
+    double qg = kNaN();
+    double eon = kNaN();
     bool no_thermal() const { return !present(tj_max); }
 };
 
