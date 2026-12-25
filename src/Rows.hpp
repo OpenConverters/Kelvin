@@ -1411,6 +1411,10 @@ struct MagneticRow : RowBase {
     // v34 (Alf 2026-12-24, ABT #2779): the record's typical (nominal) DCR, whether or not it also
     // states a maximum, so the cross-reference can compare typical with typical. NaN = none.
     double dcr_typical = kNaN();
+    // v34 (Alf 2026-12-25, ABT #4134): MAS part.numberOfWindings as stated, NaN when unstated
+    // (never derived from the turns ratios or the device type). The cross-reference compares it
+    // for common-mode chokes: a two-winding choke does not replace a three-phase one.
+    double number_of_windings = kNaN();
     // v22 (owner 2026-11-14, price): the record's distributor unit costs as a JSON array of
     // {distributor, unitCost, currency[, moq]}; empty when the record states none.
     std::string price_quotes;

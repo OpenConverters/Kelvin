@@ -90,6 +90,9 @@ export const XREF = [
       // 'interferenceSuppression'), null when unstated. Two different stated applications are
       // major_review; one stated by a single record caps the pair below drop_in.
       application: r.application ?? null,
+      // v34 (Alf 2026-12-25, ABT #4134): MAS part.numberOfWindings, null when unstated. Common-mode
+      // chokes only: two stated counts that differ are rejected.
+      number_of_windings: nz(r.number_of_windings),
       ...magneticCurves(r) }),
     params: [
       { key: 'value', label: 'L', row: 'inductance', unit: 'H' },
@@ -1013,6 +1016,8 @@ const BEAD_VARIANT = {
     automotive: r.automotive || null,
     // v33 (owner 2026-12-21, ABT #3649): MAS part.application, as on the inductor model.
     application: r.application ?? null,
+    // v34 (Alf 2026-12-25, ABT #4134): the winding count, for a signal CMC ranked by this model.
+    number_of_windings: nz(r.number_of_windings),
     ...magneticCurves(r) }),
   params: [
     { key: 'impedance_100mhz', label: 'Z@100M', row: 'impedance_100mhz', unit: 'Ω' },

@@ -2,6 +2,7 @@
 //
 // #4135: the original states a rated current and the substitute states neither a rated nor a
 // saturation current: at most major_review.
+// #4134: two common-mode chokes stating different winding counts: rejected.
 //
 // Every record in fixtures/w7_mag2_magnetic.ndjson is copied verbatim from TAS (origin/main
 // 179d9a8) data/magnetics.ndjson, extracted into a shard, browsed with its curves (the row the
@@ -96,6 +97,23 @@ json magnetic_spec(const json& r) {
     s["application"] = raw(r, "application");
     s["turns_ratios"] = raw(r, "turns_ratios");
     s["turns_ratio_configs"] = raw(r, "turns_ratio_configs");
+    s["number_of_windings"] = num_at(r, "number_of_windings");  // v34 (ABT #4134)
+    magnetic_curves(r, s);
+    return s;
+}
+
+// web/src/crossref.js BEAD_VARIANT spec().
+json bead_spec(const json& r) {
+    json s = base(r);
+    for (const char* k : {"impedance_100mhz", "impedance_peak", "impedance_peak_freq", "srf", "dcr",
+                          "rated_current", "dcr_maximum", "dcr_typical", "number_of_windings"})
+        s[k] = num_at(r, k);
+    s["temp_min_C"] = raw(r, "temp_min_c");
+    s["temp_max_C"] = raw(r, "temp_max_c");
+    s["device_type"] = r.value("device_type", "");
+    s["rated_current_points"] = raw(r, "rated_current_points");
+    s["automotive"] = str_or_null(r, "automotive");
+    s["application"] = raw(r, "application");
     magnetic_curves(r, s);
     return s;
 }
@@ -126,8 +144,8 @@ bool has_note(const json& c, const std::string& needle) {
     return false;
 }
 
-json rank_specs(const json& o, const json& s) {
-    const json r = kelvin::crossref::cross_reference("magnetic", o, json::array({s}));
+json rank_specs(const json& o, const json& s, const char* category = "magnetic") {
+    const json r = kelvin::crossref::cross_reference(category, o, json::array({s}));
     const json* c = cand(r, s.at("mpn").get<std::string>());
     REQUIRE(c != nullptr);
     return *c;
@@ -209,4 +227,87 @@ TEST_CASE("ABT #4135: inside major_review a part with no current data ranks afte
     // Among the parts with no current data the penalty still orders.
     for (size_t i = 2; i < ranked.size(); ++i)
         CHECK(ranked[i - 1].at("penalty").get<double>() <= ranked[i].at("penalty").get<double>());
+}
+
+// ── ABT #4134 ────────────────────────────────────────────────────────────────
+
+TEST_CASE("ABT #4134: a row carries the winding count its record states, through the shard bytes",
+          "[w7-mag2][abt4134][views]") {
+    const json rows = load_rows();
+    CHECK(rows.at("744253200").at("number_of_windings") == 3.0);
+    CHECK(rows.at("744252220").at("number_of_windings") == 2.0);
+    CHECK(rows.at("3PCMC-20115").at("number_of_windings").is_null());
+    const auto shard = kelvin::build_magnetic_shard(fixture("w7_mag2_magnetic.ndjson"));
+    const auto back = kelvin::deserialize_magnetic_shard(kelvin::serialize_shard(shard));
+    REQUIRE(back.rows.size() == shard.rows.size());
+    size_t stated = 0;
+    for (size_t i = 0; i < back.rows.size(); ++i) {
+        INFO(back.rows[i].mpn);
+        const bool st = kelvin::present(shard.rows[i].number_of_windings);
+        CHECK(kelvin::present(back.rows[i].number_of_windings) == st);
+        if (!st) continue;
+        ++stated;
+        CHECK(back.rows[i].number_of_windings == shard.rows[i].number_of_windings);
+    }
+    CHECK(stated >= 2);
+}
+
+// Before: 744252220 (two windings) was a recommended drop_in for 744253200 (three).
+TEST_CASE("ABT #4134: common-mode chokes with different winding counts are rejected",
+          "[w7-mag2][abt4134][crossref][magnetic]") {
+    const json rows = load_rows();
+    for (const bool bead : {false, true}) {  // both models rank common-mode chokes
+        const json o = bead ? bead_spec(rows.at("744253200")) : magnetic_spec(rows.at("744253200"));
+        const json s = bead ? bead_spec(rows.at("744252220")) : magnetic_spec(rows.at("744252220"));
+        const json c = rank_specs(o, s, bead ? "chipBead" : "magnetic");
+        INFO(c.dump(1));
+        CHECK(c.at("grade") == "no_substitute");
+        CHECK(verdict_of(c, "number_of_windings") == "fail");
+        CHECK(has_note(c, "2 windings, the original has 3 windings"));
+    }
+    // The same count passes, and changes nothing else.
+    const json self = rank_pair(rows, "744253200", "744253200");
+    INFO(self.dump(1));
+    CHECK(self.at("grade") == "drop_in");
+    CHECK(verdict_of(self, "number_of_windings") == "pass");
+}
+
+TEST_CASE("ABT #4134: a winding count on one side only is unverified, on neither side a note",
+          "[w7-mag2][abt4134][crossref][magnetic]") {
+    const json rows = load_rows();
+    // 744238202 states no count.
+    const json one = rank_pair(rows, "744253200", "744238202");
+    INFO(one.dump(1));
+    CHECK(verdict_of(one, "number_of_windings") == "unverified");
+    CHECK(has_note(one, "the substitute's record states no winding count"));
+
+    // No cap: the drop_in pair above with either count withheld stays a recommended drop_in.
+    const json o = magnetic_spec(rows.at("744253200")), s = magnetic_spec(rows.at("744252220"));
+    for (const bool on_original : {false, true}) {
+        json oo = o, ss = s;
+        (on_original ? oo : ss)["number_of_windings"] = nullptr;
+        const json c = rank_specs(oo, ss);
+        INFO(c.dump(1));
+        CHECK(c.at("grade") == "drop_in");
+        CHECK(c.at("status") == "recommended");
+        CHECK(verdict_of(c, "number_of_windings") == "unverified");
+    }
+
+    // The ticket's original: neither record states a count.
+    const json none = rank_pair(rows, "3PCMC-20115", "SCT29XV-250-2R2A008JH");
+    INFO(none.dump(1));
+    CHECK(none.at("grade") == "minor_review");  // unchanged
+    CHECK(verdict_of(none, "number_of_windings").empty());
+    CHECK(has_note(none, "neither record states how many windings"));
+}
+
+TEST_CASE("ABT #4134: the winding count is read for common-mode chokes only",
+          "[w7-mag2][abt4134][crossref][magnetic]") {
+    const json rows = load_rows();
+    json o = magnetic_spec(rows.at("744253200")), s = magnetic_spec(rows.at("744252220"));
+    o["device_type"] = s["device_type"] = "coupledInductor";
+    const json c = rank_specs(o, s);
+    INFO(c.dump(1));
+    CHECK(verdict_of(c, "number_of_windings").empty());
+    CHECK_FALSE(has_note(c, "windings"));
 }

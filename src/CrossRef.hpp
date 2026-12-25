@@ -407,6 +407,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "shielded") return {"part.shielded"};
         if (name == "automotive_grade") return {"part.automotive"};  // v29 (ABT #3199)
         if (name == "application") return {"part.application"};     // v33 (ABT #3649)
+        if (name == "number_of_windings") return {"part.numberOfWindings"};  // v34 (ABT #4134)
         return {};
     }
     if (cat == "connector") {
@@ -6839,6 +6840,46 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                                 "; the substitute's record states no inductance band — "
                                 "confirm its tolerance from the datasheet");
             }
+        }
+    }
+
+    // ── common-mode choke winding count (Alf 2026-12-25, ABT #4134) ───────────
+    // MAS part.numberOfWindings as the records state it. A two-winding choke has no path for the
+    // third conductor of a three-phase one: 744253200 (3) took 744252220 (2) as a drop_in.
+    //   both stated and different  -> rejected, reason given;  equal -> PASS
+    //   stated on one side only    -> UNVERIFIED + note, no demotion and no cap
+    //   stated on neither          -> a note, no row
+    // Common-mode chokes only, on either ranking model: a transformer's or a coupled inductor's
+    // winding count has no decided rule and is not read here.
+    if ((cat == "magnetic" || cat == "chipBead") &&
+        str(original, "device_type") == "commonModeChoke") {
+        const auto on = num(original, "number_of_windings"), sn = num(cand, "number_of_windings");
+        auto count = [](double n) {
+            char b[32];
+            std::snprintf(b, sizeof b, "%g winding%s", n, n == 1.0 ? "" : "s");
+            return std::string(b);
+        };
+        if (on && sn) {
+            const bool same = *on == *sn;
+            params.push_back({{"name", "number_of_windings"}, {"verdict", same ? PASS : FAIL}});
+            if (!same) {
+                notes.push_back("the substitute is a common-mode choke with " + count(*sn) +
+                                ", the original has " + count(*on) +
+                                " — it does not carry the same number of conductors");
+                return reject("a different number of windings: the choke does not carry the "
+                              "original's conductors");
+            }
+        } else if (on || sn) {
+            params.push_back({{"name", "number_of_windings"}, {"verdict", UNVERIFIED}});
+            notes.push_back(std::string("the ") + (on ? "original" : "substitute") +
+                            " is a common-mode choke with " + count(on ? *on : *sn) + "; the " +
+                            (on ? "substitute's" : "original's") +
+                            " record states no winding count — confirm from the datasheet that "
+                            "both carry the same number of conductors");
+        } else {
+            notes.push_back("neither record states how many windings the common-mode choke has — "
+                            "confirm from both datasheets that they carry the same number of "
+                            "conductors (single-phase or three-phase)");
         }
     }
 

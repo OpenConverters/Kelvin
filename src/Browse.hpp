@@ -742,6 +742,10 @@ inline void scalar_extra_json(const MagneticRow& r, json& o) {
     // kind. Emitted for the cross-reference, not filter fields: `dcr` stays the one to filter on.
     o["dcr_maximum"] = present(r.dcr) && r.dcr_is_maximum ? json(r.dcr) : json(nullptr);
     o["dcr_typical"] = present(r.dcr_typical) ? json(r.dcr_typical) : json(nullptr);
+    // The winding count (v34, Alf 2026-12-25, ABT #4134), null when unstated. Emitted for the
+    // cross-reference, not a filter field.
+    o["number_of_windings"] =
+        present(r.number_of_windings) ? json(r.number_of_windings) : json(nullptr);
     // The whole turns-ratio array (v22), null when the record states none.
     o["turns_ratios"] = r.turns_ratios.empty() ? json(nullptr) : json(r.turns_ratios);
     // Every wiring configuration's ratios (v22, owner 2026-11-13 W4), null when none states one.
