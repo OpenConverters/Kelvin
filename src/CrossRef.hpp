@@ -4569,6 +4569,19 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                     notes.push_back(buf);
                 }
             }
+        } else if (cat == "bjt" && ov && !sv) {
+            // The substitute states none (ABT #4145: NSS12501UW3T2G, 35 mV at 1 A, took
+            // PHPT60415NY-Q, and TTA2097 took PBSS5560PA, with no word on it): the table row is
+            // UNVERIFIED; name the original's figure and its current. A note only, no cap.
+            char at_o[48] = "at no stated collector current";
+            if (oi) std::snprintf(at_o, sizeof at_o, "at %g A", *oi);
+            char buf[320];
+            std::snprintf(buf, sizeof buf,
+                          "the original's collector-emitter saturation voltage is %g V %s; the "
+                          "substitute's record states none — its conduction loss is unknown; "
+                          "confirm its Vce(sat) at that current from the datasheet",
+                          *ov, at_o);
+            notes.push_back(buf);
         }
     }
 
@@ -4589,7 +4602,12 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
     // basis too. The line was checked on the catalogue: of the 115 BJTs with two or more
     // records stating hFE, the widest spread between their records is 5.0x (BCV47, 10000 at
     // 0.1 A and 2000 at 1 mA).
+    //
+    // The original states a minimum and the substitute none (decision 2026-12-25, ABT #4145:
+    // NSVMUN5131T1G, hFE >= 8 at 5 mA, took PDTA123EU as a drop_in with no word on the gain): a
+    // note giving the original's figure and current, and the same cap at minor_review.
     bool hfe_basis_unverified = false;
+    bool hfe_min_absent = false;
     HfeGap hfe_gap = HfeGap::None;
     // The substitute's MINIMUM gain is above the original's MAXIMUM, on a common basis, with no
     // maximum on the substitute's record (decision 2026-12-24, ABT #4028: BC556ABU, hFE 110-220,
@@ -4617,6 +4635,17 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                           "confirm the substitute's gain at the original's current from its "
                           "datasheet",
                           *ov, si_o, *sv, si_s);
+            notes.push_back(buf);
+        } else if (ov && !sv) {
+            hfe_min_absent = true;
+            char at_o[48] = "at no stated collector current";
+            if (oi) std::snprintf(at_o, sizeof at_o, "at %g A", *oi);
+            char buf[320];
+            std::snprintf(buf, sizeof buf,
+                          "the original guarantees a DC current gain hFE >= %g %s; the substitute's "
+                          "record states no minimum — whether the base drive suffices is unknown; "
+                          "confirm it from the datasheet",
+                          *ov, at_o);
             notes.push_back(buf);
         }
         if (ov && sv && *ov > 0.0 && *sv > 0.0) {
@@ -5130,7 +5159,8 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
         // below the candidates whose hFE passes. Two stated minimums on a different or
         // one-sided test-current basis also cap the grade at minor_review (decision 2026-12-22,
         // ABT #3889: MJE18004G, hFE >= 14 at 0.3 A, stayed drop_in at rank 1 for BUL742C,
-        // hFE >= 25 at 0.8 A; hfe_basis_unverified in the grade table).
+        // hFE >= 25 at 0.8 A; hfe_basis_unverified in the grade table), and so does a minimum the
+        // substitute does not state (ABT #4145; hfe_min_absent).
         if (cat == "bjt" && spec.key == "hfe_min" && verdict == UNVERIFIED &&
             detail::present(original, "hfe_min"))
             demote();
@@ -13572,6 +13602,11 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
     //   resistor power at rating temp (power_basis_unverif.)  primary    cap minor_review
     //   BJT hFE(min) both stated, test currents differ or one
     //     side states none (ABT #3889; hfe_basis_unverified)  primary    note, cap minor_review
+    //   BJT hFE(min) the original states and the substitute
+    //     does not (decided 2026-12-25, ABT #4145;
+    //     hfe_min_absent)                                     primary    note, cap minor_review
+    //   BJT Vce(sat) the original states and the substitute
+    //     does not (ABT #4145)                                secondary  note only
     //   TVS polarity unknown on either side (ABT #3738;
     //     tvs_polarity_unverified)                            primary    note, demoted, FAIL
     //                                                                    penalty, cap minor_review
@@ -13735,6 +13770,7 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                                     // hFE(min) on a different / one-sided test-current basis
                                     // (decision 2026-12-22, ABT #3889).
                                     hfe_basis_unverified ||
+                                    hfe_min_absent ||  // ABT #4145
                                     bjt_darlington_unverified || tvs_polarity_unverified ||
                                     timebase_prog_order || current_rating_one_sided ||
                                     hard_rating_unverified ||

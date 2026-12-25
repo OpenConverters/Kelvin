@@ -206,3 +206,79 @@ TEST_CASE("ABT #4143: half of a spread-spectrum modulation, or an unknown mode, 
     half["spread_mode"] = "upSpread";
     CHECK_THROWS_AS(rank_in("timeBase", orig, half), std::invalid_argument);
 }
+
+// ── ABT #4145: a BJT gain or saturation voltage the substitute does not state ─────────────────
+namespace {
+// web/src/crossref.js XREF bjt spec().
+json bjt_spec(const json& r) {
+    json s = base(r);
+    s["vceo"] = num_at(r, "vceo_rated");
+    s["ic"] = num_at(r, "ic_continuous");
+    s["hfe_min"] = num_at(r, "hfe_min");
+    s["hfe_ic"] = num_at(r, "hfe_ic");
+    s["transition_frequency"] = num_at(r, "transition_frequency");
+    s["power_dissipation"] = num_at(r, "power_dissipation");
+    s["polarity"] = str_or_null(r, "polarity");
+    s["vce_sat"] = num_at(r, "vce_sat");
+    s["vce_sat_ic"] = num_at(r, "vce_sat_ic");
+    s["tj_max"] = raw(r, "tj_max");
+    s["technology"] = r.value("technology", "");
+    s["qualification"] = r.value("qualification", "");
+    s["prebiased"] = r.contains("prebiased") && r["prebiased"].is_boolean() ? r["prebiased"]
+                                                                            : json(nullptr);
+    s["bias_r1"] = num_at(r, "bias_r1");
+    s["bias_r2"] = num_at(r, "bias_r2");
+    s["bias_r2_open"] = r.value("bias_r2_open", false);
+    s["darlington"] = r.value("darlington_stated", false) ? r.at("darlington") : json(nullptr);
+    s["vcbo"] = num_at(r, "vcbo_rated");
+    s["hfe_max"] = num_at(r, "hfe_max");
+    s["input_voltage_max"] = num_at(r, "input_voltage_max");                  // v34 (ABT #4026)
+    s["input_reverse_voltage_max"] = num_at(r, "input_reverse_voltage_max");  // v34 (ABT #4026)
+    s["package_power_dissipation"] = num_at(r, "package_power_dissipation");  // v34 (ABT #3652)
+    s["power_dissipation_basis"] = raw(r, "power_dissipation_basis");         // v34 (ABT #3739)
+    s["die_configuration"] = str_or_null(r, "die_configuration");
+    s["internal_connection"] = str_or_null(r, "internal_connection");
+    return s;
+}
+json bjt_rows() {
+    return rows_by_mpn(kelvin::deserialize_bjt_shard(kelvin::serialize_shard(
+        kelvin::build_bjt_shard(fixture("w7_misc_bjt.ndjson")))));
+}
+json rank_bjt(const json& rows, const char* o, const char* s) {
+    return rank_in("bjt", bjt_spec(rows.at(o)), bjt_spec(rows.at(s)));
+}
+}  // namespace
+
+// The old code said nothing about the gain and graded the pair drop_in.
+TEST_CASE("ABT #4145: a substitute stating no hFE minimum is noted and capped at minor_review",
+          "[w7-misc][w7-4145][crossref][bjt][hfe]") {
+    const json r = bjt_rows();
+    REQUIRE(r.at("NSVMUN5131T1G").at("hfe_min") == 8.0);
+    REQUIRE(r.at("PDTA123EU").at("hfe_min").is_null());
+    const json c = rank_bjt(r, "NSVMUN5131T1G", "PDTA123EU");
+    INFO(c.dump(1));
+    CHECK(verdict_of(c, "hfe_min") == "unverified");
+    CHECK(has_note(c, "the original guarantees a DC current gain hFE >= 8 at 0.005 A; the "
+                      "substitute's record states no minimum"));
+    CHECK(c.at("grade") == "minor_review");
+
+    // The other way round there is no figure to miss: no such note.
+    const json u = rank_bjt(r, "PDTA123EU", "NSVMUN5131T1G");
+    INFO(u.dump(1));
+    CHECK_FALSE(has_note(u, "states no minimum"));
+}
+
+TEST_CASE("ABT #4145: a substitute stating no Vce(sat) is noted with the original's figure",
+          "[w7-misc][w7-4145][crossref][bjt][vce_sat]") {
+    const json r = bjt_rows();
+    const json a = rank_bjt(r, "NSS12501UW3T2G", "PHPT60415NY-Q");
+    INFO(a.dump(1));
+    CHECK(verdict_of(a, "vce_sat") == "unverified");
+    CHECK(has_note(a, "the original's collector-emitter saturation voltage is 0.035 V at 1 A; the "
+                      "substitute's record states none"));
+    const json b = rank_bjt(r, "TTA2097", "PBSS5560PA");
+    INFO(b.dump(1));
+    CHECK(verdict_of(b, "vce_sat") == "unverified");
+    CHECK(has_note(b, "the original's collector-emitter saturation voltage is 0.27 V at 1.6 A; the "
+                      "substitute's record states none"));
+}
