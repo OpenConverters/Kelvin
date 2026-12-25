@@ -678,6 +678,7 @@ void row_io(Ar& ar, ResistorRow& r) {
     ar.dbl(r.number_of_elements);        // v22 (RAS 3ba21f6)
     ar.str(r.internal_connection);       // v22 (RAS 3ba21f6)
     ar.dbl(r.max_overload_voltage);      // v33 (ABT #3737)
+    ar.str(r.qualification);  // NEW FIELD (ABT #3327), needs the next format version
 }
 
 template <class Ar>

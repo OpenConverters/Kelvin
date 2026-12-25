@@ -267,3 +267,26 @@ TEST_CASE("an unknown capacitor termination throws at extraction", "[w7][abt2783
     }
     FAIL("C0805X270J1HACAUTO is not in the fixture");
 }
+
+// Before: recommended / drop_in with no automotive row; the AEC-Q200 the original's record states
+// was on no resistor row, and the part-number decode knows only YAGEO's AC series.
+TEST_CASE("a resistor's stated AEC-Q200 is compared", "[w7][abt3327]") {
+    const auto r = specs("resistor");
+    const json &crcw = r.at("CRCW1206180RFKEA"), &rc = r.at("RC1206FR-07180RL");
+    CHECK(crcw.at("qualification") == "AEC-Q200");
+    CHECK(r.at("MR06X334 JTLV").at("qualification") == "AEC-Q200");  // "(AEC-Q200 compliant)"
+    CHECK(rc.at("qualification") == "");
+    for (const json& c : {rank_one("resistor", crcw, rc),
+                          rank_one("resistor", r.at("MR06X334 JTLV"), r.at("RC0603JR-07330KL"))}) {
+        CAPTURE(c.at("mpn"));
+        CHECK(verdict_of(c, "automotive_grade") == "unverified");
+        CHECK(c.at("status") == "partial");
+        CHECK(has_note(c, "the substitute's record states no qualification"));
+    }
+    // A substitute stating AEC-Q200 has nothing to answer for.
+    const json same = rank_one("resistor", crcw, r.at("AC1206FR-07180RL"));
+    CHECK(verdict_of(same, "automotive_grade").empty());
+    CHECK(same.at("status") == "recommended");
+    // An original that states no grade asks for none.
+    CHECK(verdict_of(rank_one("resistor", rc, crcw), "automotive_grade").empty());
+}

@@ -2319,6 +2319,16 @@ std::optional<ResistorRow> extract_resistor(const json& env) {
     const ResistorFunction fn = resistor_function_class(r.technology, class_texts);
     r.current_sense = fn.current_sense;
     r.pulse_withstanding = fn.pulse_withstanding;
+    // The stated automotive qualification (ABT #3327), mapped as a capacitor's part.qualification.
+    // 718,481 of 1,427,630 records on TAS 179d9a8 state one, every one naming AEC-Q200
+    // ("Automotive (AEC-Q200)", "... compliant)", "... Grade 0)"). A bare "Automotive" is the
+    // market label; any other wording maps to nothing (not stated). Never read from the series.
+    if (auto q = get_str(*part, "qualification")) {
+        std::string e = *q;
+        for (auto& c : e) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (e.find("aec-q200") != std::string::npos) r.qualification = "AEC-Q200";
+        else if (e == "automotive") r.qualification = "Automotive";
+    }
     // v21: the maximum continuous working voltage, as stated. Absent / non-positive stays NaN.
     if (auto v = get_num(*elec, "maxVoltage"); pos(v)) r.max_voltage = *v;
     // ABT #3737: the maximum overload voltage, as stated. Absent / non-positive stays NaN.

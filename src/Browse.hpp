@@ -213,7 +213,8 @@ inline const FieldTable<ResistorRow>& fields<ResistorRow>() {
          {"body_height", &ResistorRow::height_m}},
         {{"family", &ResistorRow::family},
          {"technology", &ResistorRow::technology},
-         {"internal_connection", &ResistorRow::internal_connection}},
+         {"internal_connection", &ResistorRow::internal_connection},
+         {"qualification", &ResistorRow::qualification}},  // ABT #3327
         {{"is_production", &ResistorRow::is_production},
          {"current_sense", &ResistorRow::current_sense},
          {"pulse_withstanding", &ResistorRow::pulse_withstanding}},

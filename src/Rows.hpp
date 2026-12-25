@@ -871,6 +871,11 @@ struct ResistorRow : RowBase {
     // 200 V general-purpose parts as drop-ins on min(Vmax, sqrt(P x R)) alone). Shard format
     // v33.
     double max_overload_voltage = kNaN();
+    // The automotive qualification the record states (RAS part.qualification; ABT #3327), mapped
+    // once at extraction to "AEC-Q200" or "Automotive" (a market label naming no AEC-Q
+    // qualification), as CapacitorRow::qualification. "" = not stated, never "commercial". Next
+    // shard format after v33.
+    std::string qualification;
 };
 
 struct IgbtRow : RowBase {

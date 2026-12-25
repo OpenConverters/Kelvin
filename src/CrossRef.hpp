@@ -331,6 +331,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "current_sense" || name == "pulse_withstanding")  // resistor_function_class
             return {"part.technology", "part.series", "part.description"};
         if (name == "number_of_elements") return {"electrical.numberOfElements"};
+        if (name == "automotive_grade") return {"part.qualification"};  // ABT #3327
         if (name == "internal_connection") return {"part.internalConnection"};
         return {};
     }
@@ -11142,14 +11143,15 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // MPN decode as their only evidence. Capacitors carry the key (ABT #3392; mapped at extraction
     // from the stated application and approvals), so a silent capacitor record is UNKNOWN too and
     // only a stated general-purpose application is commercial.
-    // A resistor is the exception (ABT #2966): the resistor row carries no qualification, so no
-    // resistor spec can state a grade, and the MPN decode knows only the automotive series
-    // (YAGEO AC). An MPN it does not recognise says nothing about the part, so a resistor the
-    // decode does not mark automotive is UNKNOWN, never commercial: Vishay CRCW1206140RFKEA and
-    // Panasonic ERA8VEB1400V were FAILED as "commercial" against YAGEO's AC1206FR-07140RL on
-    // no record's word (Qarlos r38 seed 38483955).
+    // A resistor row carries its stated qualification since ABT #3327 (718,481 records state
+    // AEC-Q200): CRCW1206180RFKEA, stated AEC-Q200, took RC1206FR-07180RL with no automotive row.
+    // A resistor spec WITHOUT the key (a caller that holds no record) is still an exception (ABT
+    // #2966): the MPN decode knows only the automotive series (YAGEO AC), and an MPN it does not
+    // recognise says nothing about the part, so it is UNKNOWN, never commercial: Vishay
+    // CRCW1206140RFKEA and Panasonic ERA8VEB1400V were FAILED as "commercial" against YAGEO's
+    // AC1206FR-07140RL on no record's word (Qarlos r38 seed 38483955).
     enum class Grade { Aec, NotAec, Unknown };
-    const bool grade_unstatable = cat == "resistor";
+    const bool silent_is_unknown = cat == "resistor";
     auto grade_of = [&](const json& p) {
         switch (stated_qualification(str(p, "qualification"))) {
             case StatedQualification::AecQ: return Grade::Aec;
@@ -11158,7 +11160,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             case StatedQualification::Unstated: break;
         }
         if (is_automotive_grade(str(p, "mpn"), str(p, "manufacturer"), cat)) return Grade::Aec;
-        return p.contains("qualification") || grade_unstatable ? Grade::Unknown : Grade::NotAec;
+        return p.contains("qualification") || silent_is_unknown ? Grade::Unknown : Grade::NotAec;
     };
     // A bare "Automotive" label on the ORIGINAL (Qarlos 2026-11-09, seed 20470567). The label
     // reads UNKNOWN for a SUBSTITUTE (it does not establish AEC-Q), and the same reading on

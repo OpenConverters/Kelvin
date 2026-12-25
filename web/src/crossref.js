@@ -208,7 +208,10 @@ export const XREF = [
       // (electrical.numberOfElements, or the count of elements[]) and part.internalConnection.
       // Both graded as identities; null when unstated, never guessed.
       number_of_elements: nz(r.number_of_elements),
-      internal_connection: r.internal_connection || null }),
+      internal_connection: r.internal_connection || null,
+      // ABT #3327: the automotive qualification the record states ("AEC-Q200" / "Automotive";
+      // '' = not stated = an UNVERIFIED grade, never read as commercial).
+      qualification: r.qualification ?? '' }),
     params: [
       { key: 'value', label: 'R', row: 'resistance', unit: 'Ω' },
       { key: 'power_rating', label: 'P', row: 'power_rating', unit: 'W' },
