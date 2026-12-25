@@ -3664,6 +3664,20 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         const auto o_f = num(original, "esr_frequency"), s_f = num(cand, "esr_frequency");
         auto same_f = [](double a, double b) { return std::fabs(a - b) <= 1e-9 * std::max(a, b); };
         auto mains = [&](double f) { return same_f(f, 100.0) || same_f(f, 120.0); };
+        // One record's only ESR figure is a measured curve that does not reach 100 kHz (so no
+        // scalar was read off it) and the other states no ESR at all (ABT #3217:
+        // GJM0335C2A3R9WB01W, curve from 100 MHz, against 0603J2003P90HUT): the axis was silent.
+        // Rule R1: UNVERIFIED with a note; ESR is a secondary axis, so no demotion and no cap.
+        if (!o_v && !s_v && static_cast<bool>(oc) != static_cast<bool>(sc)) {
+            params.push_back({{"name", "esr_curve"}, {"verdict", UNVERIFIED}});
+            const auto& stated = oc ? oc : sc;
+            notes.push_back(std::string("only the ") + (oc ? "original's" : "substitute's") +
+                            " record states an ESR, as a curve from " +
+                            hz(stated->curve.x.front()) + " to " + hz(stated->curve.x.back()) +
+                            "; the " + (oc ? "substitute's" : "original's") +
+                            " states none, so ESR was not compared — confirm it from the "
+                            "datasheet");
+        }
         const bool basis_differs =
             o_v && s_v && o_f && !(s_f && (same_f(*o_f, *s_f) || (mains(*o_f) && mains(*s_f))));
         if (basis_differs) {
