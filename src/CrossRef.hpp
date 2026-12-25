@@ -2954,8 +2954,10 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             if (it == j.end() || !it->is_boolean()) return std::nullopt;
             return it->get<bool>();
         };
+        // darlington:false says nothing about how many transistors the package holds, and the note
+        // does not either (ABT #4027: BC857BDW1T1G holds two).
         auto kind = [](bool d) {
-            return std::string(d ? "a Darlington transistor" : "a single transistor (not a Darlington)");
+            return std::string(d ? "a Darlington transistor" : "not a Darlington");
         };
         const auto od = darlington(original), sd = darlington(cand);
         if (od && sd) {

@@ -398,3 +398,20 @@ TEST_CASE("ABT #3739: a basis outside the schema's enum is a data error, never a
     basis = 1;
     CHECK_THROWS_AS(kelvin::extract_bjt(env), std::invalid_argument);
 }
+
+// ── ABT #4027: darlington:false does not say how many transistors the package holds ─────────
+// BC857BDW1T1G is a dual whose record states darlington:false and nothing about its dies. The old
+// note called it "a single transistor (not a Darlington)": the last CHECK fails on the old code.
+TEST_CASE("ABT #4027: the Darlington note does not call a dual package a single transistor",
+          "[w7-4027][crossref][bjt][darlington]") {
+    const json r = bjt_rows("w7_4027_bjt_darlington_dual.ndjson", 2);
+    REQUIRE(r.at("BC857BDW1T1G").at("darlington_stated") == true);
+    REQUIRE(r.at("BC857BDW1T1G").at("darlington") == false);
+    REQUIRE(str_or_null(r.at("BC857BDW1T1G"), "die_configuration").is_null());
+    REQUIRE(r.at("MJD117G").at("darlington") == true);
+    const json c = rank_one(r, "BC857BDW1T1G", "MJD117G");
+    INFO(c.dump(1));
+    CHECK(verdict_of(c, "darlington") == "fail");
+    CHECK(has_note(c, "the original is not a Darlington; the substitute is a Darlington transistor"));
+    CHECK_FALSE(has_note(c, "single transistor"));
+}

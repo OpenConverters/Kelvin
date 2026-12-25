@@ -367,7 +367,7 @@ TEST_CASE("ABT #3032: a Darlington against a single transistor fails, an unstate
         INFO(c.dump(1));
         CHECK(verdict_of(c, "darlington") == "fail");
         CHECK(has_note(c, "a Darlington transistor"));
-        CHECK(has_note(c, "a single transistor (not a Darlington)"));
+        CHECK(has_note(c, "not a Darlington"));
         CHECK(c.at("grade") != "drop_in");
         CHECK(c.at("grade") != "minor_review");
         CHECK(c.at("direction") != "upgrade");
