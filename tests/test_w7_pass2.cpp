@@ -167,3 +167,20 @@ TEST_CASE("the unknown-clearance note quotes the substitute's maximum height",
     CHECK(has_note(c, "the substitute is up to 1 mm tall, 0.85 mm nominal"));
     CHECK(c.at("grade") == "drop_in");
 }
+
+// Before: max_voltage_V was unverified with no note.
+TEST_CASE("a working voltage only the substitute states is noted", "[w7-pass2][abt4166]") {
+    const auto r = specs("resistor");
+    const json &wf = r.at("WF06N335 JTL"), &rc = r.at("RC0603JR-073M3L");
+    REQUIRE(wf.at("max_voltage_V").is_null());
+    const json c = rank_one("resistor", wf, rc);
+    CHECK(verdict_of(c, "max_voltage_V") == "unverified");
+    CHECK(has_note(c, "the substitute's maximum working voltage is 75 V; the original's record "
+                      "states none"));
+    CHECK(c.at("grade") == "drop_in");  // a note only: no demotion, no cap
+    CHECK(c.at("status") == "recommended");
+    CHECK(c.at("penalty") == 0.0);
+    // The other direction keeps its own note, and neither stated says nothing.
+    CHECK(has_note(rank_one("resistor", rc, wf), "the original's maximum working voltage is 75 V"));
+    CHECK_FALSE(has_note(rank_one("resistor", wf, wf), "maximum working voltage"));
+}

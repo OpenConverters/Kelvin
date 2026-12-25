@@ -7652,6 +7652,11 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                 notes.push_back("the original's maximum working voltage is " + volts(*o_v) +
                                 " V; the substitute's record states none — confirm it from the "
                                 "datasheet");
+            } else if (v == UNVERIFIED && !o_v && s_v) {
+                // The mirror (ABT #4166), as for the overload voltage below: noted, no cap.
+                notes.push_back("the substitute's maximum working voltage is " + volts(*s_v) +
+                                " V; the original's record states none — confirm from the "
+                                "original's datasheet that it does not need more");
             }
             // The maximum overload voltage (max_overload_voltage_V in kResistor; ABT #3737,
             // Qarlos r48 #63), compared as stated beside the working voltage above. A WARN /
