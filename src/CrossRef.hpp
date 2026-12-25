@@ -215,6 +215,17 @@ inline std::string land_mm(const Dims& d) {
     return "no land dimensions on record";
 }
 
+// The height above the board an FFC/FPC connector's record states through its counterpart
+// (mating.matesWith[].matedHeight, ABT #4039), when it states no height of its own. Nothing for
+// any other connector family, or when the counterparts' figures differ (no single height).
+inline std::optional<double> ffc_mated_height(const json& rec) {
+    if (str(rec, "family") != "fpcFfc") return std::nullopt;
+    if (const auto h = num(rec, "height_m"); h && *h > 0) return std::nullopt;
+    const auto it = rec.find("mated_heights_m");
+    if (it == rec.end() || !it->is_array() || it->size() != 1) return std::nullopt;
+    return it->front().get<double>();
+}
+
 // ── Which datasheet fields a comparison rests on (owner 2026-11-13, S1) ─────
 // A row's `retracted_fields` lists the datasheetInfo fields of its record that rest only on
 // retracted provenance (two path segments, Views.hpp retracted_only_fields). A comparison
@@ -235,6 +246,9 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
                              "mechanical.shape", "mechanical.mounting"};
     static const V kOpTemp = {"thermal.operatingTemperature"};
     if (name == "footprint") return kBody;
+    // ABT #4039: read from the counterpart's figure, a retraction of that figure is what counts.
+    if (name == "height" && cat == "connector" && ffc_mated_height(row))
+        return {"mating.matesWith"};
     if (name == "height") return kHeight;
     if (name == "mounting") return kMount;
     if (cat == "diode") {
@@ -5181,7 +5195,10 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             // the rail the board provides — a 3.3 V-only ECX-P35BN offered for a 2.5-3.3 V
             // AK2F3PBQ1 came back major_review (Qarlos r16 26859036). The note names both
             // ranges so the rejection says why. One side unstated stays UNVERIFIED (below).
-            if (verdict == FAIL) {
+            // Only the two ends of the range reject (ABT #4022). A supply current past the table's
+            // fail limit is a FAIL row with its own note below: ASA2-26.000MHZ-L-T (1.8 V, 5 mA)
+            // -> 7XL-26.000MDD-T (1.8 V, 30 mA) was rejected as "supply range does not cover".
+            if (verdict == FAIL && spec.key != "current_consumption") {
                 // ABT #3233 (R4: a note states only what the records support). The records give
                 // the original's specified WINDOW, not the rail the design uses. A substitute
                 // window that overlaps it runs on the rails inside the overlap and not on the
@@ -5208,7 +5225,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             }
             // A higher supply current is a verdict, so it says so (Qarlos r34, seed 36389375:
             // SG-8018CG 16.0000M-TJHSA0, 3.5 mA against AMPMAFB-16.0000T's 1.3 mA, carried a bare
-            // 'warn' current_consumption row and no word). Verdict, penalty and grade unchanged.
+            // 'warn' current_consumption row and no word). Verdict and penalty are the table's.
             if (spec.key == "current_consumption" && (verdict == WARN || verdict == FAIL)) {
                 const auto oi = num(original, "current_consumption"),
                            si = num(cand, "current_consumption");
@@ -6750,7 +6767,13 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             // ABT #2857): capped at minor_review above, and never 'recommended' — the status
             // is demoted. Samtec TW-32-09-F-S-235-090 (2 mm) took TE 6600330-9 (no pitch on
             // record) as the top 'recommended' candidate. Related: ABT #558.
-            if (os && std::string(a.key) == "pitch_mm") demote();
+            // It also costs the unverified-land rung (ABT #530): a connector's pitch is its land
+            // pattern, and with no cost 1718523520 (no pitch on record) ranked first, penalty 0,
+            // for the 2.54 mm card-edge 392-020-541-108. Below a pitch known to differ.
+            if (os && std::string(a.key) == "pitch_mm") {
+                demote();
+                penalty += opt.footprint_weight * kUnknownDimPenalty;
+            }
             notes.push_back(std::string(a.what) + " not established (original: " +
                             said(original, a.key) + ", substitute: " + said(cand, a.key) +
                             ") — " + a.confirm + " from the datasheets");
@@ -6964,6 +6987,13 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             return out;
         };
         std::vector<double> o_mated = mated_of(original), s_mated = mated_of(cand);
+        // An FFC/FPC connector joins a cable to ONE board: there is no board spacing (ABT #4039).
+        // Its figure is its own height above the board, compared by the height rule (the
+        // physical-fit block below); no board-to-board row or note.
+        if (str(original, "family") == "fpcFfc") {
+            o_mated.clear();
+            s_mated.clear();
+        }
         const bool mated_judged = !o_mated.empty() || !s_mated.empty();
         if (mated_judged) {
             if (const auto h = num(original, "stack_height_m"); h && o_mated.empty())
@@ -9888,6 +9918,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         // different is ABT #2680's different case.
         std::optional<int> timing_pads_one_sided_o, timing_pads_one_sided_s;
         bool timing_pads_unverified = false;
+        // ABT #4025: the same body by both records' stated length and width, neither case string
+        // naming a body code; the pads are on record for neither (see stated_same_timing_body).
+        bool timing_stated_body_only = false;
         if (!out.contains("footprint") && !pitches_decide) {
             const std::string oc = str(original, "case_code"), sc = str(cand, "case_code");
             const bool magnetic_case = cat == "magnetic" || cat == "chipBead";
@@ -9946,6 +9979,26 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                     contradicted_side = "original";
             }
             const bool same_timing_body = o_body && s_body && *o_body == *s_body;
+            // ABT #4025: two case strings that name no body code ("1.6mm x 1.2mm" against "1.6 x
+            // 1.2 x 0.45 mm") on two records that both STATE a length and width, and the same
+            // ones (either orientation), are one body: SXT11412ED27-25.000M -> 416F250X2CLR read
+            // "1.6 x 1.2 mm against 1.6 x 1.2 mm - different land pattern". Equal stated figures
+            // only, no size band (conservative). It never establishes the pads, so a 'fits' read
+            // off the body becomes UNVERIFIED below. A string naming a standard holder outline
+            // (HC-49) keeps the outline rules.
+            const bool stated_same_timing_body = [&] {
+                if (cat != "timeBase" || same_timing_body || oc.empty() || sc.empty() ||
+                    generic_side || case_ids.first == case_ids.second)
+                    return false;
+                if (!timing_case_body_tokens(oc).empty() || !timing_case_body_tokens(sc).empty() ||
+                    timing_named_outline(oc) || timing_named_outline(sc))
+                    return false;
+                const auto ol = num(original, "length_m"), ow = num(original, "width_m"),
+                           sl = num(cand, "length_m"), sw = num(cand, "width_m");
+                if (!ol || !ow || !sl || !sw) return false;
+                return same_stated_value(std::max(*ol, *ow), std::max(*sl, *sw)) &&
+                       same_stated_value(std::min(*ol, *ow), std::min(*sl, *sw));
+            }();
             // ABT #2677 (owner 2026-11-30): two cans whose case strings are both a pure
             // diameter x length ("35x35" / "Ø35x30") with the SAME diameter, and whose records
             // both state that diameter (the can fold puts it in both land axes), differ only
@@ -10031,7 +10084,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                               : ((!oc.empty() && !sc.empty() &&
                                   ((case_ids.first != case_ids.second &&
                                     (!generic_side || !contradicted_side.empty()) &&
-                                    !same_timing_body && !same_can_diameter) ||
+                                    !same_timing_body && !stated_same_timing_body &&
+                                    !same_can_diameter) ||
                                    pads_differ)) ||
                                  timing_dims_contradict || outline_dims_contradict)) {
                 out["footprint"] = "different_case";
@@ -10111,6 +10165,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                 notes.push_back("different package/case (" + shown(oc) + " -> " + shown(sc) + ")" + bodies +
                                 " — different land pattern; a substitute to re-lay-out, not a "
                                 "drop-in (verify pads/pinout)");
+            } else if (stated_same_timing_body) {
+                timing_stated_body_only = true;
             } else if (!magnetic_case && same_timing_body && case_ids.first != case_ids.second) {
                 if (o_pads.has_value() != s_pads.has_value()) {
                     timing_pads_unverified = true;
@@ -10679,6 +10735,18 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                             ") — the same body is made with two pads and with four; footprint fit "
                             "is UNVERIFIED, confirm the pads from the datasheet");
         }
+        // ABT #4025 (see timing_stated_body_only above): capped like any unverified land.
+        if (timing_stated_body_only && out.value("footprint", "") == "fits") {
+            out["footprint"] = "unknown";
+            for (auto& p : params)
+                if (p.value("name", "") == "footprint") p["verdict"] = UNVERIFIED;
+            demote();
+            penalty += opt.footprint_weight * kUnknownDimPenalty;
+            notes.push_back("both records state the same body size ('" +
+                            str(original, "case_code") + "' / '" + str(cand, "case_code") +
+                            "'), but the pad layout is not established by the case strings; "
+                            "footprint fit is UNVERIFIED, confirm the pads from the datasheets");
+        }
         // ── footprint area ratio (owner 2026-11-21, C5) ─────────────────────────
         // A footprint WARN (a different case, a smaller body, one case size larger, a crossed
         // land) whose two lands differ in AREA by 2x or more, either way, is a footprint FAIL
@@ -10827,6 +10895,21 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                     "maximum, and the substitute's stated maximum is " +
                                     mm(*s_hmax) + " mm (nominal " + mm(*s_h) + " mm)");
             }
+        }
+        // ABT #4039: an FFC/FPC connector's matedHeight is its height above the board with the
+        // cable in (TAS 179d9a8: 1,138 records, one figure each, none with a mechanical.height;
+        // 831 print a height in their description and it is this one in every case, 307 print
+        // none). It is judged by the ordinary height rule: past the "taller" band the part does
+        // not fit the original's height envelope, as for any stated height.
+        if (cat == "connector") {
+            auto fill = [](std::optional<Dims>& d, const json& rec) {
+                const auto h = ffc_mated_height(rec);
+                if (!h) return;
+                if (!d) d = Dims{};
+                d->height = *h;
+            };
+            fill(o_dims, original);
+            fill(s_dims, cand);
         }
         HeightFit hfit = height_fit(o_dims, s_dims);
         // ABT #3080 / #3097 / #3131: the over-voltage note's body claim (gross_over_rating)
