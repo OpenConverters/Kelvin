@@ -215,6 +215,17 @@ inline std::string land_mm(const Dims& d) {
     return "no land dimensions on record";
 }
 
+// The height above the board an FFC/FPC connector's record states through its counterpart
+// (mating.matesWith[].matedHeight, ABT #4039), when it states no height of its own. Nothing for
+// any other connector family, or when the counterparts' figures differ (no single height).
+inline std::optional<double> ffc_mated_height(const json& rec) {
+    if (str(rec, "family") != "fpcFfc") return std::nullopt;
+    if (const auto h = num(rec, "height_m"); h && *h > 0) return std::nullopt;
+    const auto it = rec.find("mated_heights_m");
+    if (it == rec.end() || !it->is_array() || it->size() != 1) return std::nullopt;
+    return it->front().get<double>();
+}
+
 // ── Which datasheet fields a comparison rests on (owner 2026-11-13, S1) ─────
 // A row's `retracted_fields` lists the datasheetInfo fields of its record that rest only on
 // retracted provenance (two path segments, Views.hpp retracted_only_fields). A comparison
@@ -235,6 +246,9 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
                              "mechanical.shape", "mechanical.mounting"};
     static const V kOpTemp = {"thermal.operatingTemperature"};
     if (name == "footprint") return kBody;
+    // ABT #4039: read from the counterpart's figure, a retraction of that figure is what counts.
+    if (name == "height" && cat == "connector" && ffc_mated_height(row))
+        return {"mating.matesWith"};
     if (name == "height") return kHeight;
     if (name == "mounting") return kMount;
     if (cat == "diode") {
@@ -10441,15 +10455,15 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         }
         // ABT #4039: an FFC/FPC connector's matedHeight is its height above the board with the
         // cable in (TAS 179d9a8: 1,138 records, one figure each, none with a mechanical.height;
-        // all 568 whose description prints a height print this one). Read as the height of a
-        // record that states no other; several different figures name no single height.
-        if (cat == "connector" && str(original, "family") == "fpcFfc") {
+        // 831 print a height in their description and it is this one in every case, 307 print
+        // none). It is judged by the ordinary height rule: past the "taller" band the part does
+        // not fit the original's height envelope, as for any stated height.
+        if (cat == "connector") {
             auto fill = [](std::optional<Dims>& d, const json& rec) {
-                if (d && d->height) return;
-                const auto it = rec.find("mated_heights_m");
-                if (it == rec.end() || !it->is_array() || it->size() != 1) return;
+                const auto h = ffc_mated_height(rec);
+                if (!h) return;
                 if (!d) d = Dims{};
-                d->height = it->front().get<double>();
+                d->height = *h;
             };
             fill(o_dims, original);
             fill(s_dims, cand);
