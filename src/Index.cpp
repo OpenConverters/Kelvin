@@ -714,6 +714,8 @@ void row_io(Ar& ar, BjtRow& r) {
     ar.str(r.internal_connection);   // v29
     ar.boolean(r.darlington);        // v30 (ABT #3032: part.darlington)
     ar.boolean(r.darlington_stated); // v30
+    ar.dbl(r.input_voltage_max);          // v34 (ABT #4026: electrical.inputVoltageMax)
+    ar.dbl(r.input_reverse_voltage_max);  // v34 (ABT #4026)
 }
 
 template <class Ar>

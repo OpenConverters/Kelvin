@@ -1167,6 +1167,12 @@ inline const std::vector<ParamSpec>& params_for(const std::string& category) {
         // the BJT's primary limits, Vceo is), named in a note with both ratings. Stated by one
         // record only -> UNVERIFIED with a note; by neither -> no row (CrossRef.hpp).
         {"vcbo", D::Higher, 0.0, std::nullopt, false, false, nullptr},
+        // A pre-biased transistor's absolute maximum input voltages, forward and reverse (ABT
+        // #4026; rule R1, 2026-12-08), as V_CBO: any lower value WARNs, never FAILs (the drive
+        // level that decides it is the board's, not on either record). Stated by one record only
+        // -> UNVERIFIED with a note; by neither, or against a plain BJT -> no row.
+        {"input_voltage_max", D::Higher, 0.0, std::nullopt, false, false, nullptr},
+        {"input_reverse_voltage_max", D::Higher, 0.0, std::nullopt, false, false, nullptr},
         // The stated maximum DC current gain, the gain group's upper bound (ABT #3187; rule R1,
         // 2026-12-08). Natural direction: a maximum, so lower or equal passes (the substitute's
         // gain stays inside the original's upper bound) and ANY higher value WARNs (an infinite
@@ -1665,6 +1671,8 @@ inline std::string param_label(const std::string& key) {
         {"transition_frequency", "transition frequency (fT)"},
         {"vcbo", "collector-base voltage rating (Vcbo)"},
         {"hfe_max", "maximum DC current gain (hFE max)"},
+        {"input_voltage_max", "maximum input voltage"},                  // v34 (ABT #4026)
+        {"input_reverse_voltage_max", "maximum reverse input voltage"},  // v34 (ABT #4026)
         {"max_continuous_dc_voltage", "maximum continuous DC voltage"},
         {"max_continuous_ac_voltage", "maximum continuous AC voltage"},
         {"energy_absorption", "energy rating"},

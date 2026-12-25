@@ -823,6 +823,10 @@ export const XREF = [
       vcbo: nz(r.vcbo_rated),
       // v27 (ABT #3187): the stated maximum hFE (the gain group's upper bound); null when unstated.
       hfe_max: nz(r.hfe_max),
+      // v34 (ABT #4026): a pre-biased transistor's maximum forward / reverse input voltage, V;
+      // null when unstated.
+      input_voltage_max: nz(r.input_voltage_max),
+      input_reverse_voltage_max: nz(r.input_reverse_voltage_max),
       // v29 (Alf 2026-12-09): dual / its internal connection as stated (a dual is read from its
       // identical dies); graded as identities like the MOSFET's. null when unstated.
       die_configuration: r.die_configuration || null,
@@ -841,6 +845,8 @@ export const XREF = [
       { key: 'bias_r1', label: 'R1', row: 'bias_r1', unit: 'Ω' },
       // openRow: the row flag that says this resistor is stated OPEN (shown 'open', not '—').
       { key: 'bias_r2', label: 'R2', row: 'bias_r2', unit: 'Ω', openRow: 'bias_r2_open' },
+      { key: 'input_voltage_max', label: 'Vin max', row: 'input_voltage_max', unit: 'V' },
+      { key: 'input_reverse_voltage_max', label: 'Vin rev', row: 'input_reverse_voltage_max', unit: 'V' },
     ],
   },
 ]

@@ -931,6 +931,12 @@ struct BjtRow : RowBase {
     // per-transistor values; the cross-reference grades both as identities.
     std::string die_configuration, internal_connection;
     bool is_production = false;
+    // v34 (ABT #4026): the absolute maximum input voltages of a pre-biased transistor, SAS bjt.json
+    // electrical.inputVoltageMax (forward) and electrical.inputReverseVoltageMax, V, magnitudes for
+    // an NPN and a PNP alike (the schema stores them so). NaN when unstated (unknown, never 0).
+    // 590 records state both at top level and 209 identical duals per transistor (TAS 179d9a8).
+    double input_voltage_max = kNaN();
+    double input_reverse_voltage_max = kNaN();
     bool no_thermal() const { return !present(tj_max); }
 };
 

@@ -439,6 +439,8 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "hfe_min") return {"electrical.dcCurrentGain"};
         if (name == "transition_frequency") return {"electrical.transitionFrequency"};
         if (name == "vcbo") return {"electrical.collectorBaseVoltage"};
+        if (name == "input_voltage_max") return {"electrical.inputVoltageMax"};  // #4026
+        if (name == "input_reverse_voltage_max") return {"electrical.inputReverseVoltageMax"};
         if (name == "hfe_max") return {"electrical.dcCurrentGain"};
         if (name == "power_dissipation") return {"electrical.powerDissipation"};
         if (name == "vce_sat" || name == "vce_sat_basis") return {"electrical.saturationVoltage"};
@@ -4378,6 +4380,17 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         if (cat == "analog" && spec.key == "isolation_voltage_V" &&
             str(original, "subtype") != "digitalIsolator")
             continue;
+        // The input terminal and its limits exist on a pre-biased transistor only (ABT #4026).
+        // Against a stated plain BJT the configuration row has already failed, and "the record
+        // states no input limit" would ask for a rating that part cannot have.
+        if (cat == "bjt" &&
+            (spec.key == "input_voltage_max" || spec.key == "input_reverse_voltage_max")) {
+            auto stated_plain = [](const json& j) {
+                const auto it = j.find("prebiased");
+                return it != j.end() && it->is_boolean() && !it->get<bool>();
+            };
+            if (stated_plain(original) || stated_plain(cand)) continue;
+        }
         // A difference amplifier's fixed gain (owner 2026-11-21, B12) is compared for a
         // difference-amplifier original only.
         if (cat == "analog" && spec.key == "fixed_gain" &&
@@ -7056,6 +7069,40 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                   "only (%g V); the original's record states none",
                                   *s_v);
                 notes.push_back(std::string(b) + " — confirm it from the datasheets");
+            }
+            // A pre-biased transistor's absolute maximum input voltages (input_voltage_max /
+            // input_reverse_voltage_max in kBjt; ABT #4026, rule R1 2026-12-08: BCR553, 20 V, took
+            // PDTB123ET, 12 V, with no word). As Vcbo above: a WARN is already counted worse and
+            // penalised by the table loop, so only name both limits; one stated by one record
+            // only is UNVERIFIED and noted, no demotion and no cap; neither, no row.
+            for (const bool reverse : {false, true}) {
+                const char* key = reverse ? "input_reverse_voltage_max" : "input_voltage_max";
+                const char* what = reverse ? "maximum reverse input voltage"
+                                           : "maximum input voltage";
+                const auto o_i = num(original, key), s_i = num(cand, key);
+                const std::string iv = verdict_of(key);
+                char ib[240];
+                if (iv == WARN && o_i && s_i) {
+                    std::snprintf(ib, sizeof ib, "lower %s: %g V against the original's %g V",
+                                  what, *s_i, *o_i);
+                    notes.push_back(std::string(ib) +
+                                    (reverse ? " — check the reverse voltage the drive can apply "
+                                               "to the input against it"
+                                             : " — check the highest level that drives the input "
+                                               "against it"));
+                } else if (iv == UNVERIFIED && o_i.has_value() != s_i.has_value()) {
+                    if (o_i)
+                        std::snprintf(ib, sizeof ib,
+                                      "the original's %s is %g V; the substitute's record states "
+                                      "none",
+                                      what, *o_i);
+                    else
+                        std::snprintf(ib, sizeof ib,
+                                      "%s stated by the substitute only (%g V); the original's "
+                                      "record states none",
+                                      what, *s_i);
+                    notes.push_back(std::string(ib) + " — confirm it from the datasheets");
+                }
             }
             // The stated maximum DC current gain (hfe_max in kBjt; ABT #3187, rule R1
             // 2026-12-08). A WARN is already counted worse and penalised by the table loop; name

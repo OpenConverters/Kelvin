@@ -270,6 +270,8 @@ inline const FieldTable<BjtRow>& fields<BjtRow>() {
          {"bias_r2", &BjtRow::bias_r2},
          {"vcbo_rated", &BjtRow::vcbo_rated},  // v27 (ABT #3093)
          {"hfe_max", &BjtRow::hfe_max},        // v27 (ABT #3187)
+         {"input_voltage_max", &BjtRow::input_voltage_max},  // v34 (ABT #4026)
+         {"input_reverse_voltage_max", &BjtRow::input_reverse_voltage_max},
          {"body_length", &BjtRow::length_m},
          {"body_width", &BjtRow::width_m},
          {"body_height", &BjtRow::height_m}},  // v25

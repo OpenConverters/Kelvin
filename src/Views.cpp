@@ -2601,6 +2601,10 @@ std::optional<BjtRow> extract_bjt(const json& env) {
     // Unstated stays NaN: unknown, never 0.
     if (auto vcbo = rating_magnitude(get_num(*elec, "collectorBaseVoltage"), pnp); pos(vcbo))
         r.vcbo_rated = *vcbo;
+    // A pre-biased transistor's absolute maximum input voltages, V (v34, ABT #4026); the schema
+    // stores both as magnitudes. Unstated stays NaN.
+    if (auto v = get_num(*elec, "inputVoltageMax"); pos(v)) r.input_voltage_max = *v;
+    if (auto v = get_num(*elec, "inputReverseVoltageMax"); pos(v)) r.input_reverse_voltage_max = *v;
     // fT, Hz (v24). Unstated stays NaN: unknown, never 0.
     if (auto ft = get_num(*elec, "transitionFrequency"); ft && *ft > 0)
         r.transition_frequency = *ft;
