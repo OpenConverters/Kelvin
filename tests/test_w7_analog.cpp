@@ -150,3 +150,28 @@ TEST_CASE("ABT #4065: an INL one record states is unverified with a note, no fig
     // Neither states it: no row.
     CHECK(verdict_of(one(r, "ADC3581", "ADC3581"), "integral_nonlinearity") == "");
 }
+
+// ---- ABT #4067 ---------------------------------------------------------------------------------
+// The rows were UNVERIFIED on the old code too, with no note: the has_note checks fail there.
+TEST_CASE("ABT #4067: a sample rate or CMRR one record states is unverified with a note",
+          "[w7][abt-4067][crossref][analog]") {
+    const json r = rows("w7_4067_one_sided.ndjson");
+    const json fs = one(r, "ADC3581", "ADE9153B");
+    INFO(fs.dump(1));
+    CHECK(verdict_of(fs, "sample_rate") == "unverified");
+    CHECK(has_note(fs, "the original's sample rate is 10 MS/s; the substitute's record states "
+                       "none"));
+    const json fs_back = one(r, "ADE9153B", "ADC3581");
+    CHECK(has_note(fs_back, "the substitute's sample rate is 10 MS/s; the original's record "
+                            "states none"));
+    // A difference amplifier (the note, not a cap).
+    const json cmrr = one(r, "INA106", "LT6376");
+    INFO(cmrr.dump(1));
+    CHECK(verdict_of(cmrr, "cmrr_db") == "unverified");
+    CHECK(has_note(cmrr, "the original's common-mode rejection ratio (CMRR) is 86 dB; the "
+                         "substitute's record states none"));
+    // Stated by both: no such note.
+    const json self = one(r, "INA106", "INA106");
+    CHECK(verdict_of(self, "cmrr_db") == "pass");
+    CHECK_FALSE(has_note(self, "CMRR"));
+}

@@ -7339,6 +7339,33 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             }
         }
     }
+    // The sample rate and the CMRR stated by one record only (ABT #4067: ADC3581, 10 MS/s, took
+    // ADE9153B, no sample rate, and INA106, 86 dB, took LT6376, no CMRR, with no word on it). Rule
+    // R1 (2026-12-08): the table's row is UNVERIFIED already; the note says which record states
+    // it and the figure. Every subtype, a difference amplifier's CMRR included. No demotion, no
+    // cap: whether CMRR (or bandwidth) is a primary axis of a difference amplifier is undecided.
+    if (cat == "analog") {
+        const auto one_sided = [&](const char* key, const char* what, auto print) {
+            const auto o_v = num(original, key), s_v = num(cand, key);
+            if (o_v.has_value() == s_v.has_value()) return;
+            notes.push_back(std::string(o_v ? "the original's " : "the substitute's ") + what +
+                            " is " + print(o_v ? *o_v : *s_v) + "; the " +
+                            (o_v ? "substitute's" : "original's") +
+                            " record states none — confirm it from the datasheet");
+        };
+        one_sided("sample_rate", "sample rate", [](double v) {
+            char b[48];
+            if (v >= 1e6) std::snprintf(b, sizeof b, "%g MS/s", v / 1e6);
+            else if (v >= 1e3) std::snprintf(b, sizeof b, "%g kS/s", v / 1e3);
+            else std::snprintf(b, sizeof b, "%g S/s", v);
+            return std::string(b);
+        });
+        one_sided("cmrr_db", "common-mode rejection ratio (CMRR)", [](double v) {
+            char b[48];
+            std::snprintf(b, sizeof b, "%g dB", v);
+            return std::string(b);
+        });
+    }
     // A converter's spurious-free dynamic range (ABT #3146: ADS42JB46, 100 dB, took AD9652, 94 dB,
     // with no word; the field was not extracted). Decided rule R1 (2026-12-08): a stated field is
     // compared in its natural direction, higher is better. Any lower figure is a WARN (demoted,
