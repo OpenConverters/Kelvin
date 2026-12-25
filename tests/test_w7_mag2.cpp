@@ -4,6 +4,7 @@
 // saturation current: at most major_review.
 // #4134: two common-mode chokes stating different winding counts: rejected.
 // #4138: two cable cores of different mounting forms: warn, at most minor_review.
+// #4137: a rated current's temperature rise, or an inductance band, on one record only: a note.
 // #2779: typical DCRs compared beside a listed maximum: a note with the two typicals.
 //
 // Every record in fixtures/w7_mag2_magnetic.ndjson is copied verbatim from TAS (origin/main
@@ -404,4 +405,39 @@ TEST_CASE("ABT #2779: typical DCRs compared beside a listed maximum get a note w
     CHECK(c.at("grade") == plain.at("grade"));
     CHECK(c.at("penalty") == plain.at("penalty"));
     CHECK(c.at("direction") == plain.at("direction"));
+}
+
+// ── ABT #4137 ────────────────────────────────────────────────────────────────
+
+// Before: rated_current passed, 2.43 A against 1.62 A, with no word on the rise.
+TEST_CASE("ABT #4137: a temperature rise stated for one rated current only is a note",
+          "[w7-mag2][abt4137][crossref][magnetic]") {
+    const json rows = load_rows();
+    const json o = magnetic_spec(rows.at("CDRH30D14RNP-2R2NC"));
+    const json s = magnetic_spec(rows.at("VLS3010CX-2R2M-1"));
+    REQUIRE_FALSE(o.at("rated_current_points").is_null());
+    REQUIRE(s.at("rated_current_points").is_null());
+    const json c = rank_specs(o, s);
+    INFO(c.dump(1));
+    CHECK(c.at("grade") == "drop_in");  // unchanged
+    CHECK(verdict_of(c, "rated_current") == "pass");
+    CHECK(has_note(c, "the original's rated current is stated at a temperature rise (1.62 A at "
+                      "40 K); the substitute's record states none for its 2.43 A"));
+
+    // Neither states a rise: nothing to say.
+    json bare = o;
+    bare["rated_current_points"] = nullptr;
+    CHECK_FALSE(has_note(rank_specs(bare, s), "stated at a temperature rise"));
+}
+
+// Before: silent. The other direction (original stated, substitute not) already had its note.
+TEST_CASE("ABT #4137: an inductance band on the substitute only is a note, no row",
+          "[w7-mag2][abt4137][crossref][magnetic]") {
+    const json rows = load_rows();
+    const json c = rank_pair(rows, "AISC-Q1008-153K-T", "SRU2009-150Y");
+    INFO(c.dump(1));
+    CHECK(c.at("grade") == "minor_review");  // unchanged
+    CHECK(verdict_of(c, "inductance_tolerance").empty());
+    CHECK(has_note(c, "the substitute guarantees its inductance to +/-30"));
+    CHECK(has_note(c, "the original's record states no inductance band"));
 }

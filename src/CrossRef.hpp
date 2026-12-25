@@ -3959,6 +3959,27 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
         if (rb.applies) {
             if (!rb.note.empty()) notes.push_back(rb.note);
             curve_override["rated_current"] = {rb.outcome, rb.orig_at, rb.sub_at};
+        } else if (cat == "magnetic") {
+            // One record states the temperature rise of its rated current, the other a rated
+            // current with none (Alf 2026-12-25, ABT #4137): compared as stated, with a note.
+            // CDRH30D14RNP-2R2NC (1.62 A at 40 K) took VLS3010CX-2R2M-1 (2.43 A) with no word.
+            const auto op = magcurve::read_rated_points(original),
+                       sp = magcurve::read_rated_points(cand);
+            const auto oi = num(original, "rated_current"), si = num(cand, "rated_current");
+            if (op.has_value() != sp.has_value() && oi && si) {
+                const auto& p = op ? *op : *sp;
+                std::string at;
+                for (std::size_t i = 0; i < p.rise.size(); ++i)
+                    at += (at.empty() ? "" : ", ") + magcurve::fmt(p.current[i], "A") + " at " +
+                          magcurve::fmt(p.rise[i], "K");
+                notes.push_back(std::string("the ") + (op ? "original's" : "substitute's") +
+                                " rated current is stated at a temperature rise (" + at +
+                                "); the " + (op ? "substitute's" : "original's") +
+                                " record states none for its " +
+                                magcurve::fmt(op ? *si : *oi, "A") +
+                                " — the two may not be rated on the same basis; confirm the "
+                                "rise from the datasheet");
+            }
         }
         // DCR on the kind of value both records state (Alf 2026-12-24, ABT #2779, dcr::
         // like_for_like): the verdict, the direction, the penalties and the 'also behind' note
@@ -6798,7 +6819,7 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
     // above the nominal (tolerance_minus_pct / tolerance_plus_pct, v22); nothing is read from
     // a part-number letter. The original states a band and the substitute none -> UNVERIFIED
     // with a note, no cap (a secondary axis, as the capacitance band). The original states
-    // none -> not compared.
+    // none -> not compared; if the substitute states one, a note (Alf 2026-12-25, ABT #4137).
     if (cat == "magnetic") {
         auto wider_side = [&](const json& p) -> std::optional<double> {
             const auto m = num(p, "tolerance_minus_pct"), pl = num(p, "tolerance_plus_pct");
@@ -6842,6 +6863,10 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                                 "; the substitute's record states no inductance band — "
                                 "confirm its tolerance from the datasheet");
             }
+        } else if (!ot && st) {
+            notes.push_back("the substitute guarantees its inductance to " + band_text(cand) +
+                            "; the original's record states no inductance band, so the two were "
+                            "not compared — confirm the original's tolerance from its datasheet");
         }
     }
 
