@@ -291,7 +291,7 @@ constexpr char kCurveMagic[8] = {'K', 'E', 'L', 'V', 'C', 'R', 'V', '\1'};
 // igbt gate voltage limit, Qg, Eon, isolated package, clamp voltage (#4011, #3245, #3641); bjt
 // input voltage limits, package power, power rating basis (#4026, #3652, #3739); varistor 2 ms
 // energy (#4024); analog INL, digital interface, surge voltage, creepage, clearance (#4065, #3145,
-// #3652); timing pull range and connector wire range (#3652). v33 shards are live, so every one
+// #3652); timing pull range and connector wire range (#3652); magnetic typical DCR (#2779). v33 shards are live, so every one
 // must be rebuilt and every engine redeployed together.
 constexpr uint32_t kFormatVersion = 34;
 
@@ -852,8 +852,8 @@ void row_io(Ar& ar, MagneticRow& r) {
         }
     }
     ar.boolean(r.is_production);
-    io_order_code_facts(ar, r);  // v34, keep last
     ar.dbl(r.dcr_typical);  // v34 (Alf 2026-12-24, ABT #2779)
+    io_order_code_facts(ar, r);  // v34, keep last
 }
 
 template <class Ar>
