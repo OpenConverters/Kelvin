@@ -170,3 +170,19 @@ TEST_CASE("ABT #4048: a TVS pulse current within 0.5 % at the same power and cla
     }
 }
 
+
+// ABT #4049. "states 0.95 V at no forward current" read as a voltage at zero current. Old code
+// prints that text, so both note checks fail.
+TEST_CASE("ABT #4049: a forward voltage with no test current is said to state none",
+          "[qarlos-4049][crossref][diode]") {
+    const json rows = diodes();
+    const json &o = rows.at("Panjit|SC4200VPC"), &s = rows.at("Taiwan Semiconductor|SS520ALH");
+    REQUIRE(o.at("vf_test_current").is_number());
+    REQUIRE(s.at("vf_test_current").is_null());
+    const json c = rank("diode", diode_spec(o), diode_spec(s));
+    INFO(c.dump(1));
+    CHECK(verdict_of(c, "vf_basis") == "unverified");
+    CHECK(has_note(c, "record states 0.95 V with no test current stated"));
+    CHECK_FALSE(has_note(c, "at no forward current"));
+}
+

@@ -4065,7 +4065,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             else
                 std::snprintf(buf, sizeof buf,
                               "the original's forward voltage is %g V at %g A; the substitute's "
-                              "record states %g V at no forward current — not directly "
+                              "record states %g V with no test current stated — not directly "
                               "comparable, Vf rises with current; confirm its Vf at the "
                               "original's current from the datasheet",
                               *ov, *oi, *sv);
