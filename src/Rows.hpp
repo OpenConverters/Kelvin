@@ -1292,6 +1292,11 @@ struct AnalogRow : RowBase {
     // isolated converters, amplifiers and current sensors (TAS 2bf5301).
     IsolationClass isolation_class = IsolationClass::Unstated;
     bool is_production = false;
+    // v34 (ABT #4065): a converter's integral nonlinearity (AAS adc / dac
+    // electrical.integralNonlinearity), in LSB as stated: an LSB is full scale / 2^resolution, so
+    // two parts are compared as a fraction of full scale, never on this number. Stated by 1,135
+    // ADC and 28 DAC records (TAS 179d9a8); NaN when unstated.
+    double integral_nonlinearity = kNaN();
 };
 
 // A catalogue timing device (quartz crystal / MEMS / XO / TCXO / ...). Browse-only projection

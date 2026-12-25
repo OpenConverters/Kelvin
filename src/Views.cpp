@@ -3474,6 +3474,8 @@ std::optional<AnalogRow> extract_analog(const json& env) {
         set_if_pos(r.cmrr, get_num(*elec, "commonModeRejectionRatio"));
         set_if_pos(r.resolution, get_num(*elec, "resolution"));
         set_if_pos(r.sample_rate, get_num(*elec, "sampleRate"));
+        // A converter's INL (ABT #4065), in LSB as the schema defines it.
+        set_if_pos(r.integral_nonlinearity, get_num(*elec, "integralNonlinearity"));
         set_if_pos(r.on_resistance, get_num(*elec, "onResistance"));
         set_if_pos(r.offset_drift, get_num(*elec, "inputOffsetVoltageDrift"));
         // A comparator states its propagation delay as a number, a digital isolator as a PEAS

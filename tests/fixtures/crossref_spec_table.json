@@ -434,6 +434,7 @@
       {"key":"height_m","row":"heightM","kind":"positive"},
       {"key":"input_bias_current","row":"input_bias_current","kind":"orNull"},
       {"key":"input_offset_voltage","row":"input_offset_voltage","kind":"orNull"},
+      {"key":"integral_nonlinearity","row":"integral_nonlinearity","kind":"positive"},
       {"key":"is_production","row":"is_production","kind":"verbatim"},
       {"key":"isolated_power_current","row":"isolated_power_current","kind":"positive"},
       {"key":"isolated_power_vout_max","row":"isolated_power_vout_max","kind":"positive"},

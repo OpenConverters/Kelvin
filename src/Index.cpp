@@ -848,6 +848,7 @@ void row_io(Ar& ar, AnalogRow& r) {
         }
     }
     ar.boolean(r.is_production);
+    ar.dbl(r.integral_nonlinearity);  // v34 (ABT #4065: electrical.integralNonlinearity, LSB)
 }
 
 template <class Ar>

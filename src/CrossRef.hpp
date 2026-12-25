@@ -505,6 +505,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "cmti") return {"electrical.isolation"};                           // #3171
         if (name == "isolation_class") return {"electrical.isolation"};                // #4064
         if (name == "output_current") return {"electrical.outputCurrent"};             // #3731
+        if (name == "integral_nonlinearity") return {"electrical.integralNonlinearity"};  // #4065
         if (name == "on_resistance") return {"electrical.onResistance"};
         if (name == "architecture") return {"electrical.architecture"};
         if (name == "gain_min") return {"electrical.minimumGain"};
@@ -7378,6 +7379,56 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                               : "the substitute's spurious-free dynamic range (SFDR) is %g dB; the "
                                 "original's record states none",
                           o_v ? *o_v : *s_v);
+            notes.push_back(std::string(b) + " — confirm it from the datasheet");
+        }
+    }
+    // A converter's integral nonlinearity (ABT #4065: AD7273, 0.5 LSB, took MAX11117, 1 LSB at the
+    // same 10 bits, as 'recommended' / 'upgrade' with no word). Rule R1 (2026-12-08): lower is
+    // better; a higher figure is a WARN (demoted, the warn penalty, a regression) with a note
+    // naming both. An LSB is full scale / 2^resolution, so the two are compared as a fraction of
+    // full scale: 4 LSB at 16 bits is a straighter converter than 1 LSB at 12. One side unstated,
+    // or an INL whose record states no resolution, is UNVERIFIED and noted; no cap. ADC and DAC
+    // originals, the two subtypes AAS defines it for, in the same unit.
+    if (cat == "analog" &&
+        (str(original, "subtype") == "adc" || str(original, "subtype") == "dac")) {
+        const auto o_l = num(original, "integral_nonlinearity"),
+                   s_l = num(cand, "integral_nonlinearity");
+        const auto o_n = num(original, "resolution"), s_n = num(cand, "resolution");
+        char b[320];
+        if (o_l && s_l && o_n && s_n) {
+            const double o_f = *o_l / std::pow(2.0, *o_n);
+            const double s_f = *s_l / std::pow(2.0, *s_n);
+            if (s_f > o_f && !same_stated_value(s_f, o_f)) {
+                params.push_back({{"name", "integral_nonlinearity"}, {"verdict", WARN}});
+                demote();
+                penalty += opt.gate_weight * kVerdictWarnPenalty;
+                ++worse;
+                std::snprintf(b, sizeof b,
+                              "higher integral nonlinearity (INL): %g LSB at %g bits (%.3g ppm of "
+                              "full scale) against the original's %g LSB at %g bits (%.3g ppm)",
+                              *s_l, *s_n, s_f * 1e6, *o_l, *o_n, o_f * 1e6);
+                notes.push_back(std::string(b) + " — check the design's linearity budget "
+                                                 "against it");
+            } else {
+                params.push_back({{"name", "integral_nonlinearity"}, {"verdict", PASS}});
+                note_direction(Dir::Lower, o_f, s_f);
+            }
+        } else if (o_l && s_l) {
+            params.push_back({{"name", "integral_nonlinearity"}, {"verdict", UNVERIFIED}});
+            std::snprintf(b, sizeof b,
+                          "integral nonlinearity (INL) %g LSB against the original's %g LSB, but "
+                          "not both records state the resolution that sizes an LSB",
+                          *s_l, *o_l);
+            notes.push_back(std::string(b) + " — not comparable; confirm both from the "
+                                             "datasheets");
+        } else if (o_l || s_l) {
+            params.push_back({{"name", "integral_nonlinearity"}, {"verdict", UNVERIFIED}});
+            std::snprintf(b, sizeof b,
+                          o_l ? "the original's integral nonlinearity (INL) is %g LSB; the "
+                                "substitute's record states none"
+                              : "the substitute's integral nonlinearity (INL) is %g LSB; the "
+                                "original's record states none",
+                          o_l ? *o_l : *s_l);
             notes.push_back(std::string(b) + " — confirm it from the datasheet");
         }
     }
