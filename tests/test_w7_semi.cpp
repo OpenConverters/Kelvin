@@ -111,6 +111,23 @@ json rank(const json& rs, const char* o, const char* s) {
     REQUIRE(r.at("candidates").size() == 1);
     return r["candidates"][0];
 }
+// web/src/crossref.js XREF varistor spec().
+json varistor_spec(const json& r) {
+    json s = base(r);
+    s["value_si"] = num_at(r, "varistor_voltage");
+    s["clamping_voltage"] = num_at(r, "clamping_voltage");
+    s["peak_surge_current"] = num_at(r, "peak_surge_current");
+    s["max_continuous_dc_voltage"] = num_at(r, "max_continuous_dc_voltage");
+    s["capacitance"] = num_at(r, "capacitance");
+    s["max_continuous_ac_voltage"] = num_at(r, "max_continuous_ac_voltage");
+    s["energy_absorption"] = num_at(r, "energy_absorption");
+    s["surge_waveform"] = r.value("surge_waveform", "");
+    s["clamping_current"] = num_at(r, "clamping_current");
+    s["temp_min_C"] = raw(r, "temp_min_c");
+    s["temp_max_C"] = raw(r, "temp_max_c");
+    s["technology"] = r.value("technology", "");
+    return s;
+}
 std::string verdict_of(const json& c, const std::string& name) {
     for (const auto& p : c.at("params"))
         if (p.value("name", "") == name) return p.value("verdict", "");
@@ -283,5 +300,47 @@ TEST_CASE("ABT #3641: an ignition IGBT's built-in clamp is compared",
         INFO(diff.dump(1));
         CHECK(verdict_of(diff, "clamp_voltage") == "warn");
         CHECK(has_note(diff, "clamp at 430 V against the original's 390 V"));
+    }
+}
+
+// ABT #4028, clamping voltage (decision 2026-12-24, option 1). On the old code every pair with
+// different test currents was unverified, whatever the two stated points prove.
+TEST_CASE("ABT #4028: two varistor clamping points that settle the comparison are graded",
+          "[w7][abt-4028][crossref][varistor]") {
+    json rs = json::object();
+    const json page = kelvin::browse::browse_rows(
+        kelvin::build_varistor_shard(fixture("w7_4028_varistor_clamp.ndjson")),
+        json{{"limit", 100}});
+    for (const auto& r : page.at("rows")) rs[r.at("mpn").get<std::string>()] = r;
+    REQUIRE(rs.size() == 4);
+    auto rank_v = [&](const char* o, const char* s) {
+        const json r = kelvin::crossref::cross_reference(
+            "varistor", varistor_spec(rs.at(o)), json::array({varistor_spec(rs.at(s))}));
+        REQUIRE(r.at("candidates").size() == 1);
+        return r["candidates"][0];
+    };
+    {  // 175 V at 5 A -> 165 V at 10 A: lower at a higher current, proven no worse.
+        const json c = rank_v("820556001", "ERZV07D101");
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "clamping_voltage") == "pass");
+        CHECK(verdict_of(c, "clamping_voltage_basis").empty());
+        CHECK(has_note(c, "175 V at 5 A on the original, 165 V at 10 A on the substitute"));
+        CHECK_FALSE(has_note(c, "not comparable"));
+    }
+    {  // 165 V at 10 A -> 175 V at 5 A: higher at a lower current. WARN, not the table's FAIL
+       // beyond 1.05x, because the size of the gap at 10 A is not on record.
+        const json c = rank_v("ERZV07D101", "820556001");
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "clamping_voltage") == "warn");
+        CHECK(verdict_of(c, "clamping_voltage_basis").empty());
+        CHECK(has_note(c, "already higher at a lower current"));
+        CHECK(c.at("direction") != "upgrade");
+        CHECK(c.at("direction") != "equivalent");
+        CHECK(c.at("grade") != "drop_in");
+    }
+    {  // The same voltage at a higher current is proven no worse too: 1120 V at 5 A -> at 300 A.
+        const json c = rank_v("V680ZA05PX2855", "ZOVS420K40E");
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "clamping_voltage") == "pass");
     }
 }

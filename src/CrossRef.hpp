@@ -4291,6 +4291,19 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // an unweighed SURGE rating caps the grade as missing required data; an unweighed
     // clamping voltage is noted without a cap.
     bool varistor_surge_basis_unverified = false, varistor_clamp_basis_unverified = false;
+    // Two clamping points at different stated currents can still settle the row (decision
+    // 2026-12-24, ABT #4028, option 1): the V-I curve only rises with the current, so
+    //   * the substitute at no more than the original's voltage at a HIGHER current clamps no
+    //     higher at the original's current: PASS (NotWorse; 820556001, 175 V at 5 A, ->
+    //     ERZV07D101, 165 V at 10 A);
+    //   * the substitute already above the original's voltage at a LOWER current clamps higher at
+    //     the original's current: WARN (Worse), never FAIL, because by how much is not on record.
+    // No scaling. Every other pair stays UNVERIFIED, and so does, for now, the SAME voltage at a
+    // lower current (ZOVS420K40E, 1120 V at 300 A, -> V680ZA05PX2855, 1120 V at 5 A): the
+    // decision reads it as proven too, but an existing test pins such a pair as unverified
+    // (820522511 -> V250LA20CP, test_crossref_classes.cpp) and changing it needs Alf's yes.
+    enum class ClampProof { None, NotWorse, Worse };
+    ClampProof varistor_clamp_proof = ClampProof::None;
     // Both varistor surge ratings stated, with the waveform unstated on at least one side
     // (owner 2026-11-21, A8 for neither side; one side only treated the same way, owner
     // 2026-11-21): UNVERIFIED, capped at minor_review.
@@ -4352,7 +4365,24 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             // cap (the note-only rule above, as for Vce(sat), ABT #2611).
             const bool same_basis =
                 oi && si && std::max(*oi, *si) <= kVaristorClampCurrentBand * std::min(*oi, *si);
-            if (o && s && !same_basis) {
+            if (o && s && oi && si && !same_basis) {
+                if (*si > *oi && *s <= *o)
+                    varistor_clamp_proof = ClampProof::NotWorse;
+                else if (*si < *oi && *s > *o && !same_stated_value(*s, *o))
+                    varistor_clamp_proof = ClampProof::Worse;
+            }
+            if (varistor_clamp_proof != ClampProof::None) {
+                const bool worse_proven = varistor_clamp_proof == ClampProof::Worse;
+                notes.push_back("clamping voltage stated at different test currents: " + g(*o) +
+                                " V at " + g(*oi) + " A on the original, " + g(*s) + " V at " +
+                                g(*si) + " A on the substitute — " +
+                                (worse_proven
+                                     ? "already higher at a lower current, so the substitute "
+                                       "clamps higher at the original's current; confirm by how "
+                                       "much from its datasheet"
+                                     : "no higher at a higher current, so the substitute clamps "
+                                       "no higher at the original's current"));
+            } else if (o && s && !same_basis) {
                 varistor_clamp_basis_unverified = true;
                 params.push_back({{"name", "clamping_voltage_basis"}, {"verdict", UNVERIFIED}});
                 auto at = [&](const std::optional<double>& i) {
@@ -4664,6 +4694,10 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             : ripple_blind        ? ParamOutcome(UNVERIFIED)
             : hfe_gap_row         ? ParamOutcome(hfe_gap == HfeGap::FarAbove ? WARN : FAIL)
             : coss_blind          ? ParamOutcome(UNVERIFIED)
+            // Proven above the original's by the two stated points, the size unknown (#4028).
+            : cat == "varistor" && spec.key == "clamping_voltage" &&
+                      varistor_clamp_proof == ClampProof::Worse
+                ? ParamOutcome(WARN)
             : work_v_basis        ? compare_numeric(spec, work_v.orig, work_v.subst)
             : !power_at_t         ? compare_param(spec, original, cand)
             : power_t.subst       ? compare_numeric(spec, power_t.orig, power_t.subst)
