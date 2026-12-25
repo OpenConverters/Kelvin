@@ -8752,6 +8752,30 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
     //    order code) FAILS; an undecodable polarity is UNVERIFIED.
     const std::string o_tech = str(original, "technology");
     const bool protection = cat == "diode" && (o_tech == "tvs" || o_tech == "esd");
+    // A surge-protection part offered for a diode that is not one (ABT #4124, decision 2026-12-25:
+    // BAY73, a 125 V signal diode with no class on record, took nine TVS in ten, "equivalent"). The
+    // substitute's stated class decides, never the original's part number:
+    //  * its vrrm is a STANDOFF voltage, not a repetitive reverse rating: a vrrm PASS reads
+    //    UNVERIFIED (critical-rating loop below), capped at minor_review; a shortfall stands;
+    //  * the original states another class: FAIL on the class; it states none: the note only;
+    //  * the direction never reads 'upgrade' or 'equivalent' ('unknown' instead).
+    const std::string s_tech = str(cand, "technology");
+    const bool protection_for_other =
+        cat == "diode" && !protection && (s_tech == "tvs" || s_tech == "esd");
+    if (protection_for_other) {
+        demote();
+        if (!o_tech.empty()) {
+            params.push_back({{"name", "technology"}, {"verdict", FAIL}});
+            penalty += opt.gate_weight * kVerdictFailPenalty;
+        }
+        const std::string kind = s_tech == "tvs" ? "TVS diode" : "ESD protection diode";
+        notes.push_back("the substitute is a surge-protection part (" + kind + "); the original " +
+                        (o_tech.empty() ? std::string("states no diode class")
+                                        : "is a different class (" + o_tech + ")") +
+                        ". Its voltage is a standoff voltage, not a repetitive reverse voltage "
+                        "rating, and it is built to conduct above it; confirm the original's "
+                        "function in the circuit before this swap");
+    }
     bool surge_blind = false;
     // A varistor surge rating left unweighed by its impulse (the varistor basis block above)
     // blinds the direction the same way.
@@ -9767,6 +9791,12 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
             continue;
         }
         auto v = score_directional(o, s, r.mode, r.warn_factor, r.gate_factor);
+        // A TVS / ESD part's standoff cannot pass as a reverse voltage rating (ABT #4124, above).
+        if (protection_for_other && std::string(r.key) == "vrrm" && v.verdict == PASS) {
+            params.push_back({{"name", r.key}, {"verdict", UNVERIFIED}});
+            hard_rating_unverified = true;
+            continue;
+        }
         params.push_back({{"name", r.key}, {"verdict", v.verdict}});
         // A primary CURRENT rating stated by one record only (owner 2026-11-13, Y1). The
         // voltage ratings are hard (a substitute missing one rejects; an original missing one
@@ -13091,6 +13121,10 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
     //     2026-11-13, Y1; current_rating_one_sided)           primary    note, cap minor_review
     //   a HARD critical rating stated by the original only
     //     (owner 2026-11-15; hard_rating_unverified)          primary    note, cap minor_review
+    //   a TVS / ESD part for a diode of another or no stated
+    //     class (ABT #4124; protection_for_other)             primary    vrrm UNVERIFIED, class FAIL
+    //                                                                    when stated, note, direction
+    //                                                                    'unknown'
     //   crystal load capacitance stated by one record only
     //     (ABT #2656; crystal_cl_unverified)                  hard gate  note, cap minor_review,
     //                                                                    direction 'unknown'
@@ -13290,6 +13324,8 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
     // "mixed", which already carries one.
     out["direction"] = (cand_retracted || ((direction_blind || energy_pulse_blind || field_retraction_blind || orig_retracted_blind || isat_basis_blind || surge_blind ||
                                             current_basis_blind || !magnetic_unweighed.empty() ||
+                                            // A TVS / ESD part for another diode (ABT #4124).
+                                            protection_for_other ||
                                             magnetic_rated_absent || timing_accuracy_unweighed || timing_jitter_unweighed ||
                                             timing_pull_unweighed ||
                                             connector_voltage_unweighed ||
