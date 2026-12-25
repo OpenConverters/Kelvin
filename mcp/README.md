@@ -39,6 +39,7 @@ rather than advertising a UI the host cannot fetch (see *Widgets*).
 | `KELVIN_XREF_IDLE_SECONDS` | a cross-reference worker that has served nothing this long is stopped (its WASM memory never shrinks); the next request starts a new one | `600` |
 | `KELVIN_XREF_MAX_FAMILIES` | families one cross-reference worker may hold; a request for one more gets a fresh process | no limit |
 | `KELVIN_ENGINE_MAX_FAMILIES` | families the in-process engine may hold; a call for one more gets a fresh engine once the running calls end | no limit |
+| `KELVIN_MEMORY_BUDGET_MB` | estimated memory (10^6 bytes) the families in the engine and in the workers may take together; an idle holder is emptied to make room, one in use makes the call wait up to 30 s, then `NOT_READY`. Linux with glibc only | no limit |
 | `KELVIN_WORK_DIR` | where `crossref_bom` stores each run in full, for `crossref_bom_line`. A result is deleted 48 h after it was last written or read | `~/.kelvin/work` |
 | `KELVIN_ARTIFACT_BASE` / `KELVIN_ARTIFACT_TOKEN` | resolve an `artifact://<id>` BOM against the orchestrator's artifact endpoint (`artifacts.py`, the same convention as Faraday / Hertz / Kirchhoff) | — |
 | `KELVIN_PUBLIC_HOST` / `KELVIN_ALLOW_ANY_HOST` / `KELVIN_ALLOWED_ORIGINS` | tunnel allowlisting | — |
@@ -109,10 +110,19 @@ is queried with filters, not paged out. To update: rsync `mcp/` to the box and
 **Memory.** All families together need more than the machine can give (about 3.7 GB for capacitors,
 resistors and connectors in the engine, 2.6 GB in a worker), so the unit file limits what is held
 as well as what is allowed: `KELVIN_ENGINE_MAX_FAMILIES=1`, `KELVIN_XREF_MAX_FAMILIES=1`,
-`KELVIN_XREF_IDLE_SECONDS=120`, `MemoryMax=3G` and `MemorySwapMax=0` (without it the service pushes
-the rest of the machine into swap instead of being stopped). The price is a cold load when callers
-alternate between families. Production also has a drop-in the unit file does not carry, because it
+`KELVIN_XREF_IDLE_SECONDS=120`, `KELVIN_MEMORY_BUDGET_MB=3000`, `MemoryMax=4G` and
+`MemorySwapMax=0` (without it the service pushes the rest of the machine into swap instead of being
+stopped). The price is a cold load when callers alternate between families. Production also has a drop-in the unit file does not carry, because it
 names that machine's disk: `IOReadBandwidthMax=/dev/sda 40M`.
+
+The first two limit one holder each; `KELVIN_MEMORY_BUDGET_MB` limits their sum (capacitor in the
+engine beside another large family in the worker, 1.88 + 1.24 GB, was the OOM kill of 2026-12-25).
+A family counts as 6 times its `.kidx` in the engine and 3.5 times its `.kidx` and `.curves.kidx`
+in a worker. So capacitor in both does not fit in 3000: a search and then a cross-reference of
+capacitors loads the family again each time. After a family has pushed another out it is kept for
+10 s, so callers alternating between two large families take turns. A BOM counts as every family,
+more than this budget: serve BOMs from an instance without one. A family that alone passes the
+budget is refused with `CONFIGURATION`; check the shard sizes when a release grows them.
 
 **Waiting.** No call waits for ever, and one kind of call cannot take the others' places:
 

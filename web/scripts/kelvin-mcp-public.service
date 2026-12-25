@@ -23,9 +23,12 @@ Environment=KELVIN_QUALITY_FILE=/cache/kelvin-mcp-public/quality.json
 Environment=KELVIN_USAGE_LOG=/cache/kelvin-mcp-public/usage/usage.jsonl
 # Memory: one family at a time in the engine and in each cross-reference worker, and an idle worker
 # is stopped after 2 minutes. All families together need more than MemoryMax (mcp/README.md).
+# KELVIN_MEMORY_BUDGET_MB limits what the engine and the workers hold TOGETHER (ABT #4093); it stays
+# 1 GB under MemoryMax for the interpreter, the Node runtimes and the results. Raise both or neither.
 Environment=KELVIN_ENGINE_MAX_FAMILIES=1
 Environment=KELVIN_XREF_MAX_FAMILIES=1
 Environment=KELVIN_XREF_IDLE_SECONDS=120
+Environment=KELVIN_MEMORY_BUDGET_MB=3000
 # Product telemetry: the same two sinks the web app uses (oc-telemetry -> Postgres, shared Umami).
 Environment=KELVIN_TELEMETRY_URL=http://127.0.0.1:8787/telemetry
 Environment=KELVIN_UMAMI_URL=http://127.0.0.1:3000/stats/api/send
@@ -34,7 +37,7 @@ ExecStart=/cache/moebius/venv/bin/python /cache/kelvin-mcp-public/mcp/server.py
 Restart=on-failure
 RestartSec=5
 Nice=10
-MemoryMax=3G
+MemoryMax=4G
 MemorySwapMax=0
 
 [Install]

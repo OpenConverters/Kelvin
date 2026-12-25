@@ -29,6 +29,7 @@ Run:
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import functools
 import hashlib
 import json
@@ -1199,6 +1200,193 @@ def _index_dir() -> str:
     return resolved
 
 
+# --- one memory budget for the engine and the cross-reference workers --------------------------
+# KELVIN_ENGINE_MAX_FAMILIES and KELVIN_XREF_MAX_FAMILIES each limit ONE holder. Nothing limited
+# their sum: on 2026-12-25 the engine opened capacitor (1.88 GB) beside a worker that held another
+# large family (1.24 GB) and the public server was OOM-killed at its 3 GB cap (ABT #4093).
+
+# Resident bytes per byte of shard file, from that kill: engine 1.88 GB / 323 MB capacitor.kidx =
+# 5.8, rounded up. The kernel does not say which family the worker held; 1.24 GB is 3.3 times
+# resistor.kidx (373 MB) and 2.8 times capacitor.kidx with its curves (441 MB), so 3.5.
+ENGINE_BYTES_PER_SHARD_BYTE = 6.0
+XREF_BYTES_PER_SHARD_BYTE = 3.5
+# A family that had to push another out is left alone this long after its first call, so callers
+# alternating between two large families are served in turns, not with a cold load per call.
+MEMORY_HOLD_SECONDS = 10.0
+_MEMORY_POLL_SECONDS = 0.1
+
+
+class _Memory:
+    """Who holds how many (estimated) bytes of families, and who may load the next one.
+
+    A holder is the engine or one worker. Before it loads a family it reserves the family's bytes;
+    while the sum would pass `limit`, idle holders are emptied first and holders in use are waited
+    for, up to the caller's deadline, then NOT_READY.
+
+    No deadlock: whoever waits in reserve() holds no bytes (reserve() refuses otherwise), so
+    nobody holds what another waits for while waiting itself; a holder in use is only computing,
+    and its end needs no memory. `_cv` is a leaf lock: no other lock is taken under it, and
+    reserve() is called with neither the engine's nor a worker's condition held.
+    No starvation: waiters are served in order, and must_yield() keeps new calls out of a holder
+    that a waiter needs, once its hold time is over."""
+
+    def __init__(self, limit: int | None):
+        self.limit = limit                      # bytes; None = no budget, every method is a no-op
+        self._cv = threading.Condition()
+        self._held: dict[str, int] = {}
+        self._waiting: list[tuple[str, int]] = []        # at most one per holder, first come first
+        self._fresh: set[str] = set()                    # pushed another out, first call not over
+        self._keep_until: dict[str, float] = {}
+        self._evict: dict[str, object] = {}
+
+    def register(self, holder: str, evict) -> None:
+        """`evict()` empties the holder if it is idle and says whether it did; it never waits."""
+        self._evict[holder] = evict
+
+    def held(self) -> dict[str, int]:
+        with self._cv:
+            return dict(self._held)
+
+    def _fits(self, holder: str, need: int, ahead: list[tuple[str, int]]) -> bool:
+        return (need + sum(b for h, b in self._held.items() if h != holder)
+                + sum(b for h, b in ahead if h != holder)) <= self.limit
+
+    def _kept(self, holder: str) -> bool:
+        return holder in self._fresh or time.monotonic() < self._keep_until.get(holder, 0.0)
+
+    def grow(self, holder: str, total: int) -> bool:
+        """Raise a holder in use to `total` bytes if that fits now; never waits or evicts."""
+        if self.limit is None:
+            return True
+        with self._cv:
+            if not self._fits(holder, total, self._waiting):
+                return False
+            self._held[holder] = total
+            return True
+
+    def reserve(self, holder: str, need: int, until: float | None) -> None:
+        """Book `need` bytes for a holder that holds none, waiting until `until` (None: as long as
+        it takes)."""
+        if self.limit is None:
+            return
+        if need > self.limit:
+            raise KelvinError(
+                Reason.CONFIGURATION,
+                f"the {holder} needs about {need / 1e6:,.0f} MB for this call, more than "
+                f"KELVIN_MEMORY_BUDGET_MB allows in all ({self.limit / 1e6:,.0f} MB)")
+        ticket = (holder, need)
+        contended = False
+        with self._cv:
+            if holder in self._held:
+                raise RuntimeError(f"{holder} must drop its families before it reserves memory")
+            self._waiting.append(ticket)
+        try:
+            while True:
+                with self._cv:
+                    place = self._waiting.index(ticket)
+                    if self._fits(holder, need, self._waiting[:place]):
+                        self._held[holder] = need
+                        if contended:
+                            self._fresh.add(holder)
+                        return
+                    others = sorted((h for h in self._held if not self._kept(h)),
+                                    key=self._held.get, reverse=True)
+                contended = True
+                # Only the first in line empties others, or two waiters would undo each other.
+                if place == 0 and any(self._evict[h]() for h in others):
+                    continue
+                remaining = math.inf if until is None else until - time.monotonic()
+                if remaining <= 0:
+                    raise KelvinError(
+                        Reason.NOT_READY,
+                        "the server's memory is taken by another component family that is in use; "
+                        "retry in a few seconds.")
+                with self._cv:
+                    self._cv.wait(min(remaining, _MEMORY_POLL_SECONDS))
+        finally:
+            with self._cv:
+                self._waiting.remove(ticket)
+                self._cv.notify_all()
+
+    def release(self, holder: str) -> None:
+        """The holder's families are gone (engine dropped, process ended)."""
+        with self._cv:
+            self._held.pop(holder, None)
+            self._fresh.discard(holder)
+            self._keep_until.pop(holder, None)
+            self._cv.notify_all()
+
+    def call_ended(self, holder: str) -> None:
+        with self._cv:
+            if holder in self._fresh:
+                self._fresh.discard(holder)
+                self._keep_until[holder] = time.monotonic() + MEMORY_HOLD_SECONDS
+            self._cv.notify_all()
+
+    def must_yield(self, holder: str) -> bool:
+        """Should a new call stay out of this holder, so that a waiter can empty it?"""
+        if self.limit is None:
+            return False
+        with self._cv:
+            return (holder in self._held and not self._kept(holder)
+                    and any(h != holder for h, _ in self._waiting))
+
+    def poll(self, remaining: float | None) -> float | None:
+        """How long a queue may sleep before it asks must_yield() again."""
+        if self.limit is None:
+            return remaining
+        return _MEMORY_POLL_SECONDS if remaining is None else min(remaining, _MEMORY_POLL_SECONDS)
+
+
+def _memory_budget() -> int | None:
+    """Bytes of families the engine and the workers may hold together (KELVIN_MEMORY_BUDGET_MB,
+    in 10^6 bytes; unset = no limit). Set it below the service's memory cap: the interpreter, the
+    Node runtimes and the results are not counted."""
+    raw = os.environ.get("KELVIN_MEMORY_BUDGET_MB", "").strip()
+    if not raw:
+        return None
+    if not raw.isdigit() or int(raw) < 1:
+        raise KelvinError(Reason.CONFIGURATION,
+                          f"KELVIN_MEMORY_BUDGET_MB must be a whole number of megabytes, at least "
+                          f"1, got {raw!r}")
+    if not hasattr(ctypes.CDLL(None), "malloc_trim"):
+        raise KelvinError(Reason.CONFIGURATION,
+                          "KELVIN_MEMORY_BUDGET_MB needs glibc (malloc_trim): without it a dropped "
+                          "engine's memory is not given back to the system")
+    return int(raw) * 1_000_000
+
+
+_memory = _Memory(_memory_budget())
+
+
+def _shard_bytes(families, *, curves: bool) -> int:
+    """The size of these families' shard files (0 without a budget: nobody asks)."""
+    if _memory.limit is None:
+        return 0
+    shard_dir = Path(os.environ.get("KELVIN_SHARD_DIR", "").strip()
+                     or _REPO / "web" / "public" / "kelvin")
+    if _ALL_FAMILIES in families:
+        return sum(p.stat().st_size for p in shard_dir.glob("*.kidx"))
+    total = 0
+    for family in families:
+        base = shard_dir / f"{family}.kidx"
+        if not base.is_file():
+            raise KelvinError(Reason.DATA_ERROR, f"no shard for {family!r} in {shard_dir}")
+        total += base.stat().st_size
+        extra = shard_dir / f"{family}.curves.kidx"        # not every family has measured curves
+        if curves and extra.is_file():
+            total += extra.stat().st_size
+    return total
+
+
+def _engine_bytes(families) -> int:
+    return int(_shard_bytes(families, curves=False) * ENGINE_BYTES_PER_SHARD_BYTE)
+
+
+def _xref_bytes(families) -> int:
+    return int(_shard_bytes(families, curves=True) * XREF_BYTES_PER_SHARD_BYTE)
+
+
 _engine = None
 _engine_lock = threading.Lock()
 
@@ -1240,6 +1428,50 @@ _engine_cv = threading.Condition(_engine_lock)
 _engine_users = 0
 _swaps_waiting = 0          # callers waiting to swap; new callers queue behind them (no starvation)
 ENGINE_SWAP_WAIT_SECONDS = 30.0
+_ENGINE = "engine"          # its name in the memory budget
+_engine_loading = False     # a caller waits for memory for the engine, which holds no family
+
+
+def _engine_drop() -> None:
+    """Free the engine and its families. Under _engine_cv, with no caller using it."""
+    global _engine
+    _engine = None
+    _engine_families.clear()
+    if _memory.limit is not None:
+        ctypes.CDLL(None).malloc_trim(0)      # freed is not yet given back to the system
+    _memory.release(_ENGINE)
+
+
+def _engine_evict() -> bool:
+    """Empty the engine for another holder of the memory budget, if no call is using it."""
+    with _engine_cv:
+        if _engine_users or _engine_loading or not _engine_families:
+            return False
+        print(f"kelvin: dropped the idle engine's {', '.join(_engine_families)} to make room for "
+              f"a cross-reference", file=sys.stderr)
+        _engine_drop()
+        _engine_cv.notify_all()
+        return True
+
+
+_memory.register(_ENGINE, _engine_evict)
+
+
+def _engine_reserve(family: str, deadline: float) -> None:
+    """Book the memory for `family` in an engine that holds none. Called under _engine_cv, which
+    is let go meanwhile; _engine_loading keeps every other caller out until it is back."""
+    global _engine_loading
+    need = _engine_bytes([family])
+    if _memory.limit is None:
+        return
+    _engine_loading = True
+    _engine_cv.release()
+    try:
+        _memory.reserve(_ENGINE, need, deadline)
+    finally:
+        _engine_cv.acquire()
+        _engine_loading = False
+        _engine_cv.notify_all()
 
 
 @contextlib.contextmanager
@@ -1250,8 +1482,9 @@ def _engine_session(family: str):
     every caller of the current one has finished: the swap drops the old engine first, then
     builds the new one, so at most one engine's families are ever resident. A swap that cannot
     happen within ENGINE_SWAP_WAIT_SECONDS is refused with Reason.NOT_READY (retry shortly)
-    instead of risking the memory cap. Record fetches by byte range open no family and use
-    _eng_handle()."""
+    instead of risking the memory cap. The family's memory is booked in `_memory` first, which may
+    empty an idle cross-reference worker, or refuse with NOT_READY while one is in use. Record
+    fetches by byte range open no family and use _eng_handle()."""
     global _engine, _engine_users, _swaps_waiting
     deadline = time.monotonic() + ENGINE_SWAP_WAIT_SECONDS
     queued = False
@@ -1261,17 +1494,26 @@ def _engine_session(family: str):
                 if _engine is None:
                     _engine = kelvin.Engine(_data_dir(), _index_dir(), False)
                     _engine_families.clear()
-                swap = (ENGINE_MAX_FAMILIES is not None and family not in _engine_families
+                opening = family not in _engine_families
+                swap = (ENGINE_MAX_FAMILIES is not None and opening
                         and len(_engine_families) >= ENGINE_MAX_FAMILIES)
-                if not swap and (queued or _swaps_waiting == 0):
-                    break
-                if swap and _engine_users == 0:
+                if not swap and not _engine_loading and (queued or _swaps_waiting == 0):
+                    if not opening:
+                        if not _memory.must_yield(_ENGINE):
+                            break
+                    elif not _engine_families:
+                        _engine_reserve(family, deadline)
+                        break
+                    elif _memory.grow(_ENGINE, _engine_bytes([*_engine_families, family])):
+                        break
+                    else:
+                        swap = True                  # both families together pass the budget
+                if swap and _engine_users == 0 and not _engine_loading:
                     print(f"kelvin: replaced the engine to open {family} (it held "
                           f"{', '.join(_engine_families)}; at most {ENGINE_MAX_FAMILIES})",
                           file=sys.stderr)
-                    _engine = None                   # free the old engine BEFORE building the new
-                    _engine = kelvin.Engine(_data_dir(), _index_dir(), False)
-                    _engine_families.clear()
+                    _engine_drop()                   # free the old engine BEFORE building the new
+                    _engine_reserve(family, deadline)
                     break
                 if swap and not queued:
                     queued = True
@@ -1280,14 +1522,17 @@ def _engine_session(family: str):
                 if remaining <= 0:
                     raise KelvinError(
                         Reason.NOT_READY,
-                        f"the server is busy with another component family "
-                        f"({', '.join(_engine_families)}) and holds one at a time; retry the call "
-                        f"for {family} in a few seconds.")
-                _engine_cv.wait(remaining)
+                        f"the server is busy with another component family"
+                        + (f" ({', '.join(_engine_families)})" if _engine_families else "")
+                        + f" and holds one at a time; retry the call for {family} in a few "
+                          f"seconds.")
+                _engine_cv.wait(_memory.poll(remaining))
         finally:
             if queued:
                 _swaps_waiting -= 1
                 _engine_cv.notify_all()
+        if _engine is None:                          # dropped above, or by _engine_evict
+            _engine = kelvin.Engine(_data_dir(), _index_dir(), False)
         if family not in _engine_families:
             _engine_families.append(family)
         _engine_users += 1
@@ -1297,6 +1542,7 @@ def _engine_session(family: str):
     finally:
         with _engine_cv:
             _engine_users -= 1
+            _memory.call_ended(_ENGINE)
             _engine_cv.notify_all()
 
 
@@ -1339,6 +1585,13 @@ def _browse(family: str, query: dict) -> dict:
     engine did not classify it)."""
     with _engine_session(family) as engine:
         return engine.browse(family, query)
+
+
+def _select(family: str, requirements: dict, options: dict) -> dict:
+    """The engine's select(), in a function of its own like _browse: a caller that kept `engine`
+    in a local while it wrote its answer kept a dropped engine's families in memory."""
+    with _engine_session(family) as engine:
+        return engine.select(family, requirements, options)
 
 
 # --- the search vocabulary, checked before the engine ----------------------------------------
@@ -1719,7 +1972,8 @@ def _xref_max_families() -> int | None:
 
 XREF_MAX_FAMILIES = _xref_max_families()
 
-# Families a worker holds after a request that may have opened all of them (a BOM).
+# Families a worker holds after a request that may have opened all of them (a BOM). Under a memory
+# budget it counts as all of them, so a budget smaller than that refuses BOMs (CONFIGURATION).
 _ALL_FAMILIES = "*"
 
 
@@ -1741,23 +1995,24 @@ class _XrefWorker:
         self._busy = False
         self._urgent = 0             # callers waiting that go ahead of background chunks
         self._last_used = time.monotonic()
+        _memory.register(name, self._evict)
 
-    def _acquire(self, urgent: bool) -> None:
-        """Wait for the worker: an urgent caller up to queue_seconds, a background one (nobody is
+    def _acquire(self, urgent: bool, until: float) -> None:
+        """Wait for the worker: an urgent caller up to `until`, a background one (nobody is
         waiting for that call to return) for as long as it takes."""
-        until = time.monotonic() + self.queue_seconds
         with self._cv:
             if urgent:
                 self._urgent += 1
             try:
-                while self._busy or (not urgent and self._urgent):
+                while (self._busy or (not urgent and self._urgent)
+                       or _memory.must_yield(self.name)):
                     remaining = until - time.monotonic() if urgent else None
                     if remaining is not None and remaining <= 0:
                         raise KelvinError(
                             Reason.NOT_READY,
                             f"the {self.name} cross-reference worker has been busy with other "
                             f"requests for {self.queue_seconds:g} s; retry in a few seconds.")
-                    self._cv.wait(remaining)
+                    self._cv.wait(_memory.poll(remaining))
             finally:
                 if urgent:
                     self._urgent -= 1
@@ -1767,7 +2022,31 @@ class _XrefWorker:
         with self._cv:
             self._busy = False
             self._last_used = time.monotonic()
+            _memory.call_ended(self.name)
             self._cv.notify_all()
+
+    def _forget(self) -> None:
+        """The process is gone, and with it every family it held."""
+        self.families = set()
+        _memory.release(self.name)
+
+    def _evict(self) -> bool:
+        """Stop the worker for another holder of the memory budget, if no request is using it.
+        Callers queued behind the waiter (must_yield) start a new process afterwards."""
+        with self._cv:
+            if self._busy or self.proc is None:
+                return False
+            self._busy = True
+            proc, self.proc = self.proc, None
+            held = ", ".join(sorted(self.families))
+        try:
+            _xref_stop(proc)
+            self._forget()
+        finally:
+            self._release()
+        print(f"kelvin: stopped the idle {self.name} cross-reference worker (pid {proc.pid}, it "
+              f"held {held}) to make room for another family", file=sys.stderr)
+        return True
 
     def reap_if_idle(self, idle_seconds: float) -> bool:
         """Stop the worker if it has served nothing for `idle_seconds`; True when it did.
@@ -1785,7 +2064,7 @@ class _XrefWorker:
             proc, self.proc = self.proc, None
         try:
             _xref_stop(proc)
-            self.families = set()
+            self._forget()
         finally:
             self._release()
         print(f"kelvin: stopped the idle {self.name} cross-reference worker (pid {proc.pid}, "
@@ -1794,8 +2073,8 @@ class _XrefWorker:
 
     def _discard(self) -> None:
         proc, self.proc = self.proc, None
-        self.families = set()
         _xref_kill(proc)
+        self._forget()
 
     def call(self, request: dict, *, urgent: bool = True) -> dict:
         """One request/response round-trip, restarting the worker if it died. A request not
@@ -1806,7 +2085,8 @@ class _XrefWorker:
         die, and until then the tool keeps answering from the old code — correctly-shaped
         answers from superseded rules, which is the hardest kind of wrong to notice.
         """
-        self._acquire(urgent)
+        until = time.monotonic() + self.queue_seconds
+        self._acquire(urgent, until)
         try:
             current = _xref_source_fingerprint()
             if self.proc is not None and self.proc.poll() is None and self.fingerprint != current:
@@ -1822,10 +2102,20 @@ class _XrefWorker:
                 print(f"kelvin: replaced the {self.name} cross-reference worker to load {family} "
                       f"(it held {', '.join(sorted(self.families))}; at most "
                       f"{self.max_families} per worker)", file=sys.stderr)
+            if (self.proc is not None and self.proc.poll() is None and family not in self.families
+                    and not _memory.grow(self.name, _xref_bytes({*self.families, family}))):
+                _xref_stop(self.proc)              # both together pass the memory budget
+                self.proc = None
             if self.proc is None or self.proc.poll() is not None:
-                self.proc = _xref_start()
+                self.proc = None
+                self._forget()                     # hold nothing while waiting for memory
+                _memory.reserve(self.name, _xref_bytes({family}), until if urgent else None)
+                try:
+                    self.proc = _xref_start()
+                except BaseException:
+                    self._forget()
+                    raise
                 self.fingerprint = current
-                self.families = set()
                 _xref_reaper_start()
             self.families.add(family)
             self._next_id += 1
@@ -2693,8 +2983,7 @@ def recommend_parts(family: str, requirements: dict, options: dict | None = None
     opts["maxCandidates"] = max(1, min(int(max_results), 50))
     opts["includeEnvelope"] = bool(include_envelope)
     try:
-        with _engine_session(key) as engine:
-            result = engine.select(key, requirements, opts)
+        result = _select(key, requirements, opts)
     except kelvin.NoCandidates as error:
         # The rejection histogram is the answer to "why nothing?" — it says which gate did the
         # rejecting, so the caller can relax THAT one instead of guessing.
