@@ -588,6 +588,7 @@ void row_io(Ar& ar, MosfetRow& r) {
     ar.dbl(r.pd_ambient_ta);       // v34
     ar.dbl(r.pd_ambient_w);        // v34
     ar.dbl(r.pd_ambient_limit_s);  // v34
+    ar.dbl(r.id_pulsed);           // v34 (ABT #4127)
     io_order_code_facts(ar, r);  // v34, keep last
 }
 

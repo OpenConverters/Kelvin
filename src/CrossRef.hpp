@@ -291,7 +291,12 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
     }
     if (cat == "mosfet") {
         if (name == "vds") return {"electrical.drainSourceVoltage"};
-        if (name == "id") return {"electrical.continuousDrainCurrent"};
+        if (name == "id") {
+            // A part with no continuous rating is judged on its pulsed one (ABT #4127).
+            if (!num(row, "id"))
+                return {"electrical.continuousDrainCurrent", "electrical.pulsedDrainCurrent"};
+            return {"electrical.continuousDrainCurrent"};
+        }
         if (name == "rds_on") return {"electrical.onResistance"};
         // The measured curves (owner curve rule 2026-11-14), each read from its own curve.
         if (name == "ciss_vs_vds") return {"curves.cissVsVds"};
@@ -4177,13 +4182,18 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
     //    for either side, so none is skewed against another), with a note saying that neither
     //    does (ABT #3382: IPP011N03LF2S -> SiR532DP, #3459: CSD16556Q5B -> IQEH84NE2LM7UCG were
     //    graded on Qg with no word about its basis). No demotion, no cap.
+    //    A substitute whose stated figure is the higher one may be far behind on it
+    //    (SiHP186N60EF 32 nC at no stated Vgs -> IPP60R125C6 96 nC at 10 V, "upgrade"), so an
+    //    'upgrade' then reads 'mixed' (decision 2026-12-25, ABT #4127).
     bool qg_basis_unverified = false;
+    bool qg_higher_unverified = false;
     if (cat == "mosfet") {
         const auto oq = num(original, "qg"), sq = num(cand, "qg");
         const auto ov = num(original, "qg_vgs"), sv = num(cand, "qg_vgs");
         const bool same_basis = ov && sv && same_stated_value(*ov, *sv);
         if (oq && sq && (ov || sv) && !same_basis) {
             qg_basis_unverified = true;
+            qg_higher_unverified = *sq > *oq && !same_stated_value(*sq, *oq);
             params.push_back({{"name", "qg_basis"}, {"verdict", UNVERIFIED}});
             char ob[48] = "no stated Vgs", sb[48] = "no stated Vgs", buf[480];
             if (ov) std::snprintf(ob, sizeof ob, "Vgs %g V", *ov);
@@ -9797,6 +9807,19 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
             hard_rating_unverified = true;
             continue;
         }
+        // A MOSFET substitute that states a pulsed drain current and no continuous one (ABT #4127,
+        // decision 2026-12-25: BSC120N03MS G, 39 A continuous, took AON2420, 32 A PULSED, as an
+        // 'upgrade'). A part carries no more continuously than pulsed on the same mounting, so a
+        // pulsed limit below the original's continuous rating WARNs, with both figures. Not a
+        // FAIL: a pulsed rating can be stated for a board in free air. At or above it, nothing
+        // is shown and the one-sided rule below stands.
+        std::optional<double> pulsed_below;
+        if (cat == "mosfet" && std::string(r.key) == "id" && o && !s)
+            if (const auto p = num(cand, "id_pulsed"); p && *p < *o && !same_stated_value(*p, *o)) {
+                pulsed_below = p;
+                v.verdict = WARN;
+                v.penalty = kVerdictWarnPenalty;
+            }
         params.push_back({{"name", r.key}, {"verdict", v.verdict}});
         // A primary CURRENT rating stated by one record only (owner 2026-11-13, Y1). The
         // voltage ratings are hard (a substitute missing one rejects; an original missing one
@@ -9860,7 +9883,16 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
             }
             if (!igbt_ic_floor_note.empty())
                 notes.push_back(igbt_ic_floor_note);  // names the hot-only rating (ABT #3648)
-            else
+            else if (pulsed_below) {
+                char pb[32];
+                std::snprintf(pb, sizeof pb, "%g A", *pulsed_below);
+                notes.push_back(std::string("the substitute's PULSED drain current limit, ") + pb +
+                                ", is below the original's continuous drain current (Id) of " + b +
+                                "; its record states no continuous rating" + ambient +
+                                " — it is unlikely to carry the original's current; confirm its "
+                                "continuous rating and the mounting both figures assume from the "
+                                "datasheets before this swap");
+            } else
             notes.push_back(o ? std::string("the original states a ") + what + " of " + b +
                                     "; the substitute's record states none" + ambient +
                                     " — whether it "
@@ -13317,6 +13349,8 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                 dir = "mixed";
                 break;
             }
+    // A higher gate charge that could not be weighed (ABT #4127; qg_higher_unverified).
+    if (dir == "upgrade" && qg_higher_unverified) dir = "mixed";
     // With a hard axis unweighed (see direction_blind), the two REASSURING readings are the
     // ones that could be wrong: "upgrade" and "equivalent" both assert that nothing is behind,
     // on evidence that never covered the parameter the match turns on. A measured regression

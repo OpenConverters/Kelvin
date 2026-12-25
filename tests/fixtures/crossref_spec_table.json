@@ -200,6 +200,7 @@
       {"key":"id_ambient_a","row":"id_ambient_a","kind":"orNull"},
       {"key":"id_ambient_curves","row":"id_ambient_curves","kind":"orNull"},
       {"key":"id_ambient_ta","row":"id_ambient_ta","kind":"orNull"},
+      {"key":"id_pulsed","row":"id_pulsed","kind":"positive"},
       {"key":"id_transient_a","row":"id_transient_a","kind":"orNull"},
       {"key":"id_transient_s","row":"id_transient_s","kind":"orNull"},
       {"key":"id_transient_ta","row":"id_transient_ta","kind":"orNull"},

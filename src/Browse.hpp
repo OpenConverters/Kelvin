@@ -648,6 +648,7 @@ inline void scalar_extra_json(const MosfetRow& r, json& o) {
     put("pd_ambient_ta", r.pd_ambient_ta);
     put("pd_ambient_w", r.pd_ambient_w);
     put("pd_ambient_limit_s", r.pd_ambient_limit_s);
+    put("id_pulsed", r.id_pulsed);  // v34 (ABT #4127)
 }
 inline void scalar_extra_json(const CapacitorRow& r, json& o) {
     o["esr_from_curve"] = r.esr_from_curve;  // the ESR / its 100 kHz were read off the curve

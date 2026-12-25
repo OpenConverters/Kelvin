@@ -524,6 +524,10 @@ struct MosfetRow : RowBase {
     // on a tie), full gate drive, the smallest over the mountings. NaN = not stated.
     double id_transient_ta = kNaN(), id_transient_a = kNaN(), id_transient_s = kNaN();
     double pd_ambient_ta = kNaN(), pd_ambient_w = kNaN(), pd_ambient_limit_s = kNaN();
+    // v34 (ABT #4127): |electrical.pulsedDrainCurrent| [A]. An upper bound on what the part
+    // carries, never a stand-in for id_continuous: read by the cross-reference only when a
+    // substitute states no continuous rating. NaN = not stated.
+    double id_pulsed = kNaN();
     // Python evidence tier: no stated (positive) Qg OR datasheet unusable. Written as
     // `!(qg_total > 0)` so an absent (NaN) Qg counts as incomplete — `qg_total <= 0` is false
     // for NaN.

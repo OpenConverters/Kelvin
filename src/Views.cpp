@@ -1227,6 +1227,8 @@ std::optional<MosfetRow> extract_mosfet(const json& env) {
             r.id_transient_a = p->value;
             r.id_transient_s = *p->limit_s;
         }
+    if (const auto v = rating_magnitude(get_num(*elec, "pulsedDrainCurrent"), p_channel); pos(v))
+        r.id_pulsed = *v;  // v34 (ABT #4127)
     r.rds_on = *rds;
     if (pos(qg)) r.qg_total = *qg;
     if (pos(coss_o)) r.coss = *coss_o;

@@ -266,7 +266,10 @@ export const XREF = [
       // and never compared. Raw: 0 degC is a stated temperature.
       id_transient_ta: r.id_transient_ta ?? null, id_transient_a: r.id_transient_a ?? null,
       id_transient_s: r.id_transient_s ?? null, pd_ambient_ta: r.pd_ambient_ta ?? null,
-      pd_ambient_w: r.pd_ambient_w ?? null, pd_ambient_limit_s: r.pd_ambient_limit_s ?? null }),
+      pd_ambient_w: r.pd_ambient_w ?? null, pd_ambient_limit_s: r.pd_ambient_limit_s ?? null,
+      // v34 (ABT #4127): the pulsed drain current, read by the ranker only for a substitute that
+      // states no continuous one. Never folded into `id`.
+      id_pulsed: nz(r.id_pulsed) }),
     params: [
       { key: 'vds', label: 'Vds', row: 'vds_rated', unit: 'V' },
       { key: 'id', label: 'Id', row: 'id_continuous', unit: 'A' },

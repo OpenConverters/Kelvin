@@ -75,6 +75,27 @@ json diode_spec(const json& r) {
     return s;
 }
 
+// web/src/crossref.js XREF mosfet spec(), the fields these cases read.
+json mosfet_spec(const json& r) {
+    json s = base(r);
+    s["vds"] = num_at(r, "vds_rated");
+    s["id"] = num_at(r, "id_continuous");
+    s["qg"] = num_at(r, "qg_total");
+    for (const char* k : {"rds_on", "rds_on_vgs", "qg_vgs", "coss", "coss_vds", "vgs_max",
+                          "vgs_threshold_max", "vgs_threshold_typ", "power_dissipation", "rth_jc",
+                          "id_pulsed"})
+        s[k] = num_at(r, k);
+    for (const char* k : {"tj_max", "qrr", "trr", "id_ambient_ta", "id_ambient_a",
+                          "id_transient_ta", "id_transient_a", "id_transient_s", "pd_ambient_ta",
+                          "pd_ambient_w", "pd_ambient_limit_s"})
+        s[k] = raw(r, k);
+    s["technology"] = r.value("technology", "");
+    s["qualification"] = r.value("qualification", "");
+    for (const char* k : {"channel", "die_configuration", "internal_connection"})
+        s[k] = str_or_null(r, k);
+    return s;
+}
+
 // Rows keyed "manufacturer|mpn".
 template <class Shard>
 json rows_by_key(const Shard& sh) {
@@ -87,6 +108,9 @@ json rows_by_key(const Shard& sh) {
 }
 json diodes() {
     return rows_by_key(kelvin::build_diode_shard(fixture("w7_fet2_diodes.ndjson")));
+}
+json mosfets() {
+    return rows_by_key(kelvin::build_mosfet_shard(fixture("w7_fet2_mosfets.ndjson")));
 }
 std::string verdict_of(const json& c, const std::string& name) {
     for (const auto& p : c.at("params"))
@@ -142,4 +166,62 @@ TEST_CASE("ABT #4124: a TVS for a diode that is not a protection part", "[w7-fet
         CHECK_FALSE(has_note(c, "surge-protection part"));
         CHECK_FALSE(has_note(rank("diode", bay, sig), "surge-protection part"));
     }
+}
+
+// ABT #4127. BSC120N03MS G carries 39 A continuously; AON2420 states 32 A pulsed, 8 A at 25 degC
+// ambient and no continuous rating. Old code: id "unverified", direction "upgrade", and no word on
+// the 32 A, so every check of the first block fails.
+TEST_CASE("ABT #4127: a pulsed drain current below the original's continuous one",
+          "[w7-fet2][crossref][mosfet]") {
+    const json rows = mosfets();
+    const json o = mosfet_spec(rows.at("Infineon|BSC120N03MS G")),
+               s = mosfet_spec(rows.at("Alpha & Omega Semiconductor|AON2420"));
+    REQUIRE(o.at("id") == 39.0);
+    REQUIRE(o.at("id_pulsed") == 156.0);
+    REQUIRE(s.at("id").is_null());
+    REQUIRE(s.at("id_pulsed") == 32.0);
+    {
+        const json c = rank("mosfet", o, s);
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "id") == "warn");
+        CHECK(c.at("grade") != "no_substitute");  // a WARN, not a rejection
+        CHECK(c.at("direction") != "upgrade");
+        CHECK(c.at("direction") != "equivalent");
+        CHECK(has_note(c, "PULSED drain current limit, 32 A, is below the original's continuous "
+                          "drain current (Id) of 39 A"));
+        CHECK(has_note(c, "8 A at 25 degC ambient"));
+    }
+    {  // In-test probe: a pulsed limit above it proves nothing, so the one-sided rule stands.
+        json p = s;
+        p["id_pulsed"] = 45.0;
+        const json c = rank("mosfet", o, p);
+        CHECK(verdict_of(c, "id") == "unverified");
+        CHECK_FALSE(has_note(c, "PULSED"));
+    }
+    {  // The substitute states a continuous rating: its pulsed one is not read.
+        const json c = rank("mosfet", o, o);
+        CHECK(verdict_of(c, "id") == "pass");
+        CHECK_FALSE(has_note(c, "PULSED"));
+    }
+}
+
+// ABT #4127, last comment (r52 #123). 96 nC at 10 V against 32 nC at no stated Vgs: Qg stays
+// unverified, but the higher figure cannot stand beside "upgrade". Old code: "upgrade".
+TEST_CASE("ABT #4127: no upgrade while a higher gate charge is unverified",
+          "[w7-fet2][crossref][mosfet]") {
+    const json rows = mosfets();
+    const json o = mosfet_spec(rows.at("Vishay|SiHP186N60EF")),
+               s = mosfet_spec(rows.at("Infineon|IPP60R125C6"));
+    REQUIRE(o.at("qg_vgs").is_null());
+    REQUIRE(s.at("qg_vgs") == 10.0);
+    const json c = rank("mosfet", o, s);
+    INFO(c.dump(1));
+    CHECK(verdict_of(c, "qg") == "unverified");
+    CHECK(c.at("direction") == "mixed");
+    // In-test probe: the lower figure, still unverified, leaves the direction alone.
+    json p = s;
+    p["qg"] = 2.0e-8;
+    const json d = rank("mosfet", o, p);
+    CHECK(verdict_of(d, "qg") == "unverified");
+    CHECK(d.at("direction") == "upgrade");
 }
