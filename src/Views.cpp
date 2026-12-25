@@ -684,8 +684,10 @@ CurvePts read_ripple_table(const json* c, std::initializer_list<const char*> x_u
 // diameter is read as an upright can, which turned a 9.53 mm-long PTF65 into a 3.68 x 3.68 mm
 // footprint standing 9.53 mm tall (ABT #2032).
 // `upright_disc`: the body is a disc standing on its leads (see the diameter fold below).
+// `diameter_at`: which bound of a tolerated diameter is the body's (a varistor's: MAXIMUM).
 void fill_dimensions(RowBase& r, const json& di, const json& part, bool lies_flat = false,
-                     bool upright_disc = false) {
+                     bool upright_disc = false,
+                     PEAS::DimensionalValues diameter_at = PEAS::DimensionalValues::NOMINAL) {
     // Mount type first: `thickness` below needs it, because the same T label names a
     // different axis on a chip than on a leaded body. Three schemas spell the SAME fact
     // three ways: `mechanical.assemblyType` (semiconductors, magnetics),
@@ -710,7 +712,7 @@ void fill_dimensions(RowBase& r, const json& di, const json& part, bool lies_fla
         if (auto v = resolve_field(src, "length"); pos(v)) r.length_m = *v;
         if (auto v = resolve_field(src, "width"); pos(v)) r.width_m = *v;
         if (auto v = resolve_field(src, "height"); pos(v)) r.height_m = *v;
-        std::optional<double> dia = resolve_field(src, "diameter");
+        std::optional<double> dia = resolve_field(src, "diameter", diameter_at);
         // Lead pitch of a leaded body: CAS states it as mechanical.dimensions.pitch (only
         // in the nested drawing — a connector's mechanical.pitch is its CONTACT pitch, its
         // own axis). Else the record's own drilled two-hole landPattern states it as the
@@ -737,7 +739,7 @@ void fill_dimensions(RowBase& r, const json& di, const json& part, bool lies_fla
                 if (auto v = resolve_field(*mech, "width"); pos(v)) r.width_m = *v;
             if (!present(r.height_m))
                 if (auto v = resolve_field(*mech, "height"); pos(v)) r.height_m = *v;
-            if (!pos(dia)) dia = resolve_field(*mech, "diameter");
+            if (!pos(dia)) dia = resolve_field(*mech, "diameter", diameter_at);
         }
         // A cylindrical body (an electrolytic can, an axial part) states a DIAMETER
         // instead of a footprint: the board area it occupies is diameter x diameter,
@@ -950,6 +952,50 @@ std::vector<std::string> read_orderable_codes(const json& mi, const std::string&
     return out;
 }
 
+namespace {
+// One point of electrical.ambientRatings (ABT #4046): its time limit (none = continuous), its
+// ambient temperature, the rating's magnitude and the |Vgs| it is stated at.
+struct LimitedPoint {
+    std::optional<double> limit_s;
+    double ta, value;
+    std::optional<double> vgs;
+};
+// The length of a transient ambientRatings entry; the schema requires it there.
+double transient_duration(const json& rating, const std::string& mpn) {
+    const auto d = get_num(rating, "duration");
+    if (!pos(d))
+        throw std::runtime_error(mpn + ": a transient ambientRatings entry states no duration");
+    return *d;
+}
+// The one figure a note quotes: the longest duration, then the ambient temperature nearest 25
+// degC (the hotter on a tie), then the full gate drive, then the smallest value (the record's
+// guaranteed figure over its mountings), as id_ambient_a reduces its points.
+std::optional<LimitedPoint> headline_point(const std::vector<LimitedPoint>& pts) {
+    std::optional<LimitedPoint> best;
+    for (const auto& p : pts) {
+        if (!best) {
+            best = p;
+            continue;
+        }
+        if (p.limit_s != best->limit_s) {
+            if (p.limit_s > best->limit_s) best = p;
+            continue;
+        }
+        const double dp = std::fabs(p.ta - 25.0), db = std::fabs(best->ta - 25.0);
+        if (p.ta != best->ta) {
+            if (dp < db || (dp == db && p.ta > best->ta)) best = p;
+            continue;
+        }
+        if (p.vgs && best->vgs && *p.vgs != *best->vgs) {
+            if (*p.vgs > *best->vgs) best = p;
+            continue;
+        }
+        if (p.value < best->value) best = p;
+    }
+    return best;
+}
+}  // namespace
+
 std::optional<MosfetRow> extract_mosfet(const json& env) {
     const json* semi = obj_get(env, "semiconductor");
     if (!semi) return std::nullopt;
@@ -1020,6 +1066,7 @@ std::optional<MosfetRow> extract_mosfet(const json& env) {
         std::optional<double> vgs;
     };
     std::vector<AmbientIdPoint> amb_pts;
+    std::vector<LimitedPoint> transient_id;  // the t <= 10 s ones (v34, ABT #4046)
     bool states_ambient_id = false;
     if (!elec->contains("continuousDrainCurrent")) {
         if (const json* ars = obj_get(*elec, "ambientRatings"); ars && ars->is_array()) {
@@ -1036,11 +1083,14 @@ std::optional<MosfetRow> extract_mosfet(const json& env) {
                         throw std::runtime_error(*mpn + ": an ambientRatings point states a "
                                                  "drain current at no ambient temperature");
                     states_ambient_id = true;
-                    if (transient) continue;  // a t <= 10 s rating is not a continuous one
                     const auto mag = rating_magnitude(i, p_channel);
                     if (!pos(mag)) continue;  // a non-positive / wrong-signed figure: no rating
                     std::optional<double> vg;
                     if (auto v = get_num(p, "gateSourceVoltage")) vg = std::fabs(*v);
+                    if (transient) {  // a t <= 10 s rating is not a continuous one
+                        transient_id.push_back({transient_duration(a, *mpn), *t, *mag, vg});
+                        continue;
+                    }
                     amb_pts.push_back({*t, *mag, vg});
                 }
             }
@@ -1133,6 +1183,12 @@ std::optional<MosfetRow> extract_mosfet(const json& env) {
         r.id_ambient_ta.push_back(ta);
         r.id_ambient_a.push_back(a);
     }
+    if (id_amb.empty())  // v34 (ABT #4046): only time-limited drain-current ratings
+        if (const auto p = headline_point(transient_id)) {
+            r.id_transient_ta = p->ta;
+            r.id_transient_a = p->value;
+            r.id_transient_s = *p->limit_s;
+        }
     r.rds_on = *rds;
     if (pos(qg)) r.qg_total = *qg;
     if (pos(coss_o)) r.coss = *coss_o;
@@ -1165,6 +1221,35 @@ std::optional<MosfetRow> extract_mosfet(const json& env) {
     // Continuous dissipation rating (v27, ABT #2845), as for the diode / BJT. Absent stays NaN;
     // a 0 or negative is unreadable.
     if (auto v = get_num(*elec, "powerDissipation"); pos(v)) r.power_dissipation = *v;
+    // v34 (ABT #4046): a record that states its P_D only at an ambient temperature. A continuous
+    // figure is read before a time-limited one.
+    if (!elec->contains("powerDissipation"))
+        if (const json* ars = obj_get(*elec, "ambientRatings"); ars && ars->is_array()) {
+            std::vector<LimitedPoint> steady, limited;
+            for (const auto& a : *ars) {
+                const json* pts = obj_get(a, "points");
+                if (!pts || !pts->is_array()) continue;
+                const auto tb = get_str(a, "timeBase");
+                const bool transient = tb && *tb == "transient";
+                for (const auto& p : *pts) {
+                    const auto pd = get_num(p, "powerDissipation");
+                    if (!pos(pd)) continue;
+                    const auto t = get_num(p, "ambientTemperature");
+                    if (!t)
+                        throw std::runtime_error(*mpn + ": an ambientRatings point states a power "
+                                                 "dissipation at no ambient temperature");
+                    if (transient)
+                        limited.push_back({transient_duration(a, *mpn), *t, *pd, std::nullopt});
+                    else
+                        steady.push_back({std::nullopt, *t, *pd, std::nullopt});
+                }
+            }
+            if (const auto p = headline_point(steady.empty() ? limited : steady)) {
+                r.pd_ambient_ta = p->ta;
+                r.pd_ambient_w = p->value;
+                if (p->limit_s) r.pd_ambient_limit_s = *p->limit_s;
+            }
+        }
     // Measured curves (owner rule 2026-11-14), as stated; compared by CrossRefCurveChecks.hpp.
     // A slot may state a family instead (v29, owner 2026-12-07): read_named_slot.
     {
@@ -2745,7 +2830,31 @@ std::optional<VaristorRow> extract_varistor(const json& env) {
     r.mpn = *mpn;
     r.order_codes = read_orderable_codes(*mi, *mpn);  // v28
     r.manufacturer = *manuf;
-    fill_dimensions(r, *di, *part);
+    // A metal-oxide varistor whose record states a diameter and no length or width is a disc, not
+    // a can (ABT #4023): 2,051 records, folded into a D x D land (201KD14, "15.25 x 15.25 mm").
+    // Its diameter is read at the MAXIMUM (then nominal, then minimum): the body has to fit, and at
+    // the midpoint 511KH20J (19 to 23.5 mm) read smaller than 511KK20J (at most 23 mm).
+    //  * stated leaded (tht): the upright disc of fill_dimensions, D along the board and D tall,
+    //    the thickness its depth (unstated on every record so far, so the width stays unstated);
+    //  * mount not stated (1,782 of them): nothing says how the disc sits, so only what holds
+    //    either way is read, one land axis of D. No width and no height is claimed.
+    //  * stated surface-mount: the D x D fold stands (a disc lying flat).
+    const json* mech = obj_get(*di, "mechanical");
+    const std::string mount =
+        mech ? crossref::normalize_mount(get_str(*mech, "assemblyType").value_or("")) : "";
+    auto drawn = [&](const char* key) {
+        if (!mech) return false;
+        const json* nested = obj_get(*mech, "dimensions");
+        return mech->contains(key) || (nested && nested->contains(key));
+    };
+    const bool disc = get_str(*part, "technology").value_or("") == "metalOxide" &&
+                      drawn("diameter") && !drawn("length") && !drawn("width") && mount != "smd";
+    fill_dimensions(r, *di, *part, /*lies_flat=*/false, /*upright_disc=*/disc,
+                    PEAS::DimensionalValues::MAXIMUM);
+    if (disc && mount != "leaded") {
+        r.width_m = kNaN();
+        if (!drawn("height")) r.height_m = kNaN();
+    }
     r.varistor_voltage = *vnom;
     // Unstated stays NaN (owner 2026-11-15): unknown, never 0.
     if (auto x = get_num(*elec, "clampingVoltage"); pos(x)) r.clamping_voltage = *x;
@@ -2755,6 +2864,8 @@ std::optional<VaristorRow> extract_varistor(const json& env) {
     if (auto vac = get_num(*elec, "maxContinuousAcVoltage"); pos(vac))  // v24
         r.max_continuous_ac_voltage = *vac;
     if (auto e = get_num(*elec, "energyAbsorption"); pos(e)) r.energy_absorption = *e;  // v24
+    if (auto e = get_num(*elec, "energyAbsorption2ms"); pos(e))  // v34 (ABT #4024)
+        r.energy_absorption_2ms = *e;
     // v25 (Qarlos r32/r33): the conditions the surge and clamping ratings are stated at, and
     // the operating range. Unstated stays "" / NaN.
     r.surge_waveform = get_str(*elec, "surgeWaveform").value_or("");

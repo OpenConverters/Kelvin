@@ -307,6 +307,7 @@ inline const FieldTable<VaristorRow>& fields<VaristorRow>() {
          {"capacitance", &VaristorRow::capacitance},
          {"max_continuous_ac_voltage", &VaristorRow::max_continuous_ac_voltage},
          {"energy_absorption", &VaristorRow::energy_absorption},
+         {"energy_absorption_2ms", &VaristorRow::energy_absorption_2ms},  // v34
          {"clamping_current", &VaristorRow::clamping_current},
          {"temp_min_c", &VaristorRow::temp_min_c},
          {"temp_max_c", &VaristorRow::temp_max_c},
@@ -620,6 +621,14 @@ inline void scalar_extra_json(const MosfetRow& r, json& o) {
         o["id_ambient_ta"] = r.id_ambient_ta;
         o["id_ambient_a"] = r.id_ambient_a;
     }
+    // v34 (ABT #4046): the time-limited Id and the ambient-only Pd, for the ranker's notes.
+    auto put = [&](const char* k, double v) { o[k] = std::isnan(v) ? json(nullptr) : json(v); };
+    put("id_transient_ta", r.id_transient_ta);
+    put("id_transient_a", r.id_transient_a);
+    put("id_transient_s", r.id_transient_s);
+    put("pd_ambient_ta", r.pd_ambient_ta);
+    put("pd_ambient_w", r.pd_ambient_w);
+    put("pd_ambient_limit_s", r.pd_ambient_limit_s);
 }
 inline void scalar_extra_json(const CapacitorRow& r, json& o) {
     o["esr_from_curve"] = r.esr_from_curve;  // the ESR / its 100 kHz were read off the curve

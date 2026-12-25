@@ -258,7 +258,12 @@ export const XREF = [
       // A T_A-only record's ambient-referred Id points (Alf 2026-12-09), raw arrays or null.
       // Never folded into `id`: the ranker compares them only with another record's ambient
       // ratings at a temperature both state.
-      id_ambient_ta: r.id_ambient_ta ?? null, id_ambient_a: r.id_ambient_a ?? null }),
+      id_ambient_ta: r.id_ambient_ta ?? null, id_ambient_a: r.id_ambient_a ?? null,
+      // v34 (ABT #4046): a record's time-limited Id and its ambient-only Pd, named in the notes
+      // and never compared. Raw: 0 degC is a stated temperature.
+      id_transient_ta: r.id_transient_ta ?? null, id_transient_a: r.id_transient_a ?? null,
+      id_transient_s: r.id_transient_s ?? null, pd_ambient_ta: r.pd_ambient_ta ?? null,
+      pd_ambient_w: r.pd_ambient_w ?? null, pd_ambient_limit_s: r.pd_ambient_limit_s ?? null }),
     params: [
       { key: 'vds', label: 'Vds', row: 'vds_rated', unit: 'V' },
       { key: 'id', label: 'Id', row: 'id_continuous', unit: 'A' },
@@ -631,14 +636,19 @@ export const XREF = [
     sameFacet: { f: 'technology', label: 'type' },
     hardKeys: ['max_continuous_dc_voltage', 'max_continuous_ac_voltage'],
     // The ranker's varistor_energy_applies: energy is a hard key for a metalOxide original only.
+    // The key is the pulse the original states: its 2 ms figure when that is the only one
+    // (ABT #4024), else the 10/1000 us one.
     variantFor: (orig) => (orig?.technology === 'metalOxide'
-      ? { hardKeys: ['max_continuous_dc_voltage', 'max_continuous_ac_voltage', 'energy_absorption'] }
+      ? { hardKeys: ['max_continuous_dc_voltage', 'max_continuous_ac_voltage',
+          nz(orig.energy_absorption) == null && nz(orig.energy_absorption_2ms) != null
+            ? 'energy_absorption_2ms' : 'energy_absorption'] }
       : null),
     spec: (r) => ({ ...base(r), value_si: nz(r.varistor_voltage),
       clamping_voltage: nz(r.clamping_voltage), peak_surge_current: nz(r.peak_surge_current),
       max_continuous_dc_voltage: nz(r.max_continuous_dc_voltage), capacitance: nz(r.capacitance),
       max_continuous_ac_voltage: nz(r.max_continuous_ac_voltage),
       energy_absorption: nz(r.energy_absorption),
+      energy_absorption_2ms: nz(r.energy_absorption_2ms),  // v34 (ABT #4024)
       // v25 (Qarlos r32/r33): the impulse the surge current is rated at ('' = not stated) and
       // the current the clamping voltage is measured at; the ranker compares each rating only
       // on a common basis. The operating range, raw (0 degC is a stated value).
@@ -650,6 +660,7 @@ export const XREF = [
       { key: 'max_continuous_dc_voltage', label: 'V dc max', row: 'max_continuous_dc_voltage', unit: 'V' },
       { key: 'max_continuous_ac_voltage', label: 'V ac max', row: 'max_continuous_ac_voltage', unit: 'V' },
       { key: 'energy_absorption', label: 'E', row: 'energy_absorption', unit: 'J' },
+      { key: 'energy_absorption_2ms', label: 'E 2 ms', row: 'energy_absorption_2ms', unit: 'J' },
       { key: 'clamping_voltage', label: 'V clamp', row: 'clamping_voltage', unit: 'V' },
       { key: 'peak_surge_current', label: 'I surge', row: 'peak_surge_current', unit: 'A' },
       { key: 'capacitance', label: 'C', row: 'capacitance', unit: 'F' },

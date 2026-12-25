@@ -508,6 +508,17 @@ struct MosfetRow : RowBase {
     CurveSlot<MosfetCurveSet> curves;
     bool is_production = false;
     bool datasheet_usable = false;  // !_datasheet_unusable(datasheetUrl), precomputed at index time
+    // v34 (ABT #4046): what electrical.ambientRatings states and the fields above leave out, for
+    // the notes only: neither is ever a stand-in for a case-referred or a continuous rating.
+    //  * id_transient_*: the time-limited |I_D| [A] of a record whose ONLY drain-current ratings
+    //    are transient (123 records), at ambient id_transient_ta [degC], for id_transient_s [s].
+    //  * pd_ambient_*: the P_D [W] of a record that states no powerDissipation but an ambient one
+    //    (967 records), at pd_ambient_ta [degC]. A continuous rating is read before a transient
+    //    one; pd_ambient_limit_s is the time limit [s] of a transient one, NaN = none.
+    // One figure each: the longest duration, the ambient temperature nearest 25 degC (the hotter
+    // on a tie), full gate drive, the smallest over the mountings. NaN = not stated.
+    double id_transient_ta = kNaN(), id_transient_a = kNaN(), id_transient_s = kNaN();
+    double pd_ambient_ta = kNaN(), pd_ambient_w = kNaN(), pd_ambient_limit_s = kNaN();
     // Python evidence tier: no stated (positive) Qg OR datasheet unusable. Written as
     // `!(qg_total > 0)` so an absent (NaN) Qg counts as incomplete — `qg_total <= 0` is false
     // for NaN.
@@ -1046,6 +1057,9 @@ struct VaristorRow : RowBase {
     double temp_min_c = kNaN(), temp_max_c = kNaN();
     std::string technology;
     bool is_production = false;
+    // v34 (ABT #4024): RAS electrical.energyAbsorption2ms (J, one 2 ms rectangular pulse). A
+    // different pulse from energy_absorption's 10/1000 us: never compared or merged with it.
+    double energy_absorption_2ms = kNaN();
 };
 
 // v33 (owner 2026-12-21, ABT #3649): MAS magneticDatasheetPart.application (schemas/magnetic.json

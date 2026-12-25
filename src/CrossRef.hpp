@@ -486,6 +486,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "max_continuous_dc_voltage") return {"electrical.maxContinuousDcVoltage"};
         if (name == "max_continuous_ac_voltage") return {"electrical.maxContinuousAcVoltage"};
         if (name == "energy_absorption") return {"electrical.energyAbsorption"};
+        if (name == "energy_absorption_2ms") return {"electrical.energyAbsorption2ms"};
         if (name == "capacitance") return {"electrical.capacitance"};
         if (name == "peak_surge_current_basis")
             return {"electrical.peakSurgeCurrent", "electrical.surgeWaveform"};
@@ -612,7 +613,9 @@ inline std::vector<Rating> critical_ratings(const std::string& cat, bool bridge_
     if (cat == "varistor")
         return {{"max_continuous_dc_voltage", Mode::HigherBetter, 1.0, 1.0, true},
                 {"max_continuous_ac_voltage", Mode::HigherBetter, 1.0, 1.0, true},
-                {"energy_absorption", Mode::HigherBetter, 1.0, 1.0, true}};
+                {"energy_absorption", Mode::HigherBetter, 1.0, 1.0, true},
+                // The same rating at a 2 ms pulse (ABT #4024); energy_axis_for picks the row.
+                {"energy_absorption_2ms", Mode::HigherBetter, 1.0, 1.0, true}};
     return {};
 }
 
@@ -671,7 +674,8 @@ inline bool is_primary_rating(const std::string& cat, const std::string& key) {
         {"chipBead", {"impedance_100mhz", "impedance_peak", "rated_current"}},
         {"connector", {"rated_current_A", "rated_voltage_V"}},
         {"varistor", {"clamping_voltage", "peak_surge_current", "max_continuous_dc_voltage",
-                      "max_continuous_ac_voltage", "energy_absorption"}},
+                      "max_continuous_ac_voltage", "energy_absorption",
+                      "energy_absorption_2ms"}},
         {"resistor", {"power_rating"}}};
     const auto it = k.find(cat);
     return it != k.end() && it->second.count(key);
@@ -844,6 +848,25 @@ inline bool diode_cj_missing_caps(const std::string& original_technology,
 inline bool varistor_energy_applies(const std::string& original_technology) {
     return original_technology == "metalOxide";
 }
+// Which of a varistor's two energy rows a pair is compared on (ABT #4024). RAS states a single
+// pulse's energy at 10/1000 us (energyAbsorption) and at 2 ms (energyAbsorption2ms), two different
+// ratings that are never compared with each other. 614 records state only the 2 ms one.
+//  * a pulse both records state: its own row, by the hard-rating rule (both rows when both
+//    records state both, so the worse one decides);
+//  * no common pulse, each record stating one: PulsesDiffer, one UNVERIFIED row (the key is the
+//    original's pulse) with a note quoting both;
+//  * one record stating nothing: the one-sided rule on the pulse the other states (10/1000 us
+//    when it states both);
+//  * neither stating any: the 10/1000 us row, unstated on both sides, as before.
+enum class EnergyAxis { Skip, Compare, PulsesDiffer };
+inline EnergyAxis varistor_energy_axis(bool is_2ms, bool o10, bool s10, bool o2, bool s2) {
+    if ((o10 && s10) || (o2 && s2))
+        return (is_2ms ? (o2 && s2) : (o10 && s10)) ? EnergyAxis::Compare : EnergyAxis::Skip;
+    // No common pulse: at most one figure is stated on each side when both sides state one.
+    if ((o10 || o2) && (s10 || s2)) return is_2ms == o2 ? EnergyAxis::PulsesDiffer : EnergyAxis::Skip;
+    const bool only_2ms = (o2 || s2) && !(o10 || s10);
+    return is_2ms == only_2ms ? EnergyAxis::Compare : EnergyAxis::Skip;
+}
 inline std::string primary_rating_label(const std::string& key) {
     static const std::map<std::string, std::string> k = {
         {"vds", "drain-source voltage rating (Vds)"},
@@ -862,6 +885,7 @@ inline std::string primary_rating_label(const std::string& key) {
         {"max_continuous_dc_voltage", "maximum continuous DC voltage"},
         {"max_continuous_ac_voltage", "maximum continuous AC voltage"},
         {"energy_absorption", "energy rating (10/1000 us)"},
+        {"energy_absorption_2ms", "energy rating (2 ms)"},
         {"power_rating", "power rating"}};
     const auto it = k.find(key);
     return it != k.end() ? it->second : param_label(key);
@@ -1059,6 +1083,28 @@ inline bool zener_band_same_by_rounding(const json& original, const json& cand) 
     if (!(nominal > 0.0)) return false;
     const double tol = kZenerRoundingFracOfNominal * nominal;
     return std::fabs(*slo - *olo) <= tol && std::fabs(*shi - *ohi) <= tol;
+}
+
+// TVS peak pulse current rounding (ABT #4048). 5.0SMDJ7.5A prints 387.7 A and 5.0SMDJ7.5AS
+// 387.6 A, both 5000 W and 12.9 V at 10/1000 us (5000 / 12.9 = 387.6): a 0.03 % print
+// difference was graded a WARN and a downgrade. The zener rounding rule's 0.5 % (above), only
+// where the records show the two ratings to be one: the same stated pulse power and clamping
+// voltage, and one stated waveform on all three figures of both records. Anything else, or a
+// larger difference, keeps the existing grading.
+inline constexpr double kTvsIppRoundingFrac = 0.005;
+inline bool tvs_ipp_same_by_rounding(const json& original, const json& cand) {
+    const std::string wf = str(original, "peak_pulse_current_waveform");
+    if (wf.empty()) return false;
+    for (const json* p : {&original, &cand})
+        for (const char* k : {"peak_pulse_current_waveform", "peak_pulse_power_waveform",
+                              "clamping_waveform"})
+            if (str(*p, k) != wf) return false;
+    for (const char* k : {"peak_pulse_power", "clamping_voltage"}) {
+        const auto o = num(original, k), s = num(cand, k);
+        if (!o || !s || !same_stated_value(*o, *s)) return false;
+    }
+    const auto o = num(original, "peak_pulse_current"), s = num(cand, "peak_pulse_current");
+    return o && s && std::fabs(*s - *o) <= kTvsIppRoundingFrac * *o;
 }
 
 // The footprint term is a LADDER whose rungs must be monotone in how much board
@@ -1815,6 +1861,38 @@ inline std::string ambient_id_text(const std::map<double, double>& pts) {
     return t + " ambient";
 }
 
+// A MOSFET record's time-limited ambient drain current (v34, ABT #4046: id_transient_a / _ta /
+// _s), or "" when it states none. A record holding only part of it is a caller error and throws.
+inline std::string transient_id_text(const json& p) {
+    const auto a = num(p, "id_transient_a"), ta = num(p, "id_transient_ta"),
+               t = num(p, "id_transient_s");
+    if (!a && !ta && !t) return "";
+    if (!a || !ta || !t)
+        throw std::invalid_argument("cross_reference: '" + str(p, "mpn") +
+                                    "' id_transient_a/_ta/_s must be stated together");
+    char b[120];
+    std::snprintf(b, sizeof b, "%.3g A at %g degC ambient for at most %g s", *a, *ta, *t);
+    return b;
+}
+// The same for a power dissipation stated only at an ambient temperature (pd_ambient_w / _ta, and
+// pd_ambient_limit_s when it is time-limited).
+inline std::string ambient_pd_text(const json& p) {
+    const auto w = num(p, "pd_ambient_w"), ta = num(p, "pd_ambient_ta"),
+               t = num(p, "pd_ambient_limit_s");
+    if (!w && !ta && !t) return "";
+    if (!w || !ta)
+        throw std::invalid_argument("cross_reference: '" + str(p, "mpn") +
+                                    "' pd_ambient_w/_ta must be stated together");
+    char b[120];
+    std::snprintf(b, sizeof b, "%g W at %g degC ambient", *w, *ta);
+    std::string s = b;
+    if (t) {
+        std::snprintf(b, sizeof b, " for at most %g s", *t);
+        s += b;
+    }
+    return s;
+}
+
 // ── A FAIL that is not a rejection names both values (ABT #3733) ─────────────
 // The PARAM_SPECS loop demotes and penalises a non-hard FAIL; a bare 'fail' row with no note
 // left the engineer guessing what failed and by how much (Qarlos r48: TE 345-024-521-678, 3 A
@@ -1866,6 +1944,7 @@ inline std::string param_unit(const std::string& key) {
         {"data_rate", "bit/s"},     {"slew_rate", "V/s"},        {"capacitance", "F"},
         {"inductance", "H"},        {"power_rating", "W"},       {"power_dissipation", "W"},
         {"peak_pulse_power", "W"},  {"energy_absorption", "J"},  {"eoff", "J"},
+        {"energy_absorption_2ms", "J"},
         {"tcr", "ppm/K"},           {"offset_drift", "V/K"},     {"rth_jc", "K/W"},
         {"tj_max", "degC"},         {"propagation_delay", "s"},  {"short_circuit_time", "s"},
         {"cmrr_db", "dB"},          {"snr_db", "dB"},            {"sfdr_db", "dB"},
@@ -2071,6 +2150,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             {"max_continuous_dc_voltage", {"maximum continuous DC voltage", "V"}},
             {"max_continuous_ac_voltage", {"maximum continuous AC voltage", "V"}},
             {"energy_absorption", {"energy rating", "J"}},
+            {"energy_absorption_2ms", {"energy rating (2 ms)", "J"}},
             {"saturation_current", {"saturation current", "A"}},
             {"rated_current", {"rated current", "A"}},
             {"rated_current_A", {"rated current", "A"}},
@@ -2132,6 +2212,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // "upgrade" would be a claim about a comparison that never happened.
     bool direction_blind = false;
     std::vector<std::string> blind_axes;
+    // A varistor pair whose energy ratings are stated at different pulses (ABT #4024): neither
+    // better nor worse is known, so a reassuring direction reads 'unknown', as for direction_blind.
+    bool energy_pulse_blind = false;
     // Isat on both sides but at criteria that cannot be brought together (ABT #2042): the
     // same blindness, with its own note (written where it is detected).
     bool isat_basis_blind = false;
@@ -4219,7 +4302,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             else
                 std::snprintf(buf, sizeof buf,
                               "the original's forward voltage is %g V at %g A; the substitute's "
-                              "record states %g V at no forward current — not directly "
+                              "record states %g V with no test current stated — not directly "
                               "comparable, Vf rises with current; confirm its Vf at the "
                               "original's current from the datasheet",
                               *ov, *oi, *sv);
@@ -7506,6 +7589,23 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                 notes.push_back(std::string(b) +
                                 " — a rating with the case held at a temperature is far above one "
                                 "in free air or on a board; confirm both from the datasheets");
+            } else if (const std::string amb = cat == "mosfet" && v == UNVERIFIED &&
+                                                       o_p.has_value() != s_p.has_value()
+                                                   ? ambient_pd_text(o_p ? cand : original)
+                                                   : std::string();
+                       !amb.empty()) {
+                // powerDissipation is case-referred and ambientRatings is not (SAS mosfet.json):
+                // both are named, neither is compared (ABT #4046; BSL214N, 0.5 W at 25 degC
+                // ambient, was said to state none).
+                char b[200];
+                std::snprintf(b, sizeof b,
+                              "power dissipation not compared: the %s states a case-referred %g W, "
+                              "the %s only an ambient-referred rating, ",
+                              o_p ? "original" : "substitute", o_p ? *o_p : *s_p,
+                              o_p ? "substitute" : "original");
+                notes.push_back(b + amb +
+                                " — not the same basis; confirm both at one basis from the "
+                                "datasheets");
             } else if (v == UNVERIFIED && o_p && !s_p) {
                 char b[160];
                 std::snprintf(b, sizeof b,
@@ -8407,6 +8507,11 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                     return;
                 }
             }
+            if (std::string(key) == "peak_pulse_current" &&
+                tvs_ipp_same_by_rounding(original, cand)) {  // ABT #4048
+                params.push_back({{"name", key}, {"verdict", PASS}});
+                return;
+            }
             const ParamSpec spec{key, dir, tol, std::nullopt, false, false, nullptr};
             const ParamOutcome cmp = compare_numeric(spec, o, s);
             const char* v = cmp.verdict;
@@ -9087,9 +9192,35 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         // A varistor's energy rating is a datasheet rating of the disc / block MOVs only
         // (varistor_energy_applies): a multilayer chip varistor publishes none, so for any
         // other original the axis is not compared and nothing is penalised (owner 2026-11-15).
-        if (cat == "varistor" && std::string(r.key) == "energy_absorption" &&
-            !varistor_energy_applies(str(original, "technology")))
-            continue;
+        if (cat == "varistor" && (std::string(r.key) == "energy_absorption" ||
+                                  std::string(r.key) == "energy_absorption_2ms")) {
+            if (!varistor_energy_applies(str(original, "technology"))) continue;
+            const auto o10 = num(original, "energy_absorption"), s10 = num(cand, "energy_absorption"),
+                       o2 = num(original, "energy_absorption_2ms"),
+                       s2 = num(cand, "energy_absorption_2ms");
+            const auto axis = varistor_energy_axis(std::string(r.key) == "energy_absorption_2ms",
+                                                   o10.has_value(), s10.has_value(),
+                                                   o2.has_value(), s2.has_value());
+            if (axis == EnergyAxis::Skip) continue;
+            if (axis == EnergyAxis::PulsesDiffer) {
+                // Capped like a hard rating the substitute does not state: the original's was
+                // not weighed.
+                params.push_back({{"name", r.key}, {"verdict", UNVERIFIED}});
+                hard_rating_unverified = true;
+                energy_pulse_blind = true;
+                char b[400];
+                std::snprintf(b, sizeof b,
+                              "energy rating not compared: the original states %g J for a %s "
+                              "pulse, the substitute %g J for a %s pulse; ratings at different "
+                              "pulses are not the same rating, so this hard rating is UNVERIFIED "
+                              "and the swap cannot be a drop-in; confirm both at one pulse from "
+                              "the datasheets",
+                              o10 ? *o10 : *o2, o10 ? "10/1000 us" : "2 ms", s10 ? *s10 : *s2,
+                              s10 ? "10/1000 us" : "2 ms");
+                notes.push_back(b);
+                continue;
+            }
+        }
         // A zener has no reverse-voltage rating: the diode extractor stores its breakdown
         // NOMINAL (Vz) under vrrm_rated, so a 'vrrm' row on a zener compares the same Vz number
         // a second time, as a rating. Its PASS granted drop_in while the zener_voltage row, the
@@ -9250,13 +9381,16 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                 params.push_back({{"name", r.key}, {"verdict", UNVERIFIED}});
                 demote();
                 current_rating_one_sided = true;
-                auto states = [](const std::map<double, double>& pts) {
+                auto states = [](const std::map<double, double>& pts, const json& rec) {
+                    // A time-limited rating is named with its limit (ABT #4046).
+                    if (const std::string tr = transient_id_text(rec); pts.empty() && !tr.empty())
+                        return "states only a time-limited rating, " + tr;
                     return pts.empty() ? std::string("states no drain current rating")
                                        : "states only ambient-referred ratings, " +
                                              ambient_id_text(pts);
                 };
                 notes.push_back("continuous drain current (Id) not compared: the original " +
-                                states(op) + "; the substitute " + states(sp) +
+                                states(op, original) + "; the substitute " + states(sp, cand) +
                                 (!op.empty() && !sp.empty()
                                      ? " — no ambient temperature is common to both, and "
                                        "ratings at different ambient temperatures are not the "
@@ -9269,6 +9403,15 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         }
         if (!o && !s) {
             both_unstated(r.key);  // owner 2026-11-14
+            // Neither states a continuous Id, but a time-limited one is not "nothing stated"
+            // (ABT #4046): name it. Never compared; no verdict.
+            if (cat == "mosfet" && std::string(r.key) == "id")
+                for (const json* p : {&original, &cand})
+                    if (const std::string tr = transient_id_text(*p); !tr.empty())
+                        notes.push_back(std::string(p == &cand ? "the substitute" : "the original") +
+                                        " states only a time-limited drain current, " + tr +
+                                        ", which is not a continuous rating (Id) and was not "
+                                        "compared");
             continue;
         }
         if (!o && s && is_primary_rating(cat, r.key)) orig_unstated(r.key);
@@ -9316,9 +9459,19 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                     ambient = " (it states only ambient-referred ratings, " +
                               ambient_id_text(pts) +
                               " — not the same basis as a case-rated Id)";
+                // Only time-limited ratings (ABT #4046): BSL802SN's 7.5 A holds for 5 s, and the
+                // curve below quoted it as an ambient rating with no limit.
+                if (const std::string tr = transient_id_text(silent);
+                    ambient.empty() && !tr.empty())
+                    ambient = " (it states only a time-limited ambient rating, " + tr +
+                              " — not a continuous rating)";
                 if (auto it = silent.find("id_ambient_curves");
                     ambient.empty() && it != silent.end() && it->is_array())
                     for (const auto& c : *it) {
+                        // A curve stating a duration is time-limited, not a continuous rating.
+                        if (const auto cd = c.find("conditions");
+                            cd != c.end() && cd->is_object() && cd->contains("duration"))
+                            continue;
                         const auto xs = c.find("x"), ys = c.find("y");
                         if (xs == c.end() || ys == c.end() || !xs->is_array() || !ys->is_array() ||
                             xs->empty() || xs->size() != ys->size() || !(*xs)[0].is_number() ||
@@ -9356,7 +9509,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                 {"vceo", "collector-emitter voltage rating (Vceo)"},
                 {"max_continuous_dc_voltage", "maximum continuous DC voltage"},
                 {"max_continuous_ac_voltage", "maximum continuous AC voltage"},
-                {"energy_absorption", "energy rating"}};
+                {"energy_absorption", "energy rating"},
+                {"energy_absorption_2ms", "single-pulse energy rating (2 ms)"}};
             const auto it = kHard.find(r.key);
             hard_rating_unverified = true;
             notes.push_back(std::string("the original states a ") +
@@ -9384,7 +9538,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                 {"ic", {"continuous collector current rating", "A"}},
                 {"max_continuous_dc_voltage", {"maximum continuous DC voltage", "V"}},
                 {"max_continuous_ac_voltage", {"maximum continuous AC voltage", "V"}},
-                {"energy_absorption", {"energy rating", "J"}}};
+                {"energy_absorption", {"energy rating", "J"}},
+                {"energy_absorption_2ms", {"energy rating (2 ms)", "J"}}};
             const auto it = kWhat.find(r.key);
             const char* what = it != kWhat.end() ? it->second.first : r.key;
             const char* unit = it != kWhat.end() ? it->second.second : "";
@@ -9542,6 +9697,29 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             }
             topology_unverified = true;
         }
+    }
+
+    // Lead counts of the two stated cases (ABT #4050, decided 2026-12-24: a NOTE, no verdict, no
+    // penalty). BZX84C3V6S (SOT363, a dual zener its record does not mark as one) took the
+    // two-lead BZX384C3V6 with nothing said: both records silent on the element count gives no
+    // row. Only for cases diode_case_leads knows, and only while a side's count is unstated.
+    if (cat == "diode") {
+        auto count_stated = [](const json& p) {
+            const std::string dc = str(p, "die_configuration");
+            return num(p, "number_of_elements").has_value() || dc == "dual" || dc == "single";
+        };
+        const bool o_n = count_stated(original), s_n = count_stated(cand);
+        const std::string oc = str(original, "case_code"), sc = str(cand, "case_code");
+        const auto ol = diode_case_leads(oc), sl = diode_case_leads(sc);
+        if (ol && sl && *ol != *sl && !(o_n && s_n))
+            notes.push_back("the cases have different lead counts: the original's " + oc + " has " +
+                            std::to_string(*ol) + ", the substitute's " + sc + " has " +
+                            std::to_string(*sl) + ", and " +
+                            (!o_n && !s_n ? std::string("neither record states")
+                             : !o_n       ? std::string("the original's record does not state")
+                                          : std::string("the substitute's record does not state")) +
+                            " how many diodes the package holds — confirm the diode count and the "
+                            "pinout from the datasheets before this swap");
     }
 
     // ── temperature grade tie-break when the original states none ───────────
@@ -11360,7 +11538,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                                     "TYPICAL Vgs(th) is " + volts(*s_typ) +
                                     " V, already above the original's guaranteed maximum of " +
                                     volts(*o_th) +
-                                    " V, so its maximum is higher still — a downgrade for the "
+                                    " V, so its maximum is above it too — a downgrade for the "
                                     "original's gate drive (a logic-level drive may not enhance "
                                     "it fully); check the drive voltage against the substitute's "
                                     "datasheet");
@@ -11521,6 +11699,19 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             notes.push_back("Rds(on) is specified at a higher Vgs (" +
                             volts(*s_rv) + " V vs " + volts(*o_rv) +
                             " V) — it will be higher at the original's drive level");
+        }
+        // Neither record states the Vgs (ABT #4047: IRF730 -> IPP60R120C7 passed Rds(on) with no
+        // word on its basis). The Qg / Coss rule for the same case: compared as stated, with the
+        // shared note; no row, no demotion, no cap.
+        if (!o_rv && !s_rv) {
+            const auto o_r = num(original, "rds_on"), s_r = num(cand, "rds_on");
+            if (o_r && s_r) {
+                char vals[96];
+                std::snprintf(vals, sizeof vals, "original %.4g ohm, substitute %.4g ohm", *o_r,
+                              *s_r);
+                notes.push_back(compared_as_stated_note("on-resistance", vals, "Vgs", "Rds(on)",
+                                                        "falls with"));
+            }
         }
         // The candidate's Rds(on) with no stated test Vgs, against an original whose is
         // stated: the two numbers may not describe the same drive, so the rds_on verdict
@@ -12589,7 +12780,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // on evidence that never covered the parameter the match turns on. A measured regression
     // stands — blindness elsewhere cannot make a regression we did see disappear — and so does
     // "mixed", which already carries one.
-    out["direction"] = (cand_retracted || ((direction_blind || field_retraction_blind || orig_retracted_blind || isat_basis_blind || surge_blind ||
+    out["direction"] = (cand_retracted || ((direction_blind || energy_pulse_blind || field_retraction_blind || orig_retracted_blind || isat_basis_blind || surge_blind ||
                                             current_basis_blind || !magnetic_unweighed.empty() ||
                                             magnetic_rated_absent || timing_accuracy_unweighed || timing_jitter_unweighed ||
                                             timing_pull_unweighed ||
@@ -12684,7 +12875,7 @@ inline bool known_category(const std::string& c) {
 //              ripple_current; chipBead impedance_100mhz, impedance_peak, rated_current;
 //              connector rated_current_A, rated_voltage_V; varistor clamping_voltage,
 //              peak_surge_current, max_continuous_dc_voltage, max_continuous_ac_voltage,
-//              energy_absorption; resistor power_rating
+//              energy_absorption, energy_absorption_2ms; resistor power_rating
 // analog and timeBase have no primary set and are never reordered.
 inline bool orders_on_primary_rating(const std::string& category, const std::string& name) {
     if (category == "magnetic")
