@@ -9129,6 +9129,29 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         }
     }
 
+    // Lead counts of the two stated cases (ABT #4050, decided 2026-12-24: a NOTE, no verdict, no
+    // penalty). BZX84C3V6S (SOT363, a dual zener its record does not mark as one) took the
+    // two-lead BZX384C3V6 with nothing said: both records silent on the element count gives no
+    // row. Only for cases diode_case_leads knows, and only while a side's count is unstated.
+    if (cat == "diode") {
+        auto count_stated = [](const json& p) {
+            const std::string dc = str(p, "die_configuration");
+            return num(p, "number_of_elements").has_value() || dc == "dual" || dc == "single";
+        };
+        const bool o_n = count_stated(original), s_n = count_stated(cand);
+        const std::string oc = str(original, "case_code"), sc = str(cand, "case_code");
+        const auto ol = diode_case_leads(oc), sl = diode_case_leads(sc);
+        if (ol && sl && *ol != *sl && !(o_n && s_n))
+            notes.push_back("the cases have different lead counts: the original's " + oc + " has " +
+                            std::to_string(*ol) + ", the substitute's " + sc + " has " +
+                            std::to_string(*sl) + ", and " +
+                            (!o_n && !s_n ? std::string("neither record states")
+                             : !o_n       ? std::string("the original's record does not state")
+                                          : std::string("the substitute's record does not state")) +
+                            " how many diodes the package holds — confirm the diode count and the "
+                            "pinout from the datasheets before this swap");
+    }
+
     // ── temperature grade tie-break when the original states none ───────────
     if (cat == "capacitor" && !num(original, "temp_max_C")) {
         if (const auto t = num(cand, "temp_max_C"); t && *t < 125.0)

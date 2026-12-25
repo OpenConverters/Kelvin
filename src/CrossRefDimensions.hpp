@@ -1434,6 +1434,22 @@ inline std::string canonical_diode_case(const std::string& s) {
     return canonical_case_with_body_suffix(kGroups, s, canonical_case_in(kGroups, s));
 }
 
+// The lead count of a diode case, for the ABT #4050 note only; nullopt for a case not listed
+// (never guessed). Keyed by canonical_diode_case. Evidence, 2026-12-25:
+//  * read off the package drawing: SOT-363 6 (Diodes Inc. DS30108 Rev. 17-2 p.4, pad layout),
+//    SOT-563 6 (DS30561 Rev. 8-2 p.4), SOT-353 5 (DS36559 Rev. 10-2 p.3);
+//  * stated by the catalogue's own records (mechanical.pinout / landPattern pads, TAS 179d9a8),
+//    every one of which agrees: SOD-323 2 (812 diode pinouts), SOD-123 2 (569), SOD-523 2 (21),
+//    SOT-23 3 (90 diode pinouts, 849 land patterns), SC-70 / SOT-323 3 (54 pinouts, 243).
+inline std::optional<int> diode_case_leads(const std::string& case_code) {
+    static const std::map<std::string, int> k = {
+        {"SOT363", 6}, {"SOT563", 6}, {"SOT353", 5}, {"SOD323", 2},
+        {"SOD123", 2}, {"SOD523", 2}, {"SOT23", 3},  {"SC70", 3}};
+    const auto it = k.find(canonical_diode_case(case_code));
+    if (it == k.end()) return std::nullopt;
+    return it->second;
+}
+
 // BJT / IGBT package identity (Qarlos 2026-11-15). Both families compared case codes as plain
 // normalised strings, so TIP42C-S 'TO-220' against TIP42CG 'TO-220-3' and BC817-Q 'SOT23'
 // against MMBT100 'SOT-23 (TO-236) 2.90x1.30x1.00, 1.90P' were "a different land pattern"

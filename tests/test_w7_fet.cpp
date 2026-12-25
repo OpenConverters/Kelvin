@@ -378,3 +378,28 @@ TEST_CASE("ABT #4023: a disc varistor's diameter is one land axis, read at its m
     CHECK(has_note(c, "width not stated"));
     CHECK_FALSE(has_note(c, "one case size larger"));
 }
+
+
+// ABT #4050. BZX84C3V6S is a dual zener in a six-lead SOT363 whose record does not say so; the
+// two-lead SOD-323 BZX384C3V6 replaced it with no word on the leads. Old code: no such note.
+TEST_CASE("ABT #4050: diode cases with different lead counts are noted when a diode count is unstated",
+          "[qarlos-4050][crossref][diode]") {
+    CHECK(kelvin::crossref::diode_case_leads("SOT363") == 6);
+    CHECK(kelvin::crossref::diode_case_leads("SOD-323") == 2);
+    CHECK(kelvin::crossref::diode_case_leads("SOT-23 (TO-236AB)") == 3);
+    CHECK(kelvin::crossref::diode_case_leads("SOT-323") == 3);
+    CHECK_FALSE(kelvin::crossref::diode_case_leads("SOT-23-6").has_value());
+    CHECK_FALSE(kelvin::crossref::diode_case_leads("").has_value());
+
+    const json rows = diodes();
+    const json o = diode_spec(rows.at("Diodes Inc.|BZX84C3V6S"));
+    const json s = diode_spec(rows.at("Vishay|BZX384C3V6"));
+    const std::string note = "the original's SOT363 has 6, the substitute's SOD-323 has 2, and "
+                             "neither record states how many diodes the package holds";
+    const json c = rank("diode", o, s);
+    INFO(c.dump(1));
+    CHECK(has_note(c, note));
+    CHECK(verdict_of(c, "number_of_elements") == "");  // a note only, no row
+    // The same case on both sides: nothing to say.
+    CHECK_FALSE(has_note(rank("diode", o, o), "different lead counts"));
+}
