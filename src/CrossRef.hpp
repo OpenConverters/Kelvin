@@ -458,6 +458,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "max_continuous_dc_voltage") return {"electrical.maxContinuousDcVoltage"};
         if (name == "max_continuous_ac_voltage") return {"electrical.maxContinuousAcVoltage"};
         if (name == "energy_absorption") return {"electrical.energyAbsorption"};
+        if (name == "energy_absorption_2ms") return {"electrical.energyAbsorption2ms"};
         if (name == "capacitance") return {"electrical.capacitance"};
         if (name == "peak_surge_current_basis")
             return {"electrical.peakSurgeCurrent", "electrical.surgeWaveform"};
@@ -583,7 +584,9 @@ inline std::vector<Rating> critical_ratings(const std::string& cat, bool bridge_
     if (cat == "varistor")
         return {{"max_continuous_dc_voltage", Mode::HigherBetter, 1.0, 1.0, true},
                 {"max_continuous_ac_voltage", Mode::HigherBetter, 1.0, 1.0, true},
-                {"energy_absorption", Mode::HigherBetter, 1.0, 1.0, true}};
+                {"energy_absorption", Mode::HigherBetter, 1.0, 1.0, true},
+                // The same rating at a 2 ms pulse (ABT #4024); energy_axis_for picks the row.
+                {"energy_absorption_2ms", Mode::HigherBetter, 1.0, 1.0, true}};
     return {};
 }
 
@@ -642,7 +645,8 @@ inline bool is_primary_rating(const std::string& cat, const std::string& key) {
         {"chipBead", {"impedance_100mhz", "impedance_peak", "rated_current"}},
         {"connector", {"rated_current_A", "rated_voltage_V"}},
         {"varistor", {"clamping_voltage", "peak_surge_current", "max_continuous_dc_voltage",
-                      "max_continuous_ac_voltage", "energy_absorption"}},
+                      "max_continuous_ac_voltage", "energy_absorption",
+                      "energy_absorption_2ms"}},
         {"resistor", {"power_rating"}}};
     const auto it = k.find(cat);
     return it != k.end() && it->second.count(key);
@@ -815,6 +819,25 @@ inline bool diode_cj_missing_caps(const std::string& original_technology,
 inline bool varistor_energy_applies(const std::string& original_technology) {
     return original_technology == "metalOxide";
 }
+// Which of a varistor's two energy rows a pair is compared on (ABT #4024). RAS states a single
+// pulse's energy at 10/1000 us (energyAbsorption) and at 2 ms (energyAbsorption2ms), two different
+// ratings that are never compared with each other. 614 records state only the 2 ms one.
+//  * a pulse both records state: its own row, by the hard-rating rule (both rows when both
+//    records state both, so the worse one decides);
+//  * no common pulse, each record stating one: PulsesDiffer, one UNVERIFIED row (the key is the
+//    original's pulse) with a note quoting both;
+//  * one record stating nothing: the one-sided rule on the pulse the other states (10/1000 us
+//    when it states both);
+//  * neither stating any: the 10/1000 us row, unstated on both sides, as before.
+enum class EnergyAxis { Skip, Compare, PulsesDiffer };
+inline EnergyAxis varistor_energy_axis(bool is_2ms, bool o10, bool s10, bool o2, bool s2) {
+    if ((o10 && s10) || (o2 && s2))
+        return (is_2ms ? (o2 && s2) : (o10 && s10)) ? EnergyAxis::Compare : EnergyAxis::Skip;
+    // No common pulse: at most one figure is stated on each side when both sides state one.
+    if ((o10 || o2) && (s10 || s2)) return is_2ms == o2 ? EnergyAxis::PulsesDiffer : EnergyAxis::Skip;
+    const bool only_2ms = (o2 || s2) && !(o10 || s10);
+    return is_2ms == only_2ms ? EnergyAxis::Compare : EnergyAxis::Skip;
+}
 inline std::string primary_rating_label(const std::string& key) {
     static const std::map<std::string, std::string> k = {
         {"vds", "drain-source voltage rating (Vds)"},
@@ -833,6 +856,7 @@ inline std::string primary_rating_label(const std::string& key) {
         {"max_continuous_dc_voltage", "maximum continuous DC voltage"},
         {"max_continuous_ac_voltage", "maximum continuous AC voltage"},
         {"energy_absorption", "energy rating (10/1000 us)"},
+        {"energy_absorption_2ms", "energy rating (2 ms)"},
         {"power_rating", "power rating"}};
     const auto it = k.find(key);
     return it != k.end() ? it->second : param_label(key);
@@ -1859,6 +1883,7 @@ inline std::string param_unit(const std::string& key) {
         {"data_rate", "bit/s"},     {"slew_rate", "V/s"},        {"capacitance", "F"},
         {"inductance", "H"},        {"power_rating", "W"},       {"power_dissipation", "W"},
         {"peak_pulse_power", "W"},  {"energy_absorption", "J"},  {"eoff", "J"},
+        {"energy_absorption_2ms", "J"},
         {"tcr", "ppm/K"},           {"offset_drift", "V/K"},     {"rth_jc", "K/W"},
         {"tj_max", "degC"},         {"propagation_delay", "s"},  {"short_circuit_time", "s"},
         {"cmrr_db", "dB"},          {"snr_db", "dB"},            {"sfdr_db", "dB"},
@@ -2064,6 +2089,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
             {"max_continuous_dc_voltage", {"maximum continuous DC voltage", "V"}},
             {"max_continuous_ac_voltage", {"maximum continuous AC voltage", "V"}},
             {"energy_absorption", {"energy rating", "J"}},
+            {"energy_absorption_2ms", {"energy rating (2 ms)", "J"}},
             {"saturation_current", {"saturation current", "A"}},
             {"rated_current", {"rated current", "A"}},
             {"rated_current_A", {"rated current", "A"}},
@@ -2125,6 +2151,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // "upgrade" would be a claim about a comparison that never happened.
     bool direction_blind = false;
     std::vector<std::string> blind_axes;
+    // A varistor pair whose energy ratings are stated at different pulses (ABT #4024): neither
+    // better nor worse is known, so a reassuring direction reads 'unknown', as for direction_blind.
+    bool energy_pulse_blind = false;
     // Isat on both sides but at criteria that cannot be brought together (ABT #2042): the
     // same blindness, with its own note (written where it is detected).
     bool isat_basis_blind = false;
@@ -8544,9 +8573,35 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         // A varistor's energy rating is a datasheet rating of the disc / block MOVs only
         // (varistor_energy_applies): a multilayer chip varistor publishes none, so for any
         // other original the axis is not compared and nothing is penalised (owner 2026-11-15).
-        if (cat == "varistor" && std::string(r.key) == "energy_absorption" &&
-            !varistor_energy_applies(str(original, "technology")))
-            continue;
+        if (cat == "varistor" && (std::string(r.key) == "energy_absorption" ||
+                                  std::string(r.key) == "energy_absorption_2ms")) {
+            if (!varistor_energy_applies(str(original, "technology"))) continue;
+            const auto o10 = num(original, "energy_absorption"), s10 = num(cand, "energy_absorption"),
+                       o2 = num(original, "energy_absorption_2ms"),
+                       s2 = num(cand, "energy_absorption_2ms");
+            const auto axis = varistor_energy_axis(std::string(r.key) == "energy_absorption_2ms",
+                                                   o10.has_value(), s10.has_value(),
+                                                   o2.has_value(), s2.has_value());
+            if (axis == EnergyAxis::Skip) continue;
+            if (axis == EnergyAxis::PulsesDiffer) {
+                // Capped like a hard rating the substitute does not state: the original's was
+                // not weighed.
+                params.push_back({{"name", r.key}, {"verdict", UNVERIFIED}});
+                hard_rating_unverified = true;
+                energy_pulse_blind = true;
+                char b[400];
+                std::snprintf(b, sizeof b,
+                              "energy rating not compared: the original states %g J for a %s "
+                              "pulse, the substitute %g J for a %s pulse; ratings at different "
+                              "pulses are not the same rating, so this hard rating is UNVERIFIED "
+                              "and the swap cannot be a drop-in; confirm both at one pulse from "
+                              "the datasheets",
+                              o10 ? *o10 : *o2, o10 ? "10/1000 us" : "2 ms", s10 ? *s10 : *s2,
+                              s10 ? "10/1000 us" : "2 ms");
+                notes.push_back(b);
+                continue;
+            }
+        }
         // A zener has no reverse-voltage rating: the diode extractor stores its breakdown
         // NOMINAL (Vz) under vrrm_rated, so a 'vrrm' row on a zener compares the same Vz number
         // a second time, as a rating. Its PASS granted drop_in while the zener_voltage row, the
@@ -8813,7 +8868,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                 {"vceo", "collector-emitter voltage rating (Vceo)"},
                 {"max_continuous_dc_voltage", "maximum continuous DC voltage"},
                 {"max_continuous_ac_voltage", "maximum continuous AC voltage"},
-                {"energy_absorption", "energy rating"}};
+                {"energy_absorption", "energy rating"},
+                {"energy_absorption_2ms", "single-pulse energy rating (2 ms)"}};
             const auto it = kHard.find(r.key);
             hard_rating_unverified = true;
             notes.push_back(std::string("the original states a ") +
@@ -8841,7 +8897,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                 {"ic", {"continuous collector current rating", "A"}},
                 {"max_continuous_dc_voltage", {"maximum continuous DC voltage", "V"}},
                 {"max_continuous_ac_voltage", {"maximum continuous AC voltage", "V"}},
-                {"energy_absorption", {"energy rating", "J"}}};
+                {"energy_absorption", {"energy rating", "J"}},
+                {"energy_absorption_2ms", {"energy rating (2 ms)", "J"}}};
             const auto it = kWhat.find(r.key);
             const char* what = it != kWhat.end() ? it->second.first : r.key;
             const char* unit = it != kWhat.end() ? it->second.second : "";
@@ -11936,7 +11993,7 @@ inline json score_candidate(const std::string& cat, const json& original, const 
     // on evidence that never covered the parameter the match turns on. A measured regression
     // stands — blindness elsewhere cannot make a regression we did see disappear — and so does
     // "mixed", which already carries one.
-    out["direction"] = (cand_retracted || ((direction_blind || field_retraction_blind || orig_retracted_blind || isat_basis_blind || surge_blind ||
+    out["direction"] = (cand_retracted || ((direction_blind || energy_pulse_blind || field_retraction_blind || orig_retracted_blind || isat_basis_blind || surge_blind ||
                                             current_basis_blind || !magnetic_unweighed.empty() ||
                                             magnetic_rated_absent || timing_accuracy_unweighed || timing_jitter_unweighed ||
                                             connector_voltage_unweighed ||
@@ -12024,7 +12081,7 @@ inline bool known_category(const std::string& c) {
 //              ripple_current; chipBead impedance_100mhz, impedance_peak, rated_current;
 //              connector rated_current_A, rated_voltage_V; varistor clamping_voltage,
 //              peak_surge_current, max_continuous_dc_voltage, max_continuous_ac_voltage,
-//              energy_absorption; resistor power_rating
+//              energy_absorption, energy_absorption_2ms; resistor power_rating
 // analog and timeBase have no primary set and are never reordered.
 inline bool orders_on_primary_rating(const std::string& category, const std::string& name) {
     if (category == "magnetic")

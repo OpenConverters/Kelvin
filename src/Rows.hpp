@@ -952,6 +952,9 @@ struct VaristorRow : RowBase {
     double temp_min_c = kNaN(), temp_max_c = kNaN();
     std::string technology;
     bool is_production = false;
+    // v34 (ABT #4024): RAS electrical.energyAbsorption2ms (J, one 2 ms rectangular pulse). A
+    // different pulse from energy_absorption's 10/1000 us: never compared or merged with it.
+    double energy_absorption_2ms = kNaN();
 };
 
 // v33 (owner 2026-12-21, ABT #3649): MAS magneticDatasheetPart.application (schemas/magnetic.json

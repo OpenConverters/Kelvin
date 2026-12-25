@@ -87,6 +87,21 @@ json diode_spec(const json& r) {
     return s;
 }
 
+// web/src/crossref.js XREF varistor spec().
+json varistor_spec(const json& r) {
+    json s = base(r);
+    s["value_si"] = num_at(r, "varistor_voltage");
+    for (const char* k : {"clamping_voltage", "peak_surge_current", "max_continuous_dc_voltage",
+                          "capacitance", "max_continuous_ac_voltage", "energy_absorption",
+                          "energy_absorption_2ms", "clamping_current"})
+        s[k] = num_at(r, k);
+    s["surge_waveform"] = r.value("surge_waveform", "");
+    s["temp_min_C"] = raw(r, "temp_min_c");
+    s["temp_max_C"] = raw(r, "temp_max_c");
+    s["technology"] = r.value("technology", "");
+    return s;
+}
+
 // Rows keyed "manufacturer|mpn": two makers print the same 5.0SMDJ numbers.
 template <class Shard>
 json rows_by_key(const Shard& sh) {
@@ -102,6 +117,9 @@ json rows_by_key(const Shard& sh) {
 }
 [[maybe_unused]] json diodes() {
     return rows_by_key(kelvin::build_diode_shard(fixture("qarlos_w7_fet_diodes.ndjson")));
+}
+[[maybe_unused]] json varistors() {
+    return rows_by_key(kelvin::build_varistor_shard(fixture("qarlos_w7_fet_varistors.ndjson")));
 }
 std::string verdict_of(const json& c, const std::string& name) {
     for (const auto& p : c.at("params"))
@@ -201,3 +219,61 @@ TEST_CASE("ABT #3268: a nominal gate threshold above the original's maximum clai
     CHECK_FALSE(has_note(c, "higher still"));
 }
 
+
+// ABT #4024. RAS states a varistor's single-pulse energy at 10/1000 us or at 2 ms; the 2 ms one was
+// dropped, so two records that state it had "no energy rating". Old code: the row has no
+// energy_absorption_2ms, so every section fails.
+TEST_CASE("ABT #4024: a varistor's 2 ms energy is read, and compared only with a 2 ms energy",
+          "[qarlos-4024][crossref][varistor]") {
+    const json rows = varistors();
+    const json o = varistor_spec(rows.at("Littelfuse|V130LA20CP"));
+    REQUIRE(o.at("energy_absorption").is_null());
+    REQUIRE(o.at("energy_absorption_2ms") == 200.0);
+    {  // 200 J against 200 J, both at 2 ms.
+        const json c = rank("varistor", o, varistor_spec(rows.at("Littelfuse|V130LC20CP")));
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "energy_absorption_2ms") == "pass");
+        CHECK(verdict_of(c, "energy_absorption") == "");
+        CHECK_FALSE(has_note(c, "energy rating"));
+    }
+    {  // 80 J against 200 J, both at 2 ms: the hard rule rejects it.
+        const json c = rank("varistor", o, varistor_spec(rows.at("Littelfuse|V130LA10CP")));
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "energy_absorption_2ms") == "fail");
+        CHECK(c.at("grade") == "no_substitute");
+    }
+    {  // 70 J at 10/1000 us: another pulse, so not compared, either way round.
+        const json ap = varistor_spec(rows.at("Littelfuse|V130LA20AP"));
+        REQUIRE(ap.at("energy_absorption") == 70.0);
+        const json c = rank("varistor", o, ap);
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "energy_absorption_2ms") == "unverified");
+        CHECK(verdict_of(c, "energy_absorption") == "");
+        CHECK(has_note(c, "the original states 200 J for a 2 ms pulse, the substitute 70 J for a "
+                          "10/1000 us pulse"));
+        CHECK_FALSE(has_note(c, "states none"));
+        CHECK(c.at("grade") != "drop_in");
+        const json d = rank("varistor", ap, o);
+        INFO(d.dump(1));
+        CHECK(verdict_of(d, "energy_absorption") == "unverified");
+        CHECK(verdict_of(d, "energy_absorption_2ms") == "");
+        CHECK(has_note(d, "the original states 70 J for a 10/1000 us pulse, the substitute 200 J "
+                          "for a 2 ms pulse"));
+    }
+    {  // V130SM10 states both (48 J, 34 J at 2 ms): compared on the pulse the original states.
+        const json c = rank("varistor", o, varistor_spec(rows.at("Littelfuse|V130SM10")));
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "energy_absorption_2ms") == "fail");
+        CHECK(verdict_of(c, "energy_absorption") == "");
+    }
+    {  // A substitute that states no energy at all: the one-sided rule, naming the pulse.
+        const json none = varistor_spec(rows.at("Bourns|CV130K20BL1"));
+        REQUIRE(none.at("energy_absorption").is_null());
+        REQUIRE(none.at("energy_absorption_2ms").is_null());
+        const json c = rank("varistor", o, none);
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "energy_absorption_2ms") == "unverified");
+        CHECK(has_note(c, "the original states a single-pulse energy rating (2 ms); the substitute's record "
+                          "states none"));
+    }
+}

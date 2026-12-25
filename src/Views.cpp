@@ -2680,6 +2680,8 @@ std::optional<VaristorRow> extract_varistor(const json& env) {
     if (auto vac = get_num(*elec, "maxContinuousAcVoltage"); pos(vac))  // v24
         r.max_continuous_ac_voltage = *vac;
     if (auto e = get_num(*elec, "energyAbsorption"); pos(e)) r.energy_absorption = *e;  // v24
+    if (auto e = get_num(*elec, "energyAbsorption2ms"); pos(e))  // v34 (ABT #4024)
+        r.energy_absorption_2ms = *e;
     // v25 (Qarlos r32/r33): the conditions the surge and clamping ratings are stated at, and
     // the operating range. Unstated stays "" / NaN.
     r.surge_waveform = get_str(*elec, "surgeWaveform").value_or("");

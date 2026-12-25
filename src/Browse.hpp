@@ -296,6 +296,7 @@ inline const FieldTable<VaristorRow>& fields<VaristorRow>() {
          {"capacitance", &VaristorRow::capacitance},
          {"max_continuous_ac_voltage", &VaristorRow::max_continuous_ac_voltage},
          {"energy_absorption", &VaristorRow::energy_absorption},
+         {"energy_absorption_2ms", &VaristorRow::energy_absorption_2ms},  // v34
          {"clamping_current", &VaristorRow::clamping_current},
          {"temp_min_c", &VaristorRow::temp_min_c},
          {"temp_max_c", &VaristorRow::temp_max_c},

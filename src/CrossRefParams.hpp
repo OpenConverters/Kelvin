@@ -1668,6 +1668,7 @@ inline std::string param_label(const std::string& key) {
         {"max_continuous_dc_voltage", "maximum continuous DC voltage"},
         {"max_continuous_ac_voltage", "maximum continuous AC voltage"},
         {"energy_absorption", "energy rating"},
+        {"energy_absorption_2ms", "energy rating (2 ms)"},  // v34 (ABT #4024)
         {"on_resistance", "on-resistance"},
         {"gain_min", "minimum gain"},
         {"gain_max", "maximum gain"},

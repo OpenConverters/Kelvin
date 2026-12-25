@@ -732,6 +732,7 @@ void row_io(Ar& ar, VaristorRow& r) {
     ar.dbl(r.temp_min_c);                 // v25
     ar.dbl(r.temp_max_c);                 // v25
     ar.boolean(r.is_production);
+    ar.dbl(r.energy_absorption_2ms);      // v34 (ABT #4024)
 }
 
 template <class Ar>

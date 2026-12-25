@@ -392,6 +392,7 @@
       {"key":"clamping_current","row":"clamping_current","kind":"positive"},
       {"key":"clamping_voltage","row":"clamping_voltage","kind":"positive"},
       {"key":"energy_absorption","row":"energy_absorption","kind":"positive"},
+      {"key":"energy_absorption_2ms","row":"energy_absorption_2ms","kind":"positive"},
       {"key":"height_m","row":"heightM","kind":"positive"},
       {"key":"is_production","row":"is_production","kind":"verbatim"},
       {"key":"lead_pitch_m","row":"leadPitchM","kind":"positive"},

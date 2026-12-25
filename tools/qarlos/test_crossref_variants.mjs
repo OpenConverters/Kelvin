@@ -334,6 +334,11 @@ for (const [family, orig, category, checkPool, checkSpec] of famCases) {
 // Varistor energy is a hard key for a metal-oxide original only (varistor_energy_applies).
 assert.ok(famFor('varistor', { technology: 'metalOxide' }).hardKeys.includes('energy_absorption'))
 assert.ok(!famFor('varistor', { technology: 'multiLayer' }).hardKeys.includes('energy_absorption'))
+// ABT #4024: an original that states only its 2 ms energy is held to that key.
+assert.deepEqual(famFor('varistor', { technology: 'metalOxide', energy_absorption_2ms: 200 }).hardKeys.slice(2),
+  ['energy_absorption_2ms'])
+assert.deepEqual(famFor('varistor', { technology: 'metalOxide', energy_absorption: 48,
+  energy_absorption_2ms: 34 }).hardKeys.slice(2), ['energy_absorption'])
 assert.deepEqual(famFor('varistor', { technology: 'multiLayer' }).spec({ mpn: 'X' }).energy_absorption, null)
 // An analog record with no device type: the identity the ranker turns on is unknown, so
 // the original is not verified (subtype null, never '').
