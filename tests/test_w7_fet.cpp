@@ -277,3 +277,77 @@ TEST_CASE("ABT #4024: a varistor's 2 ms energy is read, and compared only with a
                           "states none"));
     }
 }
+
+
+// ABT #4046. electrical.ambientRatings holds two things the notes got wrong: a time-limited drain
+// current was quoted with no time limit, and a power dissipation stated only there was "none".
+// Old code: the row has none of the id_transient_* / pd_ambient_* fields, so .at() throws; its
+// notes said "3.6 W; the substitute's record states none".
+TEST_CASE("ABT #4046: a MOSFET's time-limited Id and ambient-only Pd are named with their conditions",
+          "[qarlos-4046][crossref][mosfet]") {
+    const json rows = mosfets();
+    const json &bsl802 = rows.at("Infineon|BSL802SN"), &bsl214 = rows.at("Infineon|BSL214N"),
+               &si3464 = rows.at("Vishay|Si3464DV");
+    // BSL802SN: 7.5 A at 25 degC and 6 A at 70 degC, 2 W at 25 degC, all for t < 5 s.
+    CHECK(bsl802.at("id_continuous").is_null());
+    CHECK(bsl802.at("id_ambient_ta").is_null());
+    CHECK(bsl802.at("id_transient_a") == 7.5);
+    CHECK(bsl802.at("id_transient_ta") == 25.0);
+    CHECK(bsl802.at("id_transient_s") == 5.0);
+    CHECK(bsl802.at("pd_ambient_w") == 2.0);
+    CHECK(bsl802.at("pd_ambient_limit_s") == 5.0);
+    // BSL214N: 1.5 A and 0.5 W at 25 degC ambient, no time limit.
+    CHECK(bsl214.at("id_transient_a").is_null());
+    CHECK(bsl214.at("id_ambient_a") == json::array({1.5, 1.2}));
+    CHECK(bsl214.at("pd_ambient_w") == 0.5);
+    CHECK(bsl214.at("pd_ambient_ta") == 25.0);
+    CHECK(bsl214.at("pd_ambient_limit_s").is_null());
+    // Si3464DV: case-referred ratings, so neither is read.
+    CHECK(si3464.at("power_dissipation") == 3.6);
+    CHECK(si3464.at("pd_ambient_w").is_null());
+    CHECK(si3464.at("id_transient_a").is_null());
+
+    auto spec = [](const json& r) {
+        json s = mosfet_spec(r);
+        s["power_dissipation"] = num_at(r, "power_dissipation");
+        for (const char* k : {"id_ambient_ta", "id_ambient_a", "id_transient_ta", "id_transient_a",
+                              "id_transient_s", "pd_ambient_ta", "pd_ambient_w",
+                              "pd_ambient_limit_s"})
+            s[k] = raw(r, k);
+        return s;
+    };
+    {
+        const json c = rank("mosfet", spec(si3464), spec(bsl802));
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "id") == "unverified");
+        CHECK(has_note(c, "it states only a time-limited ambient rating, 7.5 A at 25 degC ambient "
+                          "for at most 5 s"));
+        CHECK(verdict_of(c, "power_dissipation") == "unverified");
+        CHECK(has_note(c, "the original states a case-referred 3.6 W, the substitute only an "
+                          "ambient-referred rating, 2 W at 25 degC ambient for at most 5 s"));
+        CHECK_FALSE(has_note(c, "power dissipation rating is 3.6 W; the substitute's record "
+                                "states none"));
+    }
+    {
+        const json c = rank("mosfet", spec(si3464), spec(bsl214));
+        INFO(c.dump(1));
+        CHECK(has_note(c, "the substitute only an ambient-referred rating, 0.5 W at 25 degC "
+                          "ambient —"));
+    }
+    {  // Neither states a case-referred Id; one states an ambient one, one a time-limited one.
+        const json c = rank("mosfet", spec(bsl802), spec(bsl214));
+        INFO(c.dump(1));
+        CHECK(verdict_of(c, "id") == "unverified");
+        CHECK(has_note(c, "the original states only a time-limited rating, 7.5 A at 25 degC "
+                          "ambient for at most 5 s; the substitute states only ambient-referred "
+                          "ratings, 1.5 A at 25 degC"));
+    }
+    {  // In-test probe: a curve that states a duration is not quoted as an ambient rating.
+        json s = mosfet_spec(bsl802);
+        s["id_ambient_curves"] =
+            json::array({{{"x", {25.0, 70.0}}, {"y", {7.5, 6.0}}, {"conditions", {{"duration", 5.0}}}}});
+        const json c = rank("mosfet", mosfet_spec(si3464), s);
+        INFO(c.dump(1));
+        CHECK_FALSE(has_note(c, "7.5 A at 25 degC ambient"));
+    }
+}

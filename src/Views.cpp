@@ -950,6 +950,50 @@ std::vector<std::string> read_orderable_codes(const json& mi, const std::string&
     return out;
 }
 
+namespace {
+// One point of electrical.ambientRatings (ABT #4046): its time limit (none = continuous), its
+// ambient temperature, the rating's magnitude and the |Vgs| it is stated at.
+struct LimitedPoint {
+    std::optional<double> limit_s;
+    double ta, value;
+    std::optional<double> vgs;
+};
+// The length of a transient ambientRatings entry; the schema requires it there.
+double transient_duration(const json& rating, const std::string& mpn) {
+    const auto d = get_num(rating, "duration");
+    if (!pos(d))
+        throw std::runtime_error(mpn + ": a transient ambientRatings entry states no duration");
+    return *d;
+}
+// The one figure a note quotes: the longest duration, then the ambient temperature nearest 25
+// degC (the hotter on a tie), then the full gate drive, then the smallest value (the record's
+// guaranteed figure over its mountings), as id_ambient_a reduces its points.
+std::optional<LimitedPoint> headline_point(const std::vector<LimitedPoint>& pts) {
+    std::optional<LimitedPoint> best;
+    for (const auto& p : pts) {
+        if (!best) {
+            best = p;
+            continue;
+        }
+        if (p.limit_s != best->limit_s) {
+            if (p.limit_s > best->limit_s) best = p;
+            continue;
+        }
+        const double dp = std::fabs(p.ta - 25.0), db = std::fabs(best->ta - 25.0);
+        if (p.ta != best->ta) {
+            if (dp < db || (dp == db && p.ta > best->ta)) best = p;
+            continue;
+        }
+        if (p.vgs && best->vgs && *p.vgs != *best->vgs) {
+            if (*p.vgs > *best->vgs) best = p;
+            continue;
+        }
+        if (p.value < best->value) best = p;
+    }
+    return best;
+}
+}  // namespace
+
 std::optional<MosfetRow> extract_mosfet(const json& env) {
     const json* semi = obj_get(env, "semiconductor");
     if (!semi) return std::nullopt;
@@ -1020,6 +1064,7 @@ std::optional<MosfetRow> extract_mosfet(const json& env) {
         std::optional<double> vgs;
     };
     std::vector<AmbientIdPoint> amb_pts;
+    std::vector<LimitedPoint> transient_id;  // the t <= 10 s ones (v34, ABT #4046)
     bool states_ambient_id = false;
     if (!elec->contains("continuousDrainCurrent")) {
         if (const json* ars = obj_get(*elec, "ambientRatings"); ars && ars->is_array()) {
@@ -1036,11 +1081,14 @@ std::optional<MosfetRow> extract_mosfet(const json& env) {
                         throw std::runtime_error(*mpn + ": an ambientRatings point states a "
                                                  "drain current at no ambient temperature");
                     states_ambient_id = true;
-                    if (transient) continue;  // a t <= 10 s rating is not a continuous one
                     const auto mag = rating_magnitude(i, p_channel);
                     if (!pos(mag)) continue;  // a non-positive / wrong-signed figure: no rating
                     std::optional<double> vg;
                     if (auto v = get_num(p, "gateSourceVoltage")) vg = std::fabs(*v);
+                    if (transient) {  // a t <= 10 s rating is not a continuous one
+                        transient_id.push_back({transient_duration(a, *mpn), *t, *mag, vg});
+                        continue;
+                    }
                     amb_pts.push_back({*t, *mag, vg});
                 }
             }
@@ -1133,6 +1181,12 @@ std::optional<MosfetRow> extract_mosfet(const json& env) {
         r.id_ambient_ta.push_back(ta);
         r.id_ambient_a.push_back(a);
     }
+    if (id_amb.empty())  // v34 (ABT #4046): only time-limited drain-current ratings
+        if (const auto p = headline_point(transient_id)) {
+            r.id_transient_ta = p->ta;
+            r.id_transient_a = p->value;
+            r.id_transient_s = *p->limit_s;
+        }
     r.rds_on = *rds;
     if (pos(qg)) r.qg_total = *qg;
     if (pos(coss_o)) r.coss = *coss_o;
@@ -1165,6 +1219,35 @@ std::optional<MosfetRow> extract_mosfet(const json& env) {
     // Continuous dissipation rating (v27, ABT #2845), as for the diode / BJT. Absent stays NaN;
     // a 0 or negative is unreadable.
     if (auto v = get_num(*elec, "powerDissipation"); pos(v)) r.power_dissipation = *v;
+    // v34 (ABT #4046): a record that states its P_D only at an ambient temperature. A continuous
+    // figure is read before a time-limited one.
+    if (!elec->contains("powerDissipation"))
+        if (const json* ars = obj_get(*elec, "ambientRatings"); ars && ars->is_array()) {
+            std::vector<LimitedPoint> steady, limited;
+            for (const auto& a : *ars) {
+                const json* pts = obj_get(a, "points");
+                if (!pts || !pts->is_array()) continue;
+                const auto tb = get_str(a, "timeBase");
+                const bool transient = tb && *tb == "transient";
+                for (const auto& p : *pts) {
+                    const auto pd = get_num(p, "powerDissipation");
+                    if (!pos(pd)) continue;
+                    const auto t = get_num(p, "ambientTemperature");
+                    if (!t)
+                        throw std::runtime_error(*mpn + ": an ambientRatings point states a power "
+                                                 "dissipation at no ambient temperature");
+                    if (transient)
+                        limited.push_back({transient_duration(a, *mpn), *t, *pd, std::nullopt});
+                    else
+                        steady.push_back({std::nullopt, *t, *pd, std::nullopt});
+                }
+            }
+            if (const auto p = headline_point(steady.empty() ? limited : steady)) {
+                r.pd_ambient_ta = p->ta;
+                r.pd_ambient_w = p->value;
+                if (p->limit_s) r.pd_ambient_limit_s = *p->limit_s;
+            }
+        }
     // Measured curves (owner rule 2026-11-14), as stated; compared by CrossRefCurveChecks.hpp.
     // A slot may state a family instead (v29, owner 2026-12-07): read_named_slot.
     {

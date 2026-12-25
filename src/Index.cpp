@@ -562,6 +562,12 @@ void row_io(Ar& ar, MosfetRow& r) {
     ar.boolean(r.datasheet_usable);
     ar.dblvec(r.id_ambient_ta);  // v29 (Alf 2026-12-09: ambient-referred Id of a T_A-only record)
     ar.dblvec(r.id_ambient_a);   // v29
+    ar.dbl(r.id_transient_ta);     // v34 (ABT #4046: time-limited Id, ambient-only Pd)
+    ar.dbl(r.id_transient_a);      // v34
+    ar.dbl(r.id_transient_s);      // v34
+    ar.dbl(r.pd_ambient_ta);       // v34
+    ar.dbl(r.pd_ambient_w);        // v34
+    ar.dbl(r.pd_ambient_limit_s);  // v34
 }
 
 template <class Ar>

@@ -1832,6 +1832,38 @@ inline std::string ambient_id_text(const std::map<double, double>& pts) {
     return t + " ambient";
 }
 
+// A MOSFET record's time-limited ambient drain current (v34, ABT #4046: id_transient_a / _ta /
+// _s), or "" when it states none. A record holding only part of it is a caller error and throws.
+inline std::string transient_id_text(const json& p) {
+    const auto a = num(p, "id_transient_a"), ta = num(p, "id_transient_ta"),
+               t = num(p, "id_transient_s");
+    if (!a && !ta && !t) return "";
+    if (!a || !ta || !t)
+        throw std::invalid_argument("cross_reference: '" + str(p, "mpn") +
+                                    "' id_transient_a/_ta/_s must be stated together");
+    char b[120];
+    std::snprintf(b, sizeof b, "%.3g A at %g degC ambient for at most %g s", *a, *ta, *t);
+    return b;
+}
+// The same for a power dissipation stated only at an ambient temperature (pd_ambient_w / _ta, and
+// pd_ambient_limit_s when it is time-limited).
+inline std::string ambient_pd_text(const json& p) {
+    const auto w = num(p, "pd_ambient_w"), ta = num(p, "pd_ambient_ta"),
+               t = num(p, "pd_ambient_limit_s");
+    if (!w && !ta && !t) return "";
+    if (!w || !ta)
+        throw std::invalid_argument("cross_reference: '" + str(p, "mpn") +
+                                    "' pd_ambient_w/_ta must be stated together");
+    char b[120];
+    std::snprintf(b, sizeof b, "%g W at %g degC ambient", *w, *ta);
+    std::string s = b;
+    if (t) {
+        std::snprintf(b, sizeof b, " for at most %g s", *t);
+        s += b;
+    }
+    return s;
+}
+
 // ── A FAIL that is not a rejection names both values (ABT #3733) ─────────────
 // The PARAM_SPECS loop demotes and penalises a non-hard FAIL; a bare 'fail' row with no note
 // left the engineer guessing what failed and by how much (Qarlos r48: TE 345-024-521-678, 3 A
@@ -7063,6 +7095,23 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                 notes.push_back(std::string(b) +
                                 " — re-verify the junction temperature and the heatsinking at "
                                 "the original's operating point");
+            } else if (const std::string amb = cat == "mosfet" && v == UNVERIFIED &&
+                                                       o_p.has_value() != s_p.has_value()
+                                                   ? ambient_pd_text(o_p ? cand : original)
+                                                   : std::string();
+                       !amb.empty()) {
+                // powerDissipation is case-referred and ambientRatings is not (SAS mosfet.json):
+                // both are named, neither is compared (ABT #4046; BSL214N, 0.5 W at 25 degC
+                // ambient, was said to state none).
+                char b[200];
+                std::snprintf(b, sizeof b,
+                              "power dissipation not compared: the %s states a case-referred %g W, "
+                              "the %s only an ambient-referred rating, ",
+                              o_p ? "original" : "substitute", o_p ? *o_p : *s_p,
+                              o_p ? "substitute" : "original");
+                notes.push_back(b + amb +
+                                " — not the same basis; confirm both at one basis from the "
+                                "datasheets");
             } else if (v == UNVERIFIED && o_p && !s_p) {
                 char b[160];
                 std::snprintf(b, sizeof b,
@@ -8762,13 +8811,16 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                 params.push_back({{"name", r.key}, {"verdict", UNVERIFIED}});
                 demote();
                 current_rating_one_sided = true;
-                auto states = [](const std::map<double, double>& pts) {
+                auto states = [](const std::map<double, double>& pts, const json& rec) {
+                    // A time-limited rating is named with its limit (ABT #4046).
+                    if (const std::string tr = transient_id_text(rec); pts.empty() && !tr.empty())
+                        return "states only a time-limited rating, " + tr;
                     return pts.empty() ? std::string("states no drain current rating")
                                        : "states only ambient-referred ratings, " +
                                              ambient_id_text(pts);
                 };
                 notes.push_back("continuous drain current (Id) not compared: the original " +
-                                states(op) + "; the substitute " + states(sp) +
+                                states(op, original) + "; the substitute " + states(sp, cand) +
                                 (!op.empty() && !sp.empty()
                                      ? " — no ambient temperature is common to both, and "
                                        "ratings at different ambient temperatures are not the "
@@ -8781,6 +8833,15 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         }
         if (!o && !s) {
             both_unstated(r.key);  // owner 2026-11-14
+            // Neither states a continuous Id, but a time-limited one is not "nothing stated"
+            // (ABT #4046): name it. Never compared; no verdict.
+            if (cat == "mosfet" && std::string(r.key) == "id")
+                for (const json* p : {&original, &cand})
+                    if (const std::string tr = transient_id_text(*p); !tr.empty())
+                        notes.push_back(std::string(p == &cand ? "the substitute" : "the original") +
+                                        " states only a time-limited drain current, " + tr +
+                                        ", which is not a continuous rating (Id) and was not "
+                                        "compared");
             continue;
         }
         if (!o && s && is_primary_rating(cat, r.key)) orig_unstated(r.key);
@@ -8828,9 +8889,19 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                     ambient = " (it states only ambient-referred ratings, " +
                               ambient_id_text(pts) +
                               " — not the same basis as a case-rated Id)";
+                // Only time-limited ratings (ABT #4046): BSL802SN's 7.5 A holds for 5 s, and the
+                // curve below quoted it as an ambient rating with no limit.
+                if (const std::string tr = transient_id_text(silent);
+                    ambient.empty() && !tr.empty())
+                    ambient = " (it states only a time-limited ambient rating, " + tr +
+                              " — not a continuous rating)";
                 if (auto it = silent.find("id_ambient_curves");
                     ambient.empty() && it != silent.end() && it->is_array())
                     for (const auto& c : *it) {
+                        // A curve stating a duration is time-limited, not a continuous rating.
+                        if (const auto cd = c.find("conditions");
+                            cd != c.end() && cd->is_object() && cd->contains("duration"))
+                            continue;
                         const auto xs = c.find("x"), ys = c.find("y");
                         if (xs == c.end() || ys == c.end() || !xs->is_array() || !ys->is_array() ||
                             xs->empty() || xs->size() != ys->size() || !(*xs)[0].is_number() ||

@@ -252,7 +252,12 @@ export const XREF = [
       // A T_A-only record's ambient-referred Id points (Alf 2026-12-09), raw arrays or null.
       // Never folded into `id`: the ranker compares them only with another record's ambient
       // ratings at a temperature both state.
-      id_ambient_ta: r.id_ambient_ta ?? null, id_ambient_a: r.id_ambient_a ?? null }),
+      id_ambient_ta: r.id_ambient_ta ?? null, id_ambient_a: r.id_ambient_a ?? null,
+      // v34 (ABT #4046): a record's time-limited Id and its ambient-only Pd, named in the notes
+      // and never compared. Raw: 0 degC is a stated temperature.
+      id_transient_ta: r.id_transient_ta ?? null, id_transient_a: r.id_transient_a ?? null,
+      id_transient_s: r.id_transient_s ?? null, pd_ambient_ta: r.pd_ambient_ta ?? null,
+      pd_ambient_w: r.pd_ambient_w ?? null, pd_ambient_limit_s: r.pd_ambient_limit_s ?? null }),
     params: [
       { key: 'vds', label: 'Vds', row: 'vds_rated', unit: 'V' },
       { key: 'id', label: 'Id', row: 'id_continuous', unit: 'A' },
