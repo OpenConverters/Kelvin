@@ -1570,11 +1570,16 @@ inline const std::map<std::string, std::string>& chip_metric_to_imperial() {
 //     bodies stated across the catalogue run 6.3-6.4 x 3.1-3.2 mm), so 6432 is 2512's body in
 //     0.1 mm units (Qarlos r30 seed 34190066: WR25X3650FTR "2512(6432)" against Panasonic
 //     ERJS1TF3650U, a 2512 stated 6.4 x 3.2 mm, was graded different_case).
+//   3264 -> 1225, 1632 -> 0612, 2550 -> 1020 (ABT #4062, TAS 2bf5301, Walsin): 878 of the 1,708
+//     "1225(3264)" records state 3.2 x 6.3 mm (other makers' 1225: 3.1-3.2 x 6.3-6.5), 878 of the
+//     1,725 "0612(1632)" state 1.6 x 3.2 mm and all 878 "1020(2550)" 2.5 x 5.0 mm, the bodies
+//     other makers state for 0612 and 1020.
 // NOT listed: Walsin's "1218(3248)" (2,904 records): every record stating a 1218-class body gives
 // 3.05-3.2 x 4.6 mm (2,483 records), none 4.8 mm, so 3248 is not verified as 1218's body and the
 // string stays as written. 1218 is not in the IEC table either.
 inline const std::map<std::string, std::string>& chip_vendor_metric_to_imperial() {
-    static const std::map<std::string, std::string> t = {{"6432", "2512"}};
+    static const std::map<std::string, std::string> t = {
+        {"6432", "2512"}, {"3264", "1225"}, {"1632", "0612"}, {"2550", "1020"}};
     return t;
 }
 
@@ -1984,6 +1989,14 @@ inline bool wide_terminal_chip_code(const std::string& code) {
     const std::string n = normalize_case_code(code);
     for (const char* c : kCodes)
         if (n == c) return true;
+    // A dual form ("1225(3264)", ABT #4062) is read by the code canonical_chip_case settles it
+    // to; the guard keeps every other package string off its regexes.
+    if (n.empty() || !std::isdigit(static_cast<unsigned char>(n[0])) ||
+        code.find_first_of("(/") == std::string::npos)
+        return false;
+    const std::string settled = canonical_chip_case(code);
+    for (const char* c : kCodes)
+        if (settled == c) return true;
     return false;
 }
 
