@@ -9454,6 +9454,9 @@ inline json score_candidate(const std::string& cat, const json& original, const 
         // different is ABT #2680's different case.
         std::optional<int> timing_pads_one_sided_o, timing_pads_one_sided_s;
         bool timing_pads_unverified = false;
+        // ABT #4025: the same body by both records' stated length and width, neither case string
+        // naming a body code; the pads are on record for neither (see stated_same_timing_body).
+        bool timing_stated_body_only = false;
         if (!out.contains("footprint") && !pitches_decide) {
             const std::string oc = str(original, "case_code"), sc = str(cand, "case_code");
             const bool magnetic_case = cat == "magnetic" || cat == "chipBead";
@@ -9512,6 +9515,26 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                     contradicted_side = "original";
             }
             const bool same_timing_body = o_body && s_body && *o_body == *s_body;
+            // ABT #4025: two case strings that name no body code ("1.6mm x 1.2mm" against "1.6 x
+            // 1.2 x 0.45 mm") on two records that both STATE a length and width, and the same
+            // ones (either orientation), are one body: SXT11412ED27-25.000M -> 416F250X2CLR read
+            // "1.6 x 1.2 mm against 1.6 x 1.2 mm - different land pattern". Equal stated figures
+            // only, no size band (conservative). It never establishes the pads, so a 'fits' read
+            // off the body becomes UNVERIFIED below. A string naming a standard holder outline
+            // (HC-49) keeps the outline rules.
+            const bool stated_same_timing_body = [&] {
+                if (cat != "timeBase" || same_timing_body || oc.empty() || sc.empty() ||
+                    generic_side || case_ids.first == case_ids.second)
+                    return false;
+                if (!timing_case_body_tokens(oc).empty() || !timing_case_body_tokens(sc).empty() ||
+                    timing_named_outline(oc) || timing_named_outline(sc))
+                    return false;
+                const auto ol = num(original, "length_m"), ow = num(original, "width_m"),
+                           sl = num(cand, "length_m"), sw = num(cand, "width_m");
+                if (!ol || !ow || !sl || !sw) return false;
+                return same_stated_value(std::max(*ol, *ow), std::max(*sl, *sw)) &&
+                       same_stated_value(std::min(*ol, *ow), std::min(*sl, *sw));
+            }();
             // ABT #2677 (owner 2026-11-30): two cans whose case strings are both a pure
             // diameter x length ("35x35" / "Ø35x30") with the SAME diameter, and whose records
             // both state that diameter (the can fold puts it in both land axes), differ only
@@ -9597,7 +9620,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                               : ((!oc.empty() && !sc.empty() &&
                                   ((case_ids.first != case_ids.second &&
                                     (!generic_side || !contradicted_side.empty()) &&
-                                    !same_timing_body && !same_can_diameter) ||
+                                    !same_timing_body && !stated_same_timing_body &&
+                                    !same_can_diameter) ||
                                    pads_differ)) ||
                                  timing_dims_contradict || outline_dims_contradict)) {
                 out["footprint"] = "different_case";
@@ -9677,6 +9701,8 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                 notes.push_back("different package/case (" + shown(oc) + " -> " + shown(sc) + ")" + bodies +
                                 " — different land pattern; a substitute to re-lay-out, not a "
                                 "drop-in (verify pads/pinout)");
+            } else if (stated_same_timing_body) {
+                timing_stated_body_only = true;
             } else if (!magnetic_case && same_timing_body && case_ids.first != case_ids.second) {
                 if (o_pads.has_value() != s_pads.has_value()) {
                     timing_pads_unverified = true;
@@ -10238,6 +10264,18 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                             ", substitute: " + pads_said(timing_pads_one_sided_s) +
                             ") — the same body is made with two pads and with four; footprint fit "
                             "is UNVERIFIED, confirm the pads from the datasheet");
+        }
+        // ABT #4025 (see timing_stated_body_only above): capped like any unverified land.
+        if (timing_stated_body_only && out.value("footprint", "") == "fits") {
+            out["footprint"] = "unknown";
+            for (auto& p : params)
+                if (p.value("name", "") == "footprint") p["verdict"] = UNVERIFIED;
+            demote();
+            penalty += opt.footprint_weight * kUnknownDimPenalty;
+            notes.push_back("both records state the same body size ('" +
+                            str(original, "case_code") + "' / '" + str(cand, "case_code") +
+                            "'), but the pad layout is not established by the case strings; "
+                            "footprint fit is UNVERIFIED, confirm the pads from the datasheets");
         }
         // ── footprint area ratio (owner 2026-11-21, C5) ─────────────────────────
         // A footprint WARN (a different case, a smaller body, one case size larger, a crossed
