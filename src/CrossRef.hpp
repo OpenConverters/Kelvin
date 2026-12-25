@@ -10847,6 +10847,19 @@ inline json score_candidate(const std::string& cat, const json& original, const 
                             volts(*s_rv) + " V vs " + volts(*o_rv) +
                             " V) — it will be higher at the original's drive level");
         }
+        // Neither record states the Vgs (ABT #4047: IRF730 -> IPP60R120C7 passed Rds(on) with no
+        // word on its basis). The Qg / Coss rule for the same case: compared as stated, with the
+        // shared note; no row, no demotion, no cap.
+        if (!o_rv && !s_rv) {
+            const auto o_r = num(original, "rds_on"), s_r = num(cand, "rds_on");
+            if (o_r && s_r) {
+                char vals[96];
+                std::snprintf(vals, sizeof vals, "original %.4g ohm, substitute %.4g ohm", *o_r,
+                              *s_r);
+                notes.push_back(compared_as_stated_note("on-resistance", vals, "Vgs", "Rds(on)",
+                                                        "falls with"));
+            }
+        }
         // The candidate's Rds(on) with no stated test Vgs, against an original whose is
         // stated: the two numbers may not describe the same drive, so the rds_on verdict
         // above is a comparison of unknown basis. Say so instead of letting the "pass"
