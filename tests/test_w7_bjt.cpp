@@ -452,6 +452,8 @@ TEST_CASE("ABT #3739: power ratings on different bases are unverified and both n
             CHECK(verdict_of(d, "power_dissipation") == "unverified");
             CHECK(has_note(d, "not on a common stated basis"));
             CHECK(d.at("direction") == "unknown");
+            // A lower figure is no drop-in; an equal or higher one is not capped for it.
+            CHECK(d.at("grade") == (watts < 1.25 ? "minor_review" : "drop_in"));
         }
     }
 }

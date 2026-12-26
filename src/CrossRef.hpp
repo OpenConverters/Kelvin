@@ -5010,6 +5010,13 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
     const bool bjt_power_basis_unverified =
         cat == "bjt" && num(original, "power_dissipation") && num(cand, "power_dissipation") &&
         (o_power_basis == PowerBasis::Unstated || o_power_basis != s_power_basis);
+    // ... and the substitute's figure is the lower one: whether it carries the power is open, so it
+    // is no drop-in (decided 2026-12-26, ABT #3739: MJD45H11, 1.75 W at no stated basis, came back
+    // drop_in for the 20 W CJD45H11). A higher or equal figure is not capped.
+    const bool bjt_power_basis_lower =
+        bjt_power_basis_unverified &&
+        *num(cand, "power_dissipation") < *num(original, "power_dissipation") &&
+        !same_stated_value(*num(cand, "power_dissipation"), *num(original, "power_dissipation"));
     // The original states a rated endurance and the substitute's record does not: no demotion
     // and no cap, but 'upgrade' / 'equivalent' would claim a life comparison that was never
     // made, so the direction reads 'unknown' (owner 2026-11-30, KEMET PEH536SCG3680M3).
@@ -13834,6 +13841,10 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
     //     (bjt_darlington_unverified)                         primary    note, demoted, cap
     //                                                                    minor_review, direction
     //                                                                    'unknown' (ABT #4146)
+    //   BJT power, no common stated basis, the substitute's
+    //     figure lower (decided 2026-12-26, ABT #3739;
+    //     bjt_power_basis_lower)                              primary    note, cap minor_review,
+    //                                                                    direction 'unknown'
     //   BJT hFE(min) the original states and the substitute
     //     does not (decided 2026-12-25, ABT #4145;
     //     hfe_min_absent)                                     primary    note, cap minor_review,
@@ -14010,6 +14021,7 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                                     // (decision 2026-12-22, ABT #3889).
                                     hfe_basis_unverified ||
                                     hfe_min_absent ||  // ABT #4145
+                                    bjt_power_basis_lower ||  // ABT #3739
                                     bjt_darlington_unverified || tvs_polarity_unverified ||
                                     timebase_prog_order || current_rating_one_sided ||
                                     hard_rating_unverified ||
