@@ -498,7 +498,7 @@ def test_the_unit_file_limits_memory_with_values_the_server_accepts(monkeypatch)
              if "=" in line and not line.startswith("#")]
     settings = {k: v for k, v in pairs if k != "Environment"}
     env = dict(v.split("=", 1) for k, v in pairs if k == "Environment")
-    assert settings["MemoryMax"] == "3G" and settings["MemorySwapMax"] == "0"
+    assert settings["MemoryMax"] == "4G" and settings["MemorySwapMax"] == "0"
     for name in ("KELVIN_ENGINE_MAX_FAMILIES", "KELVIN_XREF_MAX_FAMILIES",
                  "KELVIN_XREF_IDLE_SECONDS"):
         monkeypatch.setenv(name, env[name])

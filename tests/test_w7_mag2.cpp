@@ -480,3 +480,63 @@ TEST_CASE("ABT #4136: 2016/0806 is one chip size, a bare 2016 is not read",
     CHECK_FALSE(magnetic_case_codes_differ("2016/0806", "0806 (2016 Metric)"));
     CHECK(magnetic_case_codes_differ("2016/0806", "0603 (1608 Metric)"));
 }
+
+// ── Alf 2026-12-26: transformers (ABT #4134) and chip beads (ABT #4136) too ──────────────────
+namespace {
+json load_more() {
+    return rows_by_mpn(
+        kelvin::build_magnetic_shard(fixture("w7_mag2_windings_beads.ndjson")));
+}
+}  // namespace
+
+// Before: the count was not read for a transformer and the pair was ranked.
+TEST_CASE("ABT #4134: transformers with different winding counts are rejected",
+          "[w7-mag2][abt4134][crossref][magnetic]") {
+    const json rows = load_more();
+    const json three = magnetic_spec(rows.at("A9786-ALD")), two = magnetic_spec(rows.at("A0152-ALD"));
+    REQUIRE(three.at("number_of_windings") == 3.0);
+    REQUIRE(two.at("number_of_windings") == 2.0);
+    const json c = rank_specs(three, two);
+    INFO(c.dump(1));
+    CHECK(verdict_of(c, "number_of_windings") == "fail");
+    CHECK(c.at("status") == "no_substitute");
+    CHECK(has_note(c, "the substitute is a transformer with 2 windings, the original has 3"));
+
+    const json same = rank_specs(three, three);
+    INFO(same.dump(1));
+    CHECK(verdict_of(same, "number_of_windings") == "pass");
+    CHECK(same.at("status") != "no_substitute");
+}
+
+TEST_CASE("ABT #4134: a transformer's winding count on one side is noted, on neither side silent",
+          "[w7-mag2][abt4134][crossref][magnetic]") {
+    const json rows = load_more();
+    const json three = magnetic_spec(rows.at("A9786-ALD"));
+    json none = three;  // its own copy with the count not stated
+    none["number_of_windings"] = nullptr;
+    const json c = rank_specs(three, none);
+    INFO(c.dump(1));
+    CHECK(verdict_of(c, "number_of_windings") == "unverified");
+    CHECK(has_note(c, "the original is a transformer with 3 windings; the substitute's record "
+                      "states no winding count"));
+    REQUIRE(magnetic_spec(rows.at("750344488")).at("number_of_windings").is_null());
+    const json d = rank_specs(magnetic_spec(rows.at("750344488")), none);
+    INFO(d.dump(1));
+    CHECK(verdict_of(d, "number_of_windings").empty());
+    CHECK_FALSE(has_note(d, "how many windings"));
+}
+
+// BLM03AX102SN1D is an 0201 bead, 0.6 x 0.3 mm, 1 kOhm, 0.2 A. MMZ0603S102HT000 has the same body and ratings; its
+// record's case
+// code reads "01005". Before: different_case on the codes.
+TEST_CASE("ABT #4136: chip beads with both bodies known are graded from the bodies",
+          "[w7-mag2][abt4136][crossref][chip-bead]") {
+    const json rows = load_more();
+    REQUIRE(rows.at("BLM03AX102SN1D").at("caseCode") == "0201");
+    REQUIRE(rows.at("MMZ0603S102HT000").at("caseCode") == "01005");
+    const json c = rank_specs(bead_spec(rows.at("BLM03AX102SN1D")),
+                              bead_spec(rows.at("MMZ0603S102HT000")), "chipBead");
+    INFO(c.dump(1));
+    CHECK(c.at("footprint") == "fits");
+    CHECK_FALSE(has_note(c, "different package/case"));
+}

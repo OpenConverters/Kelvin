@@ -91,7 +91,7 @@ export const XREF = [
       // major_review; one stated by a single record caps the pair below drop_in.
       application: r.application ?? null,
       // v34 (Alf 2026-12-25, ABT #4134): MAS part.numberOfWindings, null when unstated. Common-mode
-      // chokes only: two stated counts that differ are rejected.
+      // chokes and transformers: two stated counts that differ are rejected.
       number_of_windings: nz(r.number_of_windings),
       ...magneticCurves(r) }),
     params: [

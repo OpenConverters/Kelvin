@@ -85,6 +85,10 @@ class Box:
         (dist / "assets/a.css").write_text("a{}")
         (self.t / "box/cache/kelvin/manifest.json").write_text(json.dumps(
             {"families": {}, **({"formatVersion": live_format} if live_format else {})}))
+        # The live shard whose header states the format (bytes 8-11), as deploy-prod.sh reads it.
+        if live_format:
+            (self.t / "box/cache/kelvin/mosfet.kidx").write_bytes(
+                b"KELVIDX\x01" + live_format.to_bytes(4, "little"))
         if vhost is not None:
             self.vhost.write_text(vhost)
             (self.t / "box/etc/nginx/sites-enabled/kelvin").symlink_to(self.vhost)
@@ -133,7 +137,7 @@ def test_good_deploy_leaves_the_tls_vhost_alone():
 
 def test_format_mismatch_is_refused_before_the_copy():
     deploy(False, "v33, the live shards are v31", copied=False, live_format=31)
-    deploy(False, "states no shard format", copied=False, live_format=None)
+    deploy(False, "could not read the live shards", copied=False, live_format=None)
     deploy(False, "WASM build is stale", copied=False, engine_format=32, live_format=32,
            env={"SKIP_WASM_BUILD": "1"})
     deploy(False, "could not read", copied=False, env={"SSH_DOWN": "1"})

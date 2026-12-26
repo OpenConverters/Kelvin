@@ -6961,16 +6961,22 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
         }
     }
 
-    // ── common-mode choke winding count (Alf 2026-12-25, ABT #4134) ───────────
+    // ── winding count (Alf 2026-12-25, transformers 2026-12-26, ABT #4134) ───
     // MAS part.numberOfWindings as the records state it. A two-winding choke has no path for the
     // third conductor of a three-phase one: 744253200 (3) took 744252220 (2) as a drop_in.
     //   both stated and different  -> rejected, reason given;  equal -> PASS
     //   stated on one side only    -> UNVERIFIED + note, no demotion and no cap
-    //   stated on neither          -> a note, no row
-    // Common-mode chokes only, on either ranking model: a transformer's or a coupled inductor's
-    // winding count has no decided rule and is not read here.
-    if ((cat == "magnetic" || cat == "chipBead") &&
-        str(original, "device_type") == "commonModeChoke") {
+    //   stated on neither          -> a common-mode choke gets a note, a transformer nothing
+    // Common-mode chokes (on either ranking model) and transformers: a coupled inductor's winding
+    // count has no decided rule and is not read here.
+    const bool cmc_windings = (cat == "magnetic" || cat == "chipBead") &&
+                              str(original, "device_type") == "commonModeChoke";
+    const bool transformer_windings =
+        cat == "magnetic" && str(original, "device_type") == "transformer";
+    if (cmc_windings || transformer_windings) {
+        const std::string kind = cmc_windings ? "common-mode choke" : "transformer";
+        const std::string same_what =
+            cmc_windings ? "the same number of conductors" : "the same windings";
         const auto on = num(original, "number_of_windings"), sn = num(cand, "number_of_windings");
         auto count = [](double n) {
             char b[32];
@@ -6981,20 +6987,23 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
             const bool same = *on == *sn;
             params.push_back({{"name", "number_of_windings"}, {"verdict", same ? PASS : FAIL}});
             if (!same) {
-                notes.push_back("the substitute is a common-mode choke with " + count(*sn) +
-                                ", the original has " + count(*on) +
-                                " — it does not carry the same number of conductors");
-                return reject("a different number of windings: the choke does not carry the "
-                              "original's conductors");
+                notes.push_back("the substitute is a " + kind + " with " + count(*sn) +
+                                ", the original has " + count(*on) + " — it does not carry " +
+                                same_what);
+                return reject(cmc_windings
+                                  ? "a different number of windings: the choke does not carry the "
+                                    "original's conductors"
+                                  : "a different number of windings: another transformer");
             }
         } else if (on || sn) {
             params.push_back({{"name", "number_of_windings"}, {"verdict", UNVERIFIED}});
             notes.push_back(std::string("the ") + (on ? "original" : "substitute") +
-                            " is a common-mode choke with " + count(on ? *on : *sn) + "; the " +
+                            " is a " + kind + " with " + count(on ? *on : *sn) + "; the " +
                             (on ? "substitute's" : "original's") +
                             " record states no winding count — confirm from the datasheet that "
-                            "both carry the same number of conductors");
-        } else {
+                            "both carry " +
+                            same_what);
+        } else if (cmc_windings) {
             notes.push_back("neither record states how many windings the common-mode choke has — "
                             "confirm from both datasheets that they carry the same number of "
                             "conductors (single-phase or three-phase)");
@@ -11518,8 +11527,8 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
             // Two magnetics whose lands are both drawn are graded from the lands below, however
             // the cases are written (Alf 2026-12-25, ABT #4136): one 2.0 x 1.6 mm Murata body was
             // different_case (major_review) as "0806 (2016 Metric)" and overflows (redesign) with
-            // no code, against a 1.6 x 0.8 mm original. Beads keep the code comparison.
-            const bool magnetic_lands_known = cat == "magnetic" && o_dims && s_dims &&
+            // no code, against a 1.6 x 0.8 mm original. Beads too (Alf 2026-12-26).
+            const bool magnetic_lands_known = magnetic_case && o_dims && s_dims &&
                                               has_land(*o_dims) && has_land(*s_dims);
             if (magnetic_case ? !magnetic_lands_known && magnetic_case_codes_differ(oc, sc)
                               : ((!oc.empty() && !sc.empty() &&
