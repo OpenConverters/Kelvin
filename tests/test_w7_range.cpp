@@ -209,14 +209,21 @@ TEST_CASE("ABT #3652: an oscillator's pull range is extracted and compared",
     }
 }
 
+// The rows of a connector fixture as the server holds them: base shard plus its curve shard.
+json connector_rows(const char* f) {
+    const auto built = kelvin::build_connector_shard(fixture(f));
+    auto sh = kelvin::deserialize_connector_shard(kelvin::serialize_shard(built));
+    kelvin::attach_curve_shard(sh, kelvin::serialize_curve_shard(built));
+    return rows_by_mpn(sh);
+}
+
 // WAGO 2636-1355 (0.75-16 mm2) took Molex 399200305 (10-35 mm2) with nothing said about the thin
 // wires it cannot clamp: familyDetails.wireGaugeRange was read by nothing. On the old code there
 // is no wire field in the row, no wire_range row and no note.
 TEST_CASE("ABT #3652: a connector's wire range is extracted and compared",
           "[qarlos-3652][crossref][connector]") {
     using kelvin::crossref::same_stated_value;
-    const json rows = rows_by_mpn(kelvin::deserialize_connector_shard(kelvin::serialize_shard(
-        kelvin::build_connector_shard(fixture("qarlos_3652_connector_wire_range.ndjson")))));
+    const json rows = connector_rows("qarlos_3652_connector_wire_range.ndjson");
     REQUIRE(rows.size() == 11);
     const auto spec = [&](const char* mpn) { return connector_spec(rows.at(mpn)); };
 
@@ -269,8 +276,7 @@ TEST_CASE("ABT #3652: a connector's wire range is extracted and compared",
 // are read as stating none, and the note says so.
 TEST_CASE("ABT #3652: a reversed or impossible AWG range is unstated, with a note",
           "[qarlos-3652][crossref][connector]") {
-    const json rows = rows_by_mpn(kelvin::deserialize_connector_shard(kelvin::serialize_shard(
-        kelvin::build_connector_shard(fixture("qarlos_3652_connector_wire_range.ndjson")))));
+    const json rows = connector_rows("qarlos_3652_connector_wire_range.ndjson");
     for (const char* mpn : {"DF63W-2S-3.96C", "DF63WA-2S-3.96C", "M80-4C10405F1-04-308-00-000"}) {
         INFO(mpn);
         CHECK(rows.at(mpn).at("wire_awg_min").is_null());

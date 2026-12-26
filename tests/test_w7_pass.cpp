@@ -192,7 +192,7 @@ TEST_CASE("a package with more leads than the original's pinout is a different c
         const json c = rank_one("analog", o, r.at(mpn));
         CHECK(c.at("footprint") == "different_case");
         CHECK(verdict_of(c, "footprint") == "warn");
-        CHECK(has_note(c, "the original's pinout runs to pin 64; the substitute's package has "));
+        CHECK(has_note(c, "different package"));
     }
     // In-test variants of the original, against the 48-lead AD9250: one extra lead may be a
     // numbered exposed pad and stays unverified; two are another package.

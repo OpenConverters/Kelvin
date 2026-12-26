@@ -155,7 +155,8 @@ TEST_CASE("ABT #3076: an op-amp whose record states no GBW or slew rate is noted
 // "48-Lead LQFP (7mm x 7mm)". With no land on the original the footprint was UNVERIFIED and not
 // capped (owner N1b), so LTC2335-18 came back drop_in. A package with fewer leads than the
 // original's pinout has pins cannot carry it: different_case, WARN, below drop_in. AD7606C-18
-// (64-Lead LQFP) is not short of pins, so nothing is claimed for it: its footprint stays unknown.
+// (64-Lead LQFP) has eight more: another package too (ABT #4066; the expectation changed from
+// 'unknown' with Alf's yes on 2026-12-26).
 TEST_CASE("ABT #3125: a package with fewer leads than the original's pinout is a different case",
           "[qarlos-3125][crossref][analog]") {
     const json r = rows("qarlos_3125_adcs.ndjson");
@@ -174,8 +175,9 @@ TEST_CASE("ABT #3125: a package with fewer leads than the original's pinout is a
     const json* wide = cand(x, "AD7606C-18");
     REQUIRE(wide != nullptr);
     INFO(wide->dump(1));
-    CHECK(wide->value("footprint", "") == "unknown");
-    CHECK(!has_note(*wide, "runs to pin"));
+    CHECK(wide->value("footprint", "") == "different_case");
+    CHECK(verdict_of(*wide, "footprint") == "warn");
+    CHECK(has_note(*wide, "the original's pinout runs to pin 56; the substitute's package has 64"));
 }
 
 // ABT #3146. ADS42JB46 states an SFDR of 100 dB, AD9652 94 dB (AAS electrical.dynamics

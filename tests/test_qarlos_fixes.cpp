@@ -5976,7 +5976,7 @@ int position_of(const json& r, const std::string& mpn) {
 // ESR-absent precedent). Qarlos r14 25916475: 744766115 (0.6 A) ranked AMT45S-150-2P-TL000
 // (no rated current on record) ahead of B82432T1153K000 (0.902 A stated).
 TEST_CASE("dec 2026-11-13 I1: magnetic rated current absent from the substitute is penalised, "
-          "noted, uncapped",
+          "noted, capped at major_review",
           "[qarlos][crossref][magnetic][rated-current-absent]") {
     using namespace dec1113_i;
     const json o = spec(k744766115), amt = spec(kAMT45S1502P), b82 = spec(kB82432T1153K000);
@@ -5996,7 +5996,9 @@ TEST_CASE("dec 2026-11-13 I1: magnetic rated current absent from the substitute 
     CHECK(c["direction"] == "unknown");
 
     // Boundary: the same substitute stating the original's rating carries no such note, costs
-    // exactly the FAIL penalty less, and grades the same — the absence is not capped.
+    // exactly the FAIL penalty less, and grades minor_review. The absence is capped: neither a
+    // rated nor a saturation current on record is major_review at best (owner 2026-12-25, ABT
+    // #4135; the expectation changed with their yes on 2026-12-26, it was "not capped").
     json amt_rated = amt;
     amt_rated["rated_current"] = 0.6;
     const json absent = one(o, amt), stated = one(o, amt_rated);
@@ -6004,7 +6006,8 @@ TEST_CASE("dec 2026-11-13 I1: magnetic rated current absent from the substitute 
     CHECK_FALSE(has_note(stated, "carries no rated current"));
     CHECK(absent["penalty"].get<double>() - stated["penalty"].get<double>() ==
           Approx(kelvin::crossref::Options{}.gate_weight * kelvin::crossref::kVerdictFailPenalty));
-    CHECK(absent["grade"] == stated["grade"]);
+    CHECK(stated["grade"] == "minor_review");
+    CHECK(absent["grade"] == "major_review");
 
     // Chip beads share the axis in the code but are not in the owner's decision: a bead's
     // missing rating keeps the unweighed treatment (no penalty, no such note).

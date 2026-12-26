@@ -412,7 +412,8 @@ TEST_CASE("ABT #4108: each DAC axis on its own", "[w7-dac][abt-4108][crossref][a
     };
     const json base = with("update_rate", 200e3);
     INFO(base.dump(1));
-    CHECK(base.at("status") == "recommended");
+    // 'partial', not 'recommended': three G4 order codes name no package (ABT #3642).
+    CHECK(base.at("status") == "partial");
     CHECK(base.at("direction") == "equivalent");
     CHECK(base.at("grade") != "major_review");
 

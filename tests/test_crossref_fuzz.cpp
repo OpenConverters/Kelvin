@@ -159,7 +159,7 @@ json self_copy_result(const std::string& category, const json& orig) {
     return cross_reference(category, orig, json::array({copy}), opt).at("candidates").at(0);
 }
 
-struct FuzzCount { size_t sampled = 0, waveform_exempt = 0; };
+struct FuzzCount { size_t sampled = 0, waveform_exempt = 0, mounting_form_exempt = 0; };
 
 // Every original is compared within its own model, as the app's pool is: a bead with beads.
 // `filters` narrows the rows (browse filters); `every` samples all of them instead of about 40.
@@ -242,7 +242,13 @@ FuzzCount fuzz_family(const std::string& family, const Shard<Row>& shard,
         const bool isat_absent_both =
             cat == "magnetic" && !kelvin::crossref::detail::present(orig, "saturation_current") &&
             !kelvin::crossref::detail::present(orig, "saturation_points");
-        if (isat_absent_both)
+        // A cable core whose mounting form rests only on a withdrawn source is not verified on it,
+        // not even against its own copy (ABT #4138; Alf approved this exception 2026-12-26).
+        const bool form_withdrawn =
+            orig.contains("mounting_form") && !orig.at("mounting_form").is_null() &&
+            kelvin::crossref::rests_on_retracted(cat, "mounting_form", orig);
+        if (form_withdrawn) ++count.mounting_form_exempt;
+        if (isat_absent_both || form_withdrawn)
             CHECK(self->value("direction", std::string()) == "unknown");
         else
             CHECK(self->value("direction", std::string()) == "equivalent");

@@ -368,7 +368,10 @@ TEST_CASE("ABT #3642: several packages leave the footprint unverified and are li
 TEST_CASE("ABT #3642: \"SOIC (D)\" is not a different case from \"SOIC\"", "[w7-order]") {
     const json r = analog_rows();
     REQUIRE(r.at("TLV2170").at("caseCode") == "SOIC");
-    const json c = analog_pair(r, "TLV2432", "TLV2170");
+    // TLV2422 states its package on its order codes only.
+    REQUIRE_FALSE(r.at("TLV2422").contains("caseCode"));
+    REQUIRE(r.at("TLV2422").at("orderCodePackages") == json::array({"SOIC (D)"}));
+    const json c = analog_pair(r, "TLV2422", "TLV2170");
     CHECK(c.at("footprint") == "unknown");
     CHECK_FALSE(has_note(c, "different package/case"));
     CHECK(has_note(c, "do not establish the same outline"));

@@ -265,7 +265,7 @@ TEST_CASE("ABT #4145: a substitute stating no hFE minimum is noted and capped at
     // The other way round there is no figure to miss: no such note.
     const json u = rank_bjt(r, "PDTA123EU", "NSVMUN5131T1G");
     INFO(u.dump(1));
-    CHECK_FALSE(has_note(u, "states no minimum"));
+    CHECK_FALSE(has_note(u, "the substitute's record states no minimum"));
 }
 
 TEST_CASE("ABT #4145: a substitute stating no Vce(sat) is noted with the original's figure",
