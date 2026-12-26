@@ -420,6 +420,35 @@ std::optional<double> read_time_limit(const json& elec, const char* key, const s
     }
 }
 
+// Diode forward voltage / reverse leakage, the semiconductor junction thermal resistances and
+// (already in SpiceModel.hpp) the MOSFET body-diode V_SD are PEAS dimensionWithTolerance (Alf
+// ruling 231, 2026-12-26): {"nominal": x} for the typical figure the catalogue has always stored
+// (ruling 193: an unqualified stored value is a nominal), {"maximum": x} once the maxima pass
+// moves a sheet's MAX column there. get_num read the old bare number and returned nullopt for an
+// object, so after the migration every rectifier would have lost its V_F and been DROPPED
+// (rectifier_like requires it), and every R_th / I_R column would have gone empty.
+//
+// Resolved with the canonical PEAS resolver, preferring the NOMINAL (ruling 233 Q-B: the vf /
+// reverse_leakage / rth columns keep their nominal meaning and the shard format stays 33; the
+// max-aware columns come with the maxima pass): nominal -> mid(min,max) -> maximum -> minimum.
+// A bare number still reads (the resolver passes it through; the test fixtures written before
+// the migration state it). Absent / null is unstated (nullopt). A value the resolver cannot read
+// (an object with no bound, a string) THROWS naming the part and the field, as read_time_limit
+// does: the schema forbids it, and a silent nullopt is exactly the vanishing value this replaces.
+std::optional<double> read_nominal(const json& o, const char* block, const char* key,
+                                   const std::string& who) {
+    const json* v = obj_get(o, key);
+    if (!v) return std::nullopt;
+    if (!(v->is_object() || (v->is_number() && !v->is_boolean())))
+        throw std::runtime_error(who + ": " + block + "." + key +
+                                 " is neither a number nor a dimensionWithTolerance");
+    try {
+        return PEAS::resolve_dimensional_values(*v, PEAS::DimensionalValues::NOMINAL);
+    } catch (const std::exception& e) {
+        throw std::runtime_error(who + ": " + block + "." + key + ": " + e.what());
+    }
+}
+
 // TAS stores a P-channel MOSFET's or a PNP transistor's ratings signed as the datasheet
 // prints them (V_DS = -30 V, I_D = -5 A); older rows carry the bare magnitude. The selector
 // compares magnitudes, so a negative rating is read as its magnitude when the part says it
@@ -1458,9 +1487,9 @@ std::optional<MosfetRow> extract_mosfet(const json& env) {
     r.datasheet_usable = !datasheet_unusable(get_str(*mi, "datasheetUrl").value_or(""));
     const json* thermal = obj_get(*di, "thermal");
     if (thermal) {
-        auto rja = get_num(*thermal, "thermalResistanceJunctionAmbient");
+        auto rja = read_nominal(*thermal, "thermal", "thermalResistanceJunctionAmbient", r.mpn);
         if (rja && *rja > 0) r.rth_ja = *rja;
-        auto rjc = get_num(*thermal, "thermalResistanceJunctionCase");
+        auto rjc = read_nominal(*thermal, "thermal", "thermalResistanceJunctionCase", r.mpn);
         if (rjc && *rjc > 0) r.rth_jc = *rjc;
         auto tj = get_num(*thermal, "junctionTemperatureMax");
         if (tj) r.tj_max = *tj;
@@ -1547,7 +1576,7 @@ std::optional<DiodeRow> extract_diode(const json& env) {
                                  : sub == "zener" ? resolve_field(*elec, "breakdownVoltage")
                                                   : get_num(*elec, "reverseVoltage");
     auto if_avg = get_num(*elec, "forwardCurrent");
-    auto vf = get_num(*elec, "forwardVoltage");
+    auto vf = read_nominal(*elec, "electrical", "forwardVoltage", *mpn);
     // A BRIDGE rectifier (part.internalConnection 'bridge'; SAS fc2d13a, TAS 533b921 / ABT
     // #2709) states its printed current as electrical.rectifiedOutputCurrent — the whole
     // bridge's average OUTPUT current, a package value — and SAS does not require a per-diode
@@ -1632,7 +1661,8 @@ std::optional<DiodeRow> extract_diode(const json& env) {
     // The Vf test current (v22): a current, so only a positive value is a basis.
     if (auto v = get_num(*elec, "forwardVoltageAt"); pos(v)) r.vf_test_current = *v;
     // Reverse leakage (owner 2026-11-14, operating-point loss): a stated positive current only.
-    if (auto v = get_num(*elec, "reverseLeakageCurrent"); pos(v)) r.reverse_leakage = *v;
+    if (auto v = read_nominal(*elec, "electrical", "reverseLeakageCurrent", r.mpn); pos(v))
+        r.reverse_leakage = *v;
     // Distributor unit costs (owner 2026-11-14), read exactly as extract_mosfet reads them:
     // only a stated positive value with a currency.
     read_distributor_prices(obj_get(*d, "distributorsInfo"), r.mpn, r.price_quotes,
@@ -1685,9 +1715,9 @@ std::optional<DiodeRow> extract_diode(const json& env) {
     r.status = status.value_or("");  // "" = not stated (v24, every family)
     const json* thermal = obj_get(*di, "thermal");
     if (thermal) {
-        auto rja = get_num(*thermal, "thermalResistanceJunctionAmbient");
+        auto rja = read_nominal(*thermal, "thermal", "thermalResistanceJunctionAmbient", r.mpn);
         if (rja && *rja > 0) r.rth_ja = *rja;
-        auto rjc = get_num(*thermal, "thermalResistanceJunctionCase");
+        auto rjc = read_nominal(*thermal, "thermal", "thermalResistanceJunctionCase", r.mpn);
         if (rjc && *rjc > 0) r.rth_jc = *rjc;
         auto tj = get_num(*thermal, "junctionTemperatureMax");
         if (tj) r.tj_max = *tj;
@@ -2719,7 +2749,7 @@ std::optional<IgbtRow> extract_igbt(const json& env) {
     if (thermal) {
         auto tj = get_num(*thermal, "junctionTemperatureMax");
         if (tj) r.tj_max = *tj;
-        auto rjc = get_num(*thermal, "thermalResistanceJunctionCase");
+        auto rjc = read_nominal(*thermal, "thermal", "thermalResistanceJunctionCase", r.mpn);
         if (rjc && *rjc > 0) r.rth_jc = *rjc;
     }
     return r;
