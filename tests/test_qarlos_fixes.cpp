@@ -8015,7 +8015,7 @@ TEST_CASE("owner 2026-12-04 #2824: a known different case ranks below an unknown
     CHECK(find_mpn(r, "NSR0170HT1G")["footprint"] == "different_case");
     CHECK(find_mpn(r, "BAS70LT1G")["footprint"] == "different_case");
     // MBRS3200T3G also pays two other owner penalties: no physical data at all (2026-11-14) and
-    // gross over-rating, 3 A vs 0.07 A (Y4). Those keep it last overall. With them taken out, its
+    // gross over-rating, 3 A vs 0.07 A (Y4). With them taken out, its
     // unknown footprint costs less than either known different case (owner 2026-12-04: assert
     // the footprint term).
     const double mbrs_footprint_basis = find_mpn(r, "MBRS3200T3G")["penalty"].get<double>() -
@@ -8023,7 +8023,9 @@ TEST_CASE("owner 2026-12-04 #2824: a known different case ranks below an unknown
                                         kelvin::crossref::kGrossOverRatingPenalty;
     CHECK(mbrs_footprint_basis < find_mpn(r, "NSR0170HT1G")["penalty"].get<double>());
     CHECK(mbrs_footprint_basis < find_mpn(r, "BAS70LT1G")["penalty"].get<double>());
-    CHECK(order.back() == "MBRS3200T3G");
+    // Expectation changed with Alf's yes, 2026-12-27 (ABT #4211); it was MBRS3200T3G. The original's
+    // DFN1006-2 now has a size, 1.0 x 0.6 mm, and the SOT-23 is 6.3x its area.
+    CHECK(order.back() == "BAS70LT1G");
 }
 
 // Y4: gross over-rating (> 3x the original's primary V / A rating) costs a small penalty and a

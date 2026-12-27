@@ -7006,20 +7006,24 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
         }
     }
 
-    // ── winding count (Alf 2026-12-25, transformers 2026-12-26, ABT #4134) ───
+    // ── winding count (Alf 2026-12-25, transformers 2026-12-26, ABT #4134; coupled inductors
+    // 2026-12-27, ABT #4210) ───
     // MAS part.numberOfWindings as the records state it. A two-winding choke has no path for the
     // third conductor of a three-phase one: 744253200 (3) took 744252220 (2) as a drop_in.
     //   both stated and different  -> rejected, reason given;  equal -> PASS
     //   stated on one side only    -> UNVERIFIED + note, no demotion and no cap
-    //   stated on neither          -> a common-mode choke gets a note, a transformer nothing
-    // Common-mode chokes (on either ranking model) and transformers: a coupled inductor's winding
-    // count has no decided rule and is not read here.
+    //   stated on neither          -> a common-mode choke gets a note, the others nothing
+    // Common-mode chokes (on either ranking model), transformers and coupled inductors.
     const bool cmc_windings = (cat == "magnetic" || cat == "chipBead") &&
                               str(original, "device_type") == "commonModeChoke";
     const bool transformer_windings =
         cat == "magnetic" && str(original, "device_type") == "transformer";
-    if (cmc_windings || transformer_windings) {
-        const std::string kind = cmc_windings ? "common-mode choke" : "transformer";
+    const bool coupled_windings =
+        cat == "magnetic" && str(original, "device_type") == "coupledInductor";
+    if (cmc_windings || transformer_windings || coupled_windings) {
+        const std::string kind = cmc_windings           ? "common-mode choke"
+                                 : transformer_windings ? "transformer"
+                                                        : "coupled inductor";
         const std::string same_what =
             cmc_windings ? "the same number of conductors" : "the same windings";
         const auto on = num(original, "number_of_windings"), sn = num(cand, "number_of_windings");
@@ -7038,7 +7042,9 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                 return reject(cmc_windings
                                   ? "a different number of windings: the choke does not carry the "
                                     "original's conductors"
-                                  : "a different number of windings: another transformer");
+                              : transformer_windings
+                                  ? "a different number of windings: another transformer"
+                                  : "a different number of windings: another coupled inductor");
             }
         } else if (on || sn) {
             params.push_back({{"name", "number_of_windings"}, {"verdict", UNVERIFIED}});

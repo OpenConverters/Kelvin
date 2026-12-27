@@ -658,12 +658,17 @@ TEST_CASE("standard outlines: a stated leadless body is read only from an unambi
         CHECK(resolve_dimensions(s, "mosfet").has_value());
     }
     for (const char* s : {"DFN3x3A-8L", "PowerFLAT 5x6", "SuperSO8 5x6", "DFN-8 5x6 (SO-8FL)",
-                          "DFN1006-2", "DFN2020MD-6", "QFN 5x6x7", "SON 20x3",
+                          "DFN2020MD-6", "QFN 5x6x7", "SON 20x3",
                           "WDFNW8 3.30x3.30, 0.65P (Full-Cut 8FL WF)", "DFN5x6x1.0",
                           "DFNA5 4.90x5.90x1.00, 1.27P"}) {
         INFO(s);
         CHECK_FALSE(resolve_dimensions(s, "mosfet").has_value());
     }
+    // Nexperia's DFN1006-2 (SOD882), 1.0 x 0.6 mm: Alf 2026-12-27, ABT #4211.
+    const auto dfn = resolve_dimensions("DFN1006-2", "mosfet");
+    REQUIRE(dfn.has_value());
+    CHECK_THAT(*dfn->length, WithinRel(1.0e-3, 1e-9));
+    CHECK_THAT(*dfn->width, WithinRel(0.6e-3, 1e-9));
     const auto d = resolve_dimensions("QFN (6x5)", "mosfet");
     REQUIRE(d.has_value());
     CHECK_THAT(*d->length, WithinRel(6.0e-3, 1e-9));  // in the order written

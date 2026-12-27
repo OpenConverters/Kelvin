@@ -282,6 +282,9 @@ inline const std::map<std::string, LWH>& package_mm() {
         //  SOD882BD: Nexperia BZX884S series datasheet rev. 4 p. 10 Fig. 10, "DFN1006BD-2 ... 1 mm x
         //    0.6 mm x 0.47 mm body", H max 0.50.
         {"DFN1006BD-2", {1.00, 0.60, 0.50}},
+        //  DFN1006-2 is Nexperia's name for its SOD882, the SOD-882 row above (ABT #4211; Alf
+        //    2026-12-27).
+        {"DFN1006-2", {1.00, 0.60, 0.48}},
         //  SOT663: Nexperia BZB984 series datasheet rev. 3 p. 7 Fig. 9, body 1.5-1.7 x 1.1-1.3 (1.5-1.7
         //    over the leads), H max 0.6.
         {"SOT663", {1.60, 1.20, 0.60}},

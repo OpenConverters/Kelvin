@@ -316,15 +316,17 @@ TEST_CASE("ABT #4134: a winding count on one side only is unverified, on neither
     CHECK(has_note(none, "neither record states how many windings"));
 }
 
-TEST_CASE("ABT #4134: the winding count is read for common-mode chokes only",
+TEST_CASE("ABT #4134: the winding count is read for coupled inductors too",
           "[w7-mag2][abt4134][crossref][magnetic]") {
     const json rows = load_rows();
     json o = magnetic_spec(rows.at("744253200")), s = magnetic_spec(rows.at("744252220"));
     o["device_type"] = s["device_type"] = "coupledInductor";
     const json c = rank_specs(o, s);
     INFO(c.dump(1));
-    CHECK(verdict_of(c, "number_of_windings").empty());
-    CHECK_FALSE(has_note(c, "windings"));
+    // Expectation changed with Alf's yes, 2026-12-27 (ABT #4210); it was "not compared".
+    CHECK(verdict_of(c, "number_of_windings") == "fail");
+    CHECK(c.at("status") == "no_substitute");
+    CHECK(has_note(c, "windings"));
 }
 
 // ── ABT #4138 ────────────────────────────────────────────────────────────────
@@ -539,4 +541,33 @@ TEST_CASE("ABT #4136: chip beads with both bodies known are graded from the bodi
     INFO(c.dump(1));
     CHECK(c.at("footprint") == "fits");
     CHECK_FALSE(has_note(c, "different package/case"));
+}
+
+// ── ABT #4210 ────────────────────────────────────────────────────────────────
+
+// MSD1583-333MED (Coilcraft, 2 windings) copied verbatim from the catalogue. Every coupled inductor
+// that states a count states 2, so the other counts are in-test edits of its own spec.
+// Before: the count was not read for a coupled inductor and the pair was ranked.
+TEST_CASE("ABT #4210: coupled inductors with different winding counts are rejected",
+          "[w7-mag2][abt4210][crossref][magnetic]") {
+    const json rows = rows_by_mpn(kelvin::build_magnetic_shard(fixture("w7_coupled_windings.ndjson")));
+    const json two = magnetic_spec(rows.at("MSD1583-333MED"));
+    REQUIRE(two.at("device_type") == "coupledInductor");
+    REQUIRE(two.at("number_of_windings") == 2.0);
+    json three = two, none = two;
+    three["number_of_windings"] = 3.0;
+    none["number_of_windings"] = nullptr;
+    const json c = rank_specs(two, three);
+    INFO(c.dump(1));
+    CHECK(verdict_of(c, "number_of_windings") == "fail");
+    CHECK(c.at("status") == "no_substitute");
+    CHECK(has_note(c, "the substitute is a coupled inductor with 3 windings, the original has 2"));
+    const json same = rank_specs(two, two);
+    CHECK(verdict_of(same, "number_of_windings") == "pass");
+    CHECK(same.at("status") != "no_substitute");
+    const json one = rank_specs(two, none);
+    CHECK(verdict_of(one, "number_of_windings") == "unverified");
+    CHECK(has_note(one, "the original is a coupled inductor with 2 windings; the substitute's record "
+                        "states no winding count"));
+    CHECK(verdict_of(rank_specs(none, none), "number_of_windings").empty());
 }
