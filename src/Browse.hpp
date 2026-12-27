@@ -672,6 +672,15 @@ inline void scalar_extra_json(const MosfetRow& r, json& o) {
     put("pd_ambient_limit_s", r.pd_ambient_limit_s);
     put("id_pulsed", r.id_pulsed);  // v34 (ABT #4127)
     put("vds_withdrawn", r.vds_withdrawn);  // v34 (ABT #4125)
+    // v34 (ABT #4196): the stated Id points by case temperature, as the IGBT's Ic ones.
+    if (r.id_points_tc.empty()) {
+        o["id_points_tc"] = nullptr;
+        o["id_points_a"] = nullptr;
+    } else {
+        o["id_points_tc"] = r.id_points_tc;
+        o["id_points_a"] = r.id_points_a;
+    }
+    put("id_100c", r.id_100c);
 }
 // A diode's withdrawn reverse voltage rating (v34, ABT #4125), for the ranker's note.
 inline void scalar_extra_json(const DiodeRow& r, json& o) {

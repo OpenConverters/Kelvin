@@ -295,8 +295,8 @@ constexpr char kCurveMagic[8] = {'K', 'E', 'L', 'V', 'C', 'R', 'V', '\1'};
 // (#4143); magnetic typical DCR (#2779), winding count (#4134) and cable-core mounting form
 // (#4138); analog potentiometer resistance, positions, tolerance, tempco and configuration (#4107),
 // DAC update rate, settling time and output type (#4108); mosfet pulsed current and withdrawn
-// ratings (#4127, #4125); varistor diameter kind (#4023). v33 shards are live, so every one
-// must be rebuilt and every engine redeployed together.
+// ratings (#4127, #4125) and case-referred current points (#4196); varistor diameter kind
+// (#4023). v33 shards are live, so every one must be rebuilt and every engine redeployed together.
 constexpr uint32_t kFormatVersion = 34;
 
 // Identity of the code that produces rows, so a cached shard can be recognised as
@@ -594,6 +594,9 @@ void row_io(Ar& ar, MosfetRow& r) {
     ar.dbl(r.pd_ambient_limit_s);  // v34
     ar.dbl(r.id_pulsed);           // v34 (ABT #4127)
     ar.dbl(r.vds_withdrawn);       // v34 (ABT #4125)
+    ar.dblvec(r.id_points_tc);     // v34 (ABT #4196: continuousDrainCurrent points)
+    ar.dblvec(r.id_points_a);      // v34
+    ar.dbl(r.id_100c);             // v34 (ABT #4196: continuousDrainCurrentAt100C)
     io_order_code_facts(ar, r);  // v34, keep last
 }
 

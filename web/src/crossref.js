@@ -274,7 +274,11 @@ export const XREF = [
       // states no continuous one. Never folded into `id`.
       id_pulsed: nz(r.id_pulsed),
       // v34 (ABT #4125): a Vds rating withdrawn with its source: named in a note, never compared.
-      vds_withdrawn: nz(r.vds_withdrawn) }),
+      vds_withdrawn: nz(r.vds_withdrawn),
+      // v34 (ABT #4196): every stated Id with its case temperature, raw arrays or null, and the
+      // 100 degC rating beside a bare 25 degC one (compared only with a record stating points).
+      id_points_tc: r.id_points_tc ?? null, id_points_a: r.id_points_a ?? null,
+      id_100c: nz(r.id_100c) }),
     params: [
       { key: 'vds', label: 'Vds', row: 'vds_rated', unit: 'V' },
       { key: 'id', label: 'Id', row: 'id_continuous', unit: 'A' },

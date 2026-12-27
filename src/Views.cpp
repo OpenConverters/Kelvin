@@ -432,6 +432,52 @@ std::optional<double> rating_magnitude(std::optional<double> v, bool negative_po
     return v;
 }
 
+// SAS utils.json continuousCurrentRating, list branch (igbt continuousCollectorCurrent, mosfet
+// continuousDrainCurrent): [{value [A], temperature [C]}], each rating at its own case temperature
+// (a bare number is the Tc = 25 C rating). The row's ic_continuous / id_continuous is that 25 C
+// rating -- every current filter and tiebreak compares it -- so a list yields only a point stated
+// at 25 C. A list without one leaves the rating unstated: nullopt, never a value derated or
+// extrapolated to 25 C. A malformed point throws with the part, as the curve readers do: the
+// schema requires both numbers. The value comes back as stated (a P-channel one is negative).
+std::optional<double> case_current_at_25c(const json& pts, const std::string& who,
+                                          const std::string& field) {
+    if (pts.empty()) throw std::runtime_error(who + ": " + field + " is an empty list of points");
+    std::optional<double> at25;
+    for (const auto& p : pts) {
+        const json* v = p.is_object() ? obj_get(p, "value") : nullptr;
+        const json* t = p.is_object() ? obj_get(p, "temperature") : nullptr;
+        if (!v || !t || !v->is_number() || v->is_boolean() || !t->is_number() || t->is_boolean())
+            throw std::runtime_error(who + ": " + field + " point is not "
+                                     "{value, temperature} numbers");
+        if (t->get<double>() == 25.0) {
+            if (at25 && *at25 != v->get<double>())
+                throw std::runtime_error(who + ": " + field + " states two "
+                                         "different ratings at Tc = 25 C");
+            at25 = v->get<double>();
+        }
+    }
+    return at25;
+}
+
+// The same list (already checked by case_current_at_25c) by case temperature, as magnitudes, so
+// the cross-reference can compare at the highest temperature both records state. Two points at one
+// temperature with different values throw, like the 25 degC case above.
+std::map<double, double> case_current_points(const json& pts, const std::string& who,
+                                             const std::string& field, bool negative_polarity) {
+    std::map<double, double> by_tc;
+    for (const auto& p : pts) {
+        const double t = p.at("temperature").get<double>();
+        const auto v = rating_magnitude(p.at("value").get<double>(), negative_polarity);
+        if (!v || !(*v > 0))
+            throw std::runtime_error(who + ": " + field + " point is not a positive current");
+        const auto [it, fresh] = by_tc.emplace(t, *v);
+        if (!fresh && it->second != *v)
+            throw std::runtime_error(who + ": " + field + " states two "
+                                     "different ratings at one case temperature");
+    }
+    return by_tc;
+}
+
 // A PEAS `curve` ({xData, yData, xLabel?, yLabel?}) read at x by log-log interpolation
 // between the two samples that bracket it. nullopt when the curve is malformed, a label
 // names a different unit than the caller expects, or x lies outside the sampled range —
@@ -1080,7 +1126,14 @@ std::optional<MosfetRow> extract_mosfet(const json& env) {
         die_channel ? *die_channel : get_str(*part, "subType").value_or("");
     const bool p_channel = channel == "pChannel";
     auto vds = rating_magnitude(get_num(*elec, "drainSourceVoltage"), p_channel);
-    auto id = rating_magnitude(get_num(*elec, "continuousDrainCurrent"), p_channel);
+    // A bare number is the Tc = 25 C rating. The SAS points form (ABT #4196) is read as the IGBT's:
+    // only a point stated at 25 C is that rating; without one the row is kept with Id unstated.
+    const json* id_field = obj_get(*elec, "continuousDrainCurrent");
+    const bool id_listed = id_field && id_field->is_array();
+    const auto id_stated = id_listed
+                               ? case_current_at_25c(*id_field, *mpn, "continuousDrainCurrent")
+                               : get_num(*elec, "continuousDrainCurrent");
+    auto id = rating_magnitude(id_stated, p_channel);
     auto rds = get_num(*elec, "onResistance");
     if (!pos(vds) || !pos(rds)) return std::nullopt;
     // Id is required, with ONE exception (owner 2026-11-13, V1): a multi-die record whose
@@ -1151,7 +1204,9 @@ std::optional<MosfetRow> extract_mosfet(const json& env) {
             if (!fresh && p.amps < it->second) it->second = p.amps;
         }
     }
-    if (!pos(id) && !id_unstated_on_dies && !states_ambient_id) return std::nullopt;
+    const bool id_only_hotter = id_listed && !id_stated;  // a list with no 25 C point
+    if (!pos(id) && !id_unstated_on_dies && !states_ambient_id && !id_only_hotter)
+        return std::nullopt;
 
     // Absent stays ABSENT (NaN in the row), never 0: see MosfetRow::qg_total. The selector's
     // Qg constraint is vacuous for a row without one, and the evidence tier counts it as
@@ -1217,6 +1272,25 @@ std::optional<MosfetRow> extract_mosfet(const json& env) {
     fill_dimensions(r, *di, *part);
     r.vds_rated = *vds;
     if (pos(id)) r.id_continuous = *id;
+    // v34 (ABT #4196): the case-referred ratings beside the 25 C one. SAS
+    // continuousDrainCurrentAt100C is a point at 100 C of a list, and id_100c of a bare number.
+    const auto id_100c = rating_magnitude(get_num(*elec, "continuousDrainCurrentAt100C"), p_channel);
+    if (id_listed) {
+        auto pts = case_current_points(*id_field, *mpn, "continuousDrainCurrent", p_channel);
+        if (pos(id_100c)) {
+            const auto [it, fresh] = pts.emplace(100.0, *id_100c);
+            if (!fresh && it->second != *id_100c)
+                throw std::runtime_error(*mpn + ": continuousDrainCurrent and "
+                                         "continuousDrainCurrentAt100C state two different "
+                                         "ratings at Tc = 100 C");
+        }
+        for (const auto& [t, v] : pts) {
+            r.id_points_tc.push_back(t);
+            r.id_points_a.push_back(v);
+        }
+    } else if (pos(id_100c)) {
+        r.id_100c = *id_100c;
+    }
     for (const auto& [ta, a] : id_amb) {  // sorted by ambient temperature
         r.id_ambient_ta.push_back(ta);
         r.id_ambient_a.push_back(a);
@@ -2566,34 +2640,6 @@ std::optional<SemiRefs> semi_refs(const json& env, const char* kind, const json&
 }
 }  // namespace
 
-namespace {
-// SAS igbt.json continuousCollectorCurrent, list branch: [{value [A], temperature [C]}], each
-// rating at its own case temperature (a bare number is the Tc = 25 C rating). IgbtRow's
-// ic_continuous is that 25 C rating -- every Ic filter, tiebreak and cross-reference compares
-// it -- so a list yields only a point stated at 25 C. A list without one leaves the rating
-// unstated: nullopt, never a value derated or extrapolated to 25 C. A malformed point throws
-// with the part, as the curve readers do: the schema requires both numbers.
-std::optional<double> ic_at_25c_from_points(const json& pts, const std::string& who) {
-    if (pts.empty())
-        throw std::runtime_error(who + ": continuousCollectorCurrent is an empty list of points");
-    std::optional<double> at25;
-    for (const auto& p : pts) {
-        const json* v = p.is_object() ? obj_get(p, "value") : nullptr;
-        const json* t = p.is_object() ? obj_get(p, "temperature") : nullptr;
-        if (!v || !t || !v->is_number() || v->is_boolean() || !t->is_number() || t->is_boolean())
-            throw std::runtime_error(who + ": continuousCollectorCurrent point is not "
-                                     "{value, temperature} numbers");
-        if (t->get<double>() == 25.0) {
-            if (at25 && *at25 != v->get<double>())
-                throw std::runtime_error(who + ": continuousCollectorCurrent states two "
-                                         "different ratings at Tc = 25 C");
-            at25 = v->get<double>();
-        }
-    }
-    return at25;
-}
-}  // namespace
-
 std::optional<IgbtRow> extract_igbt(const json& env) {
     const json empty = json::object();
     auto refs = semi_refs(env, "igbt", empty);
@@ -2608,7 +2654,7 @@ std::optional<IgbtRow> extract_igbt(const json& env) {
     // which hid every module whose sheet rates IC only at Tc = 80/95/100 C).
     const json* ic_field = obj_get(*refs->elec, "continuousCollectorCurrent");
     const bool ic_listed = ic_field && ic_field->is_array();
-    auto ic = ic_listed ? ic_at_25c_from_points(*ic_field, *mpn)
+    auto ic = ic_listed ? case_current_at_25c(*ic_field, *mpn, "continuousCollectorCurrent")
                         : get_num(*refs->elec, "continuousCollectorCurrent");
     if (!pos(vces)) return std::nullopt;
     if (ic_listed ? (ic && !pos(ic)) : !pos(ic)) return std::nullopt;
@@ -2620,26 +2666,13 @@ std::optional<IgbtRow> extract_igbt(const json& env) {
     if (dinfo_dims) fill_dimensions(r, *dinfo_dims, *refs->part);
     r.vces_rated = *vces;
     if (ic) r.ic_continuous = *ic;  // unstated stays NaN: unknown, never 0
-    // v29 (ABT #3183): the points list as stated, sorted by case temperature, so the
-    // cross-reference can compare at the highest temperature both records state. Two points
-    // at one temperature with different values throw, like the 25 degC case above.
-    if (ic_listed) {
-        std::map<double, double> by_tc;
-        for (const auto& p : *ic_field) {
-            const double t = p.at("temperature").get<double>(), v = p.at("value").get<double>();
-            if (!(v > 0))
-                throw std::runtime_error(*mpn + ": continuousCollectorCurrent point is not a "
-                                         "positive current");
-            const auto [it, fresh] = by_tc.emplace(t, v);
-            if (!fresh && it->second != v)
-                throw std::runtime_error(*mpn + ": continuousCollectorCurrent states two "
-                                         "different ratings at one case temperature");
-        }
-        for (const auto& [t, v] : by_tc) {
+    // v29 (ABT #3183): the points list as stated, sorted by case temperature.
+    if (ic_listed)
+        for (const auto& [t, v] :
+             case_current_points(*ic_field, *mpn, "continuousCollectorCurrent", false)) {
             r.ic_points_tc.push_back(t);
             r.ic_points_a.push_back(v);
         }
-    }
     // Unstated Vce(sat) stays NaN, never 0 (owner 2026-11-15): a 0 ranked first under
     // lowest_vce_sat and matched a browse filter starting at 0. A stated value <= 0 is not a
     // saturation voltage and is not kept either, like every sibling below (ABT #3942).

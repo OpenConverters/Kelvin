@@ -245,6 +245,7 @@ if (KELVIN_BUILD_TESTS AND NOT EMSCRIPTEN AND KELVIN_TOP)
         tests/test_w7_case.cpp
         tests/test_w7_dac.cpp
         tests/test_w7_misc.cpp
+        tests/test_w7_idlist.cpp
         tests/test_review_index.cpp
         tests/test_review_exact.cpp
         tests/test_review_engine.cpp

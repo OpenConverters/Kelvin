@@ -227,6 +227,12 @@ inline std::optional<double> ffc_mated_height(const json& rec) {
     return it->front().get<double>();
 }
 
+// Whether a record states its drain current in the points form.
+inline bool mosfet_id_listed(const json& p) {
+    const auto it = p.find("id_points_tc");
+    return it != p.end() && !it->is_null();
+}
+
 // ── Which datasheet fields a comparison rests on (owner 2026-11-13, S1) ─────
 // A row's `retracted_fields` lists the datasheetInfo fields of its record that rest only on
 // retracted provenance (two path segments, Views.hpp retracted_only_fields). A comparison
@@ -293,7 +299,7 @@ inline std::vector<std::string> comparison_source_fields(const std::string& cat,
         if (name == "vds") return {"electrical.drainSourceVoltage"};
         if (name == "id") {
             // A part with no continuous rating is judged on its pulsed one (ABT #4127).
-            if (!num(row, "id"))
+            if (!num(row, "id") && !mosfet_id_listed(row))
                 return {"electrical.continuousDrainCurrent", "electrical.pulsedDrainCurrent"};
             return {"electrical.continuousDrainCurrent"};
         }
@@ -1982,29 +1988,49 @@ inline std::optional<std::pair<double, double>> impulse_times(const std::string&
     return std::make_pair(*a, *b);
 }
 
-// An IGBT record's stated continuous collector currents by case temperature (ABT #3183): the
-// points form (ic_points_tc / ic_points_a, parallel arrays) when the record states one, else
-// its bare 25 degC rating `ic`, else nothing. A malformed points pair is a caller error and
-// throws, as the derating curve does.
-inline std::map<double, double> igbt_ic_points(const json& p) {
+// A record's stated continuous currents by case temperature, as parallel arrays in the points form
+// (`tc_key` / `a_key`), or nothing when it states a bare number or none. A malformed pair is a
+// caller error and throws, as the derating curve does. `sym` names the current in the message.
+inline std::map<double, double> case_current_points(const json& p, const char* tc_key,
+                                                    const char* a_key, const char* sym) {
     std::map<double, double> out;
-    const auto ti = p.find("ic_points_tc"), ai = p.find("ic_points_a");
+    const auto ti = p.find(tc_key), ai = p.find(a_key);
     const bool t_has = ti != p.end() && !ti->is_null(), a_has = ai != p.end() && !ai->is_null();
-    if (t_has || a_has) {
-        if (!t_has || !a_has || !ti->is_array() || !ai->is_array() || ti->size() != ai->size() ||
-            ti->empty())
-            throw std::invalid_argument("cross_reference: '" + str(p, "mpn") +
-                                        "' ic_points_tc/ic_points_a must be equal-length, "
-                                        "non-empty arrays");
-        for (size_t i = 0; i < ti->size(); ++i) {
-            if (!(*ti)[i].is_number() || !(*ai)[i].is_number())
-                throw std::invalid_argument("cross_reference: '" + str(p, "mpn") +
-                                            "' Ic points hold a non-numeric value");
-            out[(*ti)[i].get<double>()] = (*ai)[i].get<double>();
-        }
-        return out;
+    if (!t_has && !a_has) return out;
+    if (!t_has || !a_has || !ti->is_array() || !ai->is_array() || ti->size() != ai->size() ||
+        ti->empty())
+        throw std::invalid_argument("cross_reference: '" + str(p, "mpn") + "' " + tc_key + "/" +
+                                    a_key + " must be equal-length, non-empty arrays");
+    for (size_t i = 0; i < ti->size(); ++i) {
+        if (!(*ti)[i].is_number() || !(*ai)[i].is_number())
+            throw std::invalid_argument("cross_reference: '" + str(p, "mpn") + "' " + sym +
+                                        " points hold a non-numeric value");
+        out[(*ti)[i].get<double>()] = (*ai)[i].get<double>();
     }
-    if (const auto ic = num(p, "ic")) out[25.0] = *ic;
+    return out;
+}
+// An IGBT record's continuous collector currents by case temperature (ABT #3183): its points, else
+// its bare 25 degC rating `ic`, else nothing.
+inline std::map<double, double> igbt_ic_points(const json& p) {
+    auto out = case_current_points(p, "ic_points_tc", "ic_points_a", "Ic");
+    if (out.empty())
+        if (const auto ic = num(p, "ic")) out[25.0] = *ic;
+    return out;
+}
+// A MOSFET record's case-referred continuous drain currents (ABT #4196): its points, else its bare
+// 25 degC rating `id` with the 100 degC one stated beside it (`id_100c`, unless that field rests
+// only on retracted provenance), else nothing.
+inline std::map<double, double> mosfet_id_points(const json& p) {
+    auto out = case_current_points(p, "id_points_tc", "id_points_a", "Id");
+    if (!out.empty()) return out;
+    if (const auto id = num(p, "id")) out[25.0] = *id;
+    if (const auto hot = num(p, "id_100c")) {
+        const auto rf = p.find("retracted_fields");
+        const bool gone = rf != p.end() && rf->is_array() &&
+                          std::find(rf->begin(), rf->end(),
+                                    json("electrical.continuousDrainCurrentAt100C")) != rf->end();
+        if (!gone) out[100.0] = *hot;
+    }
     return out;
 }
 
@@ -2052,6 +2078,25 @@ inline std::string transient_id_text(const json& p) {
     char b[120];
     std::snprintf(b, sizeof b, "%.3g A at %g degC ambient for at most %g s", *a, *ta, *t);
     return b;
+}
+// What a MOSFET record states about its drain current, for the note of a comparison that could not
+// be made: its case-referred ratings, else a time-limited one named with its limit (ABT #4046),
+// else its ambient ones, else none.
+inline std::string mosfet_id_states(const json& rec) {
+    const auto amb = mosfet_id_ambient_points(rec);
+    if (const auto pts = mosfet_id_points(rec); !pts.empty()) {
+        std::string t;
+        for (const auto& [tc, a] : pts) {
+            char b[64];
+            std::snprintf(b, sizeof b, "%s%g A at Tc = %g degC", t.empty() ? "" : ", ", a, tc);
+            t += b;
+        }
+        return "states " + t;
+    }
+    if (const std::string tr = transient_id_text(rec); amb.empty() && !tr.empty())
+        return "states only a time-limited rating, " + tr;
+    return amb.empty() ? std::string("states no drain current rating")
+                       : "states only ambient-referred ratings, " + ambient_id_text(amb);
 }
 // The same for a power dissipation stated only at an ambient temperature (pd_ambient_w / _ta, and
 // pd_ambient_limit_s when it is time-limited).
@@ -10281,22 +10326,61 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
         // comparison when the floor already covers the other side (a substitute's floor at or
         // above the original's 25 degC rating passes; an original's floor above the
         // substitute's 25 degC rating is a proven shortfall, scored against that floor) and
-        // is named, not called "none", when it does not (`igbt_ic_floor_note`).
-        std::string igbt_ic_floor_note;
-        if (cat == "igbt" && std::string(r.key) == "ic") {
-            const auto op = igbt_ic_points(original), sp = igbt_ic_points(cand);
+        // is named, not called "none", when it does not (`case_current_floor_note`).
+        // A MOSFET's drain current (ABT #4196) goes the same way when either record states it in
+        // the points form; two bare numbers are compared at 25 degC as before. When neither states
+        // a 25 degC rating and no case temperature is common, the row is UNVERIFIED with a note
+        // naming both sides (capped like a one-sided rating).
+        std::string case_current_floor_note;
+        const bool fet_points = cat == "mosfet" && std::string(r.key) == "id" &&
+                                (mosfet_id_listed(original) || mosfet_id_listed(cand));
+        if (fet_points || (cat == "igbt" && std::string(r.key) == "ic")) {
+            const char* what = fet_points ? "drain current (Id)" : "collector current (Ic)";
+            const char* sym = fet_points ? "Id" : "Ic";
+            const auto op = fet_points ? mosfet_id_points(original) : igbt_ic_points(original),
+                       sp = fet_points ? mosfet_id_points(cand) : igbt_ic_points(cand);
             std::optional<double> common_tc;
             for (const auto& [tc, a] : op)
                 if (sp.count(tc) && (!common_tc || tc > *common_tc)) common_tc = tc;
-            if (common_tc && *common_tc > 25.0) {
+            if (fet_points && !common_tc && !o && !s) {
+                if (op.empty()) orig_unstated(r.key);
+                params.push_back({{"name", r.key}, {"verdict", UNVERIFIED}});
+                demote();
+                current_rating_one_sided = true;
+                // A continuous rating falls as the case heats: a substitute's rating at a cooler
+                // case, already below the original's at a hotter one, is a proven shortfall. Said
+                // in the note; the verdict stays with the rule above.
+                std::string below;
+                for (const auto& [to, ao] : op)
+                    for (const auto& [ts, as] : sp)
+                        if (below.empty() && ts < to && as < ao) {
+                            char b[240];
+                            std::snprintf(b, sizeof b,
+                                          "; a continuous rating falls as the case heats, so at "
+                                          "%g degC the substitute carries less than the original's "
+                                          "%g A",
+                                          to, ao);
+                            below = b;
+                        }
+                notes.push_back("continuous drain current (Id) not compared: the original " +
+                                mosfet_id_states(original) + "; the substitute " +
+                                mosfet_id_states(cand) +
+                                " — the records state no common case temperature, and ratings at "
+                                "different temperatures are not the same rating" +
+                                below +
+                                "; confirm the drain current both carry from the datasheets before "
+                                "this swap");
+                continue;
+            }
+            if (common_tc && (*common_tc > 25.0 || (fet_points && *common_tc != 25.0))) {
                 o = op.at(*common_tc);
                 s = sp.at(*common_tc);
                 char b[240];
                 std::snprintf(b, sizeof b,
-                              "continuous collector current (Ic) compared at Tc = %g degC, the "
+                              "continuous %s compared at Tc = %g degC, the "
                               "highest case temperature both records state: %g A against the "
                               "original's %g A",
-                              *common_tc, *s, *o);
+                              what, *common_tc, *s, *o);
                 notes.push_back(b);
             } else {
                 auto hot = [&](const std::map<double, double>& pts, const char* whose,
@@ -10305,11 +10389,11 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                         if (!(it->first > 25.0)) break;
                         char b[320];
                         std::snprintf(b, sizeof b,
-                                      "%s states a continuous collector current (Ic) of %g A at "
+                                      "%s states a continuous %s of %g A at "
                                       "Tc = %g degC; %s record states no rating at that case "
-                                      "temperature, so Ic is compared at 25 degC only — confirm "
+                                      "temperature, so %s is compared at 25 degC only — confirm "
                                       "the hot rating from the datasheets",
-                                      whose, it->second, it->first, other);
+                                      whose, what, it->second, it->first, other, sym);
                         notes.push_back(b);
                         break;  // the hottest one names the gap
                     }
@@ -10331,23 +10415,23 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                         if (f->second >= *o) {
                             s = f->second;
                             std::snprintf(b, sizeof b,
-                                          "the substitute states its continuous collector "
-                                          "current (Ic) only at a hotter case: %g A at Tc = %g "
+                                          "the substitute states its continuous %s "
+                                          "only at a hotter case: %g A at Tc = %g "
                                           "degC; a continuous rating falls as the case heats, so "
                                           "at 25 degC it carries at least that, at or above the "
                                           "original's %g A",
-                                          f->second, f->first, *o);
+                                          what, f->second, f->first, *o);
                             notes.push_back(b);
                         } else {
                             std::snprintf(b, sizeof b,
-                                          "the original states a continuous collector current "
-                                          "(Ic) of %g A at 25 degC; the substitute states one "
+                                          "the original states a continuous %s "
+                                          "of %g A at 25 degC; the substitute states one "
                                           "only at a hotter case, %g A at Tc = %g degC — its 25 "
                                           "degC rating is at least that, but whether it reaches "
                                           "the original's is unknown; confirm it from the "
                                           "datasheet before this swap",
-                                          *o, f->second, f->first);
-                            igbt_ic_floor_note = b;
+                                          what, *o, f->second, f->first);
+                            case_current_floor_note = b;
                         }
                     }
                 } else if (!o && s) {
@@ -10355,23 +10439,23 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                         if (*s < f->second) {
                             o = f->second;
                             std::snprintf(b, sizeof b,
-                                          "the original states its continuous collector current "
-                                          "(Ic) only at a hotter case: %g A at Tc = %g degC; a "
+                                          "the original states its continuous %s "
+                                          "only at a hotter case: %g A at Tc = %g degC; a "
                                           "continuous rating falls as the case heats, so at 25 "
                                           "degC it carries at least that — the substitute's %g A "
                                           "at 25 degC is below it",
-                                          f->second, f->first, *s);
+                                          what, f->second, f->first, *s);
                             notes.push_back(b);
                         } else {
                             std::snprintf(b, sizeof b,
-                                          "the substitute states a continuous collector current "
-                                          "(Ic) of %g A at 25 degC; the original states one only "
+                                          "the substitute states a continuous %s "
+                                          "of %g A at 25 degC; the original states one only "
                                           "at a hotter case, %g A at Tc = %g degC — its 25 degC "
                                           "rating is at least that and may exceed the "
                                           "substitute's; confirm the original's 25 degC rating "
                                           "from its datasheet before this swap",
-                                          *s, f->second, f->first);
-                            igbt_ic_floor_note = b;
+                                          what, *s, f->second, f->first);
+                            case_current_floor_note = b;
                         }
                     }
                 }
@@ -10415,16 +10499,9 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                 params.push_back({{"name", r.key}, {"verdict", UNVERIFIED}});
                 demote();
                 current_rating_one_sided = true;
-                auto states = [](const std::map<double, double>& pts, const json& rec) {
-                    // A time-limited rating is named with its limit (ABT #4046).
-                    if (const std::string tr = transient_id_text(rec); pts.empty() && !tr.empty())
-                        return "states only a time-limited rating, " + tr;
-                    return pts.empty() ? std::string("states no drain current rating")
-                                       : "states only ambient-referred ratings, " +
-                                             ambient_id_text(pts);
-                };
                 notes.push_back("continuous drain current (Id) not compared: the original " +
-                                states(op, original) + "; the substitute " + states(sp, cand) +
+                                mosfet_id_states(original) + "; the substitute " +
+                                mosfet_id_states(cand) +
                                 (!op.empty() && !sp.empty()
                                      ? " — no ambient temperature is common to both, and "
                                        "ratings at different ambient temperatures are not the "
@@ -10539,8 +10616,8 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
                         break;
                     }
             }
-            if (!igbt_ic_floor_note.empty())
-                notes.push_back(igbt_ic_floor_note);  // names the hot-only rating (ABT #3648)
+            if (!case_current_floor_note.empty())
+                notes.push_back(case_current_floor_note);  // names the hot-only rating (ABT #3648)
             else if (pulsed_below) {
                 char pb[32];
                 std::snprintf(pb, sizeof pb, "%g A", *pulsed_below);

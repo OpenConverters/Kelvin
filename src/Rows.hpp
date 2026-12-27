@@ -407,8 +407,9 @@ struct MosfetRow : RowBase {
     // Required by the extractor (a record lacking one is unreadable), so never absent. NaN by
     // default all the same (owner 2026-11-15, no defaults): a row nobody filled is not stated.
     double vds_rated = kNaN(), rds_on = kNaN();
-    // NaN when unstated: only a multi-die record whose dies state no Id (see extract_mosfet,
-    // owner 2026-11-13 V1). Never 0 — a filter or margin must read it as not stated.
+    // The Tc = 25 degC rating. NaN when unstated: a multi-die record whose dies state no Id (see
+    // extract_mosfet, owner 2026-11-13 V1), a T_A-only one, or one rated only at a hotter case. Never 0
+    // — a filter or margin must read it as not stated.
     double id_continuous = kNaN();
     // The AMBIENT-referred continuous drain current (Alf 2026-12-09), read only when the record
     // states no case-referred one (no electrical.continuousDrainCurrent): SAS mosfet.json puts
@@ -532,6 +533,14 @@ struct MosfetRow : RowBase {
     // here when vds_rated is left unstated (unstate_retracted_ratings). For the note that names
     // it; never compared and never a rating. NaN = none withdrawn.
     double vds_withdrawn = kNaN();
+    // v34 (ABT #4196): the case-referred |I_D| [A] the record states beside or instead of the
+    // 25 degC one, as IgbtRow::ic_points_tc / ic_points_a: two parallel arrays sorted by case
+    // temperature [degC], filled when SAS continuousDrainCurrent is the points form (its
+    // continuousDrainCurrentAt100C, when stated too, is the 100 degC point), empty for a bare
+    // number. id_100c is continuousDrainCurrentAt100C beside a bare number: the
+    // cross-reference reads it only against a record in the points form. NaN = not stated.
+    std::vector<double> id_points_tc, id_points_a;
+    double id_100c = kNaN();
     // Python evidence tier: no stated (positive) Qg OR datasheet unusable. Written as
     // `!(qg_total > 0)` so an absent (NaN) Qg counts as incomplete — `qg_total <= 0` is false
     // for NaN.
