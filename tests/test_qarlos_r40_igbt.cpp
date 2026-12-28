@@ -157,3 +157,31 @@ TEST_CASE("ABT #3183: IGBT Ic is compared at the highest case temperature both r
         CHECK_FALSE(has_note(c, "Tc = "));
     }
 }
+
+// SAS currentRatingPoint.reference (Alf 2026-12-27). A point with reference "heatsink" is rated at
+// the heatsink temperature T_H (Infineon XHP "I_C at T_H = 45 C"): it is never the Tc = 25 degC
+// rating (ic_continuous) and never a case-temperature point (ic_points_tc); "case" is the same as
+// no reference; any other value throws.
+TEST_CASE("IGBT Ic points: a heatsink-referred point is never a case rating",
+          "[igbt][heatsink]") {
+    {  // A heatsink point at 25 degC beside case points: Ic is the case 80 A, the T_H point is out.
+        json aikw = pts({{80, 25}, {75, 100}});
+        aikw.push_back({{"value", 120}, {"temperature", 25}, {"reference", "heatsink"}});
+        aikw[1]["reference"] = "case";
+        const json rs = rows({{"AIKW75N60CT", aikw}});
+        CHECK(rs.at("AIKW75N60CT").at("ic_continuous").get<double>() == 80);
+        CHECK(rs.at("AIKW75N60CT").at("ic_points_tc") == json::array({25.0, 100.0}));
+        CHECK(rs.at("AIKW75N60CT").at("ic_points_a") == json::array({80.0, 75.0}));
+    }
+    {  // Only a heatsink point: the record is kept with Ic unstated and no case points.
+        const json hs = json::array({{{"value", 75}, {"temperature", 25}, {"reference", "heatsink"}}});
+        const json rs = rows({{"AIKW75N60CT", hs}});
+        REQUIRE(rs.contains("AIKW75N60CT"));
+        CHECK(num_at(rs.at("AIKW75N60CT"), "ic_continuous").is_null());
+        CHECK(rs.at("AIKW75N60CT").at("ic_points_tc").is_null());
+    }
+    {  // An unknown reference throws.
+        const json bad = json::array({{{"value", 75}, {"temperature", 25}, {"reference", "ambient"}}});
+        CHECK_THROWS(rows({{"AIKW75N60CT", bad}}));
+    }
+}

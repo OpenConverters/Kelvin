@@ -146,6 +146,9 @@ if (KELVIN_BUILD_TESTS AND NOT EMSCRIPTEN AND KELVIN_TOP)
     add_executable(test_kelvin
         tests/test_index.cpp
         tests/test_sas_timing_dimension.cpp
+        tests/test_sas_cj_dimension.cpp
+        tests/test_sas_rdson_dimension.cpp
+        tests/test_current_points_reference.cpp
         tests/test_sas_vf_rth_dimension.cpp
         tests/test_select.cpp
         tests/test_requirements.cpp

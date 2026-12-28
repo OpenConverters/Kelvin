@@ -407,6 +407,9 @@ bool pos(const std::optional<double>& x) { return x.has_value() && *x > 0.0; }
 // it; the migrated catalogue holds none. Absent / null is unstated (nullopt). A value the resolver
 // cannot read (an object with no bound, a string) THROWS naming the part: SAS forbids it, and a
 // silent nullopt is exactly the vanishing t_rr this replaces.
+//
+// Diode electrical.junctionCapacitance (SAS cj-dwt) and MOSFET electrical.onResistance (SAS
+// rdson-dwt) use the same reader, maximum first (Alf 2026-12-27, decisions D5 / D4).
 std::optional<double> read_time_limit(const json& elec, const char* key, const std::string& who) {
     const json* v = obj_get(elec, key);
     if (!v) return std::nullopt;
@@ -461,11 +464,31 @@ std::optional<double> rating_magnitude(std::optional<double> v, bool negative_po
     return v;
 }
 
+// SAS currentRatingPoint.reference (Alf 2026-12-27): what a current rating point's temperature is
+// measured at. Absent or "case" = the case T_C; "heatsink" = T_H (Infineon XHP "I_C at T_H =
+// 45 C"); "junction" = T_J (TI LMG3410R070 "I_D 40 A at T_J = 25 C"). Heatsink and junction
+// points are never case ratings: never the 25 C rating, never a case-temperature point. Any other
+// value throws, naming the part and the field.
+enum class PointReference { Case, Heatsink, Junction };
+
+PointReference point_reference(const json& p, const std::string& who, const std::string& field) {
+    const json* r = obj_get(p, "reference");
+    if (!r) return PointReference::Case;
+    if (r->is_string()) {
+        const auto& v = r->get_ref<const std::string&>();
+        if (v == "case") return PointReference::Case;
+        if (v == "heatsink") return PointReference::Heatsink;
+        if (v == "junction") return PointReference::Junction;
+    }
+    throw std::runtime_error(who + ": " + field + " point reference is not \"case\", "
+                             "\"heatsink\" or \"junction\"");
+}
+
 // SAS utils.json continuousCurrentRating, list branch (igbt continuousCollectorCurrent, mosfet
-// continuousDrainCurrent): [{value [A], temperature [C]}], each rating at its own case temperature
+// continuousDrainCurrent): [{value [A], temperature [C], reference?}], each rating at its own temperature
 // (a bare number is the Tc = 25 C rating). The row's ic_continuous / id_continuous is that 25 C
-// rating -- every current filter and tiebreak compares it -- so a list yields only a point stated
-// at 25 C. A list without one leaves the rating unstated: nullopt, never a value derated or
+// rating -- every current filter and tiebreak compares it -- so a list yields only a CASE point
+// stated at 25 C. A list without one leaves the rating unstated: nullopt, never a value derated or
 // extrapolated to 25 C. A malformed point throws with the part, as the curve readers do: the
 // schema requires both numbers. The value comes back as stated (a P-channel one is negative).
 std::optional<double> case_current_at_25c(const json& pts, const std::string& who,
@@ -478,6 +501,7 @@ std::optional<double> case_current_at_25c(const json& pts, const std::string& wh
         if (!v || !t || !v->is_number() || v->is_boolean() || !t->is_number() || t->is_boolean())
             throw std::runtime_error(who + ": " + field + " point is not "
                                      "{value, temperature} numbers");
+        if (point_reference(p, who, field) != PointReference::Case) continue;  // T_H / T_J
         if (t->get<double>() == 25.0) {
             if (at25 && *at25 != v->get<double>())
                 throw std::runtime_error(who + ": " + field + " states two "
@@ -490,11 +514,13 @@ std::optional<double> case_current_at_25c(const json& pts, const std::string& wh
 
 // The same list (already checked by case_current_at_25c) by case temperature, as magnitudes, so
 // the cross-reference can compare at the highest temperature both records state. Two points at one
-// temperature with different values throw, like the 25 degC case above.
+// temperature with different values throw, like the 25 degC case above. Heatsink- and
+// junction-referred points are left out: the row's points are CASE temperatures only.
 std::map<double, double> case_current_points(const json& pts, const std::string& who,
                                              const std::string& field, bool negative_polarity) {
     std::map<double, double> by_tc;
     for (const auto& p : pts) {
+        if (point_reference(p, who, field) != PointReference::Case) continue;
         const double t = p.at("temperature").get<double>();
         const auto v = rating_magnitude(p.at("value").get<double>(), negative_polarity);
         if (!v || !(*v > 0))
@@ -1163,7 +1189,11 @@ std::optional<MosfetRow> extract_mosfet(const json& env) {
                                ? case_current_at_25c(*id_field, *mpn, "continuousDrainCurrent")
                                : get_num(*elec, "continuousDrainCurrent");
     auto id = rating_magnitude(id_stated, p_channel);
-    auto rds = get_num(*elec, "onResistance");
+    // R_DS(on) (Alf 2026-12-27, SAS rdson-dwt): a PEAS dimensionWithTolerance, the printed typical
+    // in nominal, the guaranteed maximum in maximum. get_num returned nullopt for the object, which
+    // dropped EVERY MOSFET from the index. Resolved MAXIMUM first (decision D4): rds_on feeds the
+    // maximumOnResistance filter, the lower-is-better compare and the worst-case conduction loss.
+    auto rds = read_time_limit(*elec, "onResistance", *mpn);
     if (!pos(vds) || !pos(rds)) return std::nullopt;
     // Id is required, with ONE exception (owner 2026-11-13, V1): a multi-die record whose
     // dies (identical, see above) state no continuousDrainCurrent at all and that has no
@@ -1233,7 +1263,7 @@ std::optional<MosfetRow> extract_mosfet(const json& env) {
             if (!fresh && p.amps < it->second) it->second = p.amps;
         }
     }
-    const bool id_only_hotter = id_listed && !id_stated;  // a list with no 25 C point
+    const bool id_only_hotter = id_listed && !id_stated;  // a list with no 25 C case point
     if (!pos(id) && !id_unstated_on_dies && !states_ambient_id && !id_only_hotter)
         return std::nullopt;
 
@@ -1654,7 +1684,9 @@ std::optional<DiodeRow> extract_diode(const json& env) {
     if (auto v = get_num(*elec, "clampingCurrent"); pos(v)) r.clamping_current = *v;
     if (auto v = get_num(*elec, "peakPulsePower"); pos(v)) r.peak_pulse_power = *v;
     if (auto v = get_num(*elec, "peakPulseCurrent"); pos(v)) r.peak_pulse_current = *v;
-    if (auto v = get_num(*elec, "junctionCapacitance"); pos(v)) r.junction_capacitance = *v;
+    // C_j (Alf 2026-12-27, SAS cj-dwt): a dimensionWithTolerance, MAXIMUM first like t_rr (D5).
+    if (auto v = read_time_limit(*elec, "junctionCapacitance", *mpn); pos(v))
+        r.junction_capacitance = *v;
     // Its bias basis (v21): 0 V is a real basis, so not `pos`; a negative is unreadable.
     if (auto v = get_num(*elec, "junctionCapacitanceVr"); v && *v >= 0.0)
         r.junction_capacitance_vr = *v;
