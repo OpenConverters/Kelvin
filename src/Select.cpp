@@ -1092,6 +1092,7 @@ json select_controller(const Shard<ControllerRow>& shard, const ControllerConstr
                          {"topologySpecific", std::get<2>(r)}};
         cd["evidence"] = {{"vrefPresent", x->has_vref()},
                           {"category", x->category},
+                          {"isProduction", x->status == "production"},
                           {"integratedDriver", x->integrated_driver}};
         if (status_unverified(*x, c.exclude_discontinued)) mark_status_unverified(cd);
         cands.push_back(std::move(cd));

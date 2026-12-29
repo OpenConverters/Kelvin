@@ -67,11 +67,24 @@ namespace browse {
 using json = nlohmann::json;
 
 // ---- per-family field tables (pointer-to-member, so one engine walks every family) ----------
+// A yes/no field: a member of the row, or a value computed from the row.
+template <class Row>
+class BoolField {
+public:
+    BoolField(bool Row::*member) : member_(member) {}
+    BoolField(bool (*value)(const Row&)) : value_(value) {}
+    bool operator()(const Row& r) const { return member_ ? r.*member_ : value_(r); }
+
+private:
+    bool Row::*member_ = nullptr;
+    bool (*value_)(const Row&) = nullptr;
+};
+
 template <class Row>
 struct FieldTable {
     std::vector<std::pair<const char*, double Row::*>> nums;
     std::vector<std::pair<const char*, std::string Row::*>> strs;   // facetable
-    std::vector<std::pair<const char*, bool Row::*>> bools;
+    std::vector<std::pair<const char*, BoolField<Row>>> bools;
     std::vector<std::pair<const char*, std::vector<std::string> Row::*>> lists;  // facetable
 };
 
@@ -230,7 +243,9 @@ inline const FieldTable<ControllerRow>& fields<ControllerRow>() {
          {"body_height", &ControllerRow::height_m}},
         {{"category", &ControllerRow::category}},
         {{"integrated_fet", &ControllerRow::integrated_fet},
-         {"integrated_driver", &ControllerRow::integrated_driver}},
+         {"integrated_driver", &ControllerRow::integrated_driver},
+         // Computed: the controller row carries the status as text only (ABT #4307).
+         {"is_production", +[](const ControllerRow& r) { return r.status == "production"; }}},
         {{"topologies", &ControllerRow::topologies}}};
     return t;
 }
@@ -1115,7 +1130,7 @@ bool matches(const Row& row, const FieldTable<Row>& t, const Query<Row>& q, cons
         if (!any) return false;
     }
     for (const auto& [i, want] : q.bool_filters) {
-        if ((row.*(t.bools[i].second)) != want) return false;
+        if (t.bools[i].second(row) != want) return false;
     }
     for (const auto& [i, vals] : q.list_filters) {
         if (skip.kind == 2 && skip.index == i) continue;
@@ -1280,7 +1295,7 @@ json browse_rows(const Shard<Row>& shard, const json& query) {
             else o[name] = v;
         }
         for (const auto& [name, mem] : t.strs) o[name] = r.*mem;
-        for (const auto& [name, mem] : t.bools) o[name] = r.*mem;
+        for (const auto& [name, value] : t.bools) o[name] = value(r);
         for (const auto& [name, mem] : t.lists) o[name] = r.*mem;
         scalar_extra_json(r, o);
         if constexpr (row_has_curves<Row>) {

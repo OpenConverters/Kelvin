@@ -352,6 +352,25 @@ TEST_CASE("browse: controller topologies list facet + filter", "[browse]") {
     REQUIRE(f.at("total").get<uint64_t>() == topo[0][1].get<uint64_t>());
 }
 
+// ABT #4307: the site's home page read "status not indexed" for the controllers, because browse
+// had no is_production for them, while 1,564 of the 2,133 records here state "production".
+TEST_CASE("browse: controllers filter by production status", "[browse]") {
+    auto shard = build_controller_shard(fixtures_dir() + "/controllers.ndjson");
+    const auto total = [&](bool want) {
+        return browse::browse_rows(shard, json{{"filters", {{"is_production", want}}}, {"limit", 0}})
+            .at("total").get<uint64_t>();
+    };
+    uint64_t production = 0;
+    for (const auto& r : shard.rows) production += r.status == "production";
+    REQUIRE(production > 0);
+    REQUIRE(production < shard.rows.size());
+    CHECK(total(true) == production);
+    CHECK(total(false) == shard.rows.size() - production);  // not stated counts as not production
+    const json rows = browse::browse_rows(shard, json{{"limit", 1000}}).at("rows");
+    for (const auto& r : rows)
+        CHECK(r.at("is_production").get<bool>() == (r.at("lifecycleStatus") == json("production")));
+}
+
 TEST_CASE("browse: Engine guards an unloaded family when there is no data dir", "[browse]") {
     api::Engine eng("", "", /*quiet=*/true);
     REQUIRE_THROWS_AS(eng.browse("mosfet", json::object()), InvalidOptions);
