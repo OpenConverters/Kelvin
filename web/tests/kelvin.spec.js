@@ -72,8 +72,9 @@ test.describe('kelvin site', () => {
     await page.getByRole('button', { name: 'Find parts' }).click()
     await expect(page.locator('.cand').first()).toBeVisible({ timeout: 30_000 })
     // deterministic engine: same question, same answer. XP10TN028YT since TAS 6bcb7bb corrected
-    // the TI NexFET records (ABT #2426; owner-approved expectation change, 2026-11-15)
-    await expect(page.locator('.cand').first().locator('.mpn-link')).toHaveText('XP10TN028YT')
+    // the TI NexFET records (ABT #2426; owner-approved expectation change, 2026-11-15); SQ4064EY
+    // since TAS 675f7e1 gave its record the datasheet curves (owner-approved, 2026-12-29)
+    await expect(page.locator('.cand').first().locator('.mpn-link')).toHaveText('SQ4064EY')
     await expect(page.locator('.cand').first().locator('.meter.pass').first()).toBeVisible()
   })
 

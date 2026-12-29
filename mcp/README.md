@@ -110,7 +110,7 @@ is queried with filters, not paged out. To update: rsync `mcp/` to the box and
 **Memory.** All families together need more than the machine can give (about 3.7 GB for capacitors,
 resistors and connectors in the engine, 2.6 GB in a worker), so the unit file limits what is held
 as well as what is allowed: `KELVIN_ENGINE_MAX_FAMILIES=1`, `KELVIN_XREF_MAX_FAMILIES=1`,
-`KELVIN_XREF_IDLE_SECONDS=120`, `KELVIN_MEMORY_BUDGET_MB=3000`, `MemoryMax=4G` and
+`KELVIN_XREF_IDLE_SECONDS=120`, `KELVIN_MEMORY_BUDGET_MB=3200`, `MemoryMax=4G` and
 `MemorySwapMax=0` (without it the service pushes the rest of the machine into swap instead of being
 stopped). The price is a cold load when callers alternate between families. Production also has a drop-in the unit file does not carry, because it
 names that machine's disk: `IOReadBandwidthMax=/dev/sda 40M`.
@@ -118,7 +118,8 @@ names that machine's disk: `IOReadBandwidthMax=/dev/sda 40M`.
 The first two limit one holder each; `KELVIN_MEMORY_BUDGET_MB` limits their sum (capacitor in the
 engine beside another large family in the worker, 1.88 + 1.24 GB, was the OOM kill of 2026-12-25).
 A family counts as 6 times its `.kidx` in the engine and 3.5 times its `.kidx` and `.curves.kidx`
-in a worker. So capacitor in both does not fit in 3000: a search and then a cross-reference of
+in a worker. The resistors of format 35 (525 MB) count 3151 in the engine: a
+budget below that refuses every resistor search. Capacitor in both does not fit in 3200: a search and then a cross-reference of
 capacitors loads the family again each time. After a family has pushed another out it is kept for
 10 s, so callers alternating between two large families take turns. A BOM counts as every family,
 more than this budget: serve BOMs from an instance without one. A family that alone passes the

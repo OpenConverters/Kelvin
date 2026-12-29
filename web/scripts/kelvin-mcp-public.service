@@ -28,7 +28,7 @@ Environment=KELVIN_USAGE_LOG=/cache/kelvin-mcp-public/usage/usage.jsonl
 Environment=KELVIN_ENGINE_MAX_FAMILIES=1
 Environment=KELVIN_XREF_MAX_FAMILIES=1
 Environment=KELVIN_XREF_IDLE_SECONDS=120
-Environment=KELVIN_MEMORY_BUDGET_MB=3000
+Environment=KELVIN_MEMORY_BUDGET_MB=3200
 # Product telemetry: the same two sinks the web app uses (oc-telemetry -> Postgres, shared Umami).
 Environment=KELVIN_TELEMETRY_URL=http://127.0.0.1:8787/telemetry
 Environment=KELVIN_UMAMI_URL=http://127.0.0.1:3000/stats/api/send

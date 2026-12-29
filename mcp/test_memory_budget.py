@@ -320,6 +320,11 @@ def test_the_budget_comes_from_the_environment(monkeypatch):
             S._memory_budget()
 
 
+# Shard bytes of the live v35 release (2026-12-29), .kidx and .curves.kidx.
+V35_CAPACITOR = (330_950_199, 131_640_184)
+V35_RESISTOR = (525_153_523, 0)
+
+
 def test_the_unit_file_budget_refuses_the_sum_that_was_killed():
     unit = (Path(__file__).parent.parent / "web/scripts/kelvin-mcp-public.service").read_text()
     lines = unit.splitlines()
@@ -327,4 +332,11 @@ def test_the_unit_file_budget_refuses_the_sum_that_was_killed():
                   and not l.startswith("#"))
     cap = next(l.split("=")[1] for l in lines if l.startswith("MemoryMax="))
     assert cap == "4G"
-    assert 1880 < budget < 1880 + 1240, "capacitor alone must fit, the pair of 2026-12-25 must not"
+    # By the server's own estimates (Alf 2026-12-29; before: 1880 < budget < 3120, the measured
+    # sizes of the kill of 2026-12-25). The largest family alone must fit, or every call for it is
+    # refused; capacitor and resistor together, the kill of 2026-12-29, must not.
+    engine = lambda shard: shard[0] * S.ENGINE_BYTES_PER_SHARD_BYTE / 1e6
+    worker = lambda shard: sum(shard) * S.XREF_BYTES_PER_SHARD_BYTE / 1e6
+    assert budget >= engine(V35_RESISTOR), "resistor alone must fit"
+    assert budget < engine(V35_CAPACITOR) + worker(V35_RESISTOR)
+    assert budget < engine(V35_RESISTOR) + worker(V35_CAPACITOR)
