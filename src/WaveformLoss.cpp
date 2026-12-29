@@ -159,13 +159,24 @@ MosfetLoss loss(const Mosfet& m, const Position& p, const Drive& drive) {
     return l;
 }
 
+bool runs_as_diode(const Position& p) {
+    if (p.bothWays) return false;
+    double peak = 0, against = 0;
+    for (const Position::Stretch& s : p.stretches) {
+        peak = std::max({peak, std::abs(s.start), std::abs(s.end)});
+        against = std::max({against, s.start, s.end});
+    }
+    return against <= 1e-9 * peak;
+}
+
 SchottkyLoss loss(const Schottky& part, const Position& p) {
-    double peak = 0;
-    for (const Position::Stretch& s : p.stretches) peak = std::max({peak, std::abs(s.start), std::abs(s.end)});
-    if (p.bothWays) fail(LossErrorReason::PositionUnsuitable, "", "it blocks both ways");
+    if (!runs_as_diode(p)) fail(LossErrorReason::PositionUnsuitable, "", "it blocks both ways, or conducts against a diode's direction");
+    // A half sine given by its two ends alone carries nothing, and a diode would seem to lose nothing.
+    double squares = 0;
+    for (const Position::Stretch& s : p.stretches) squares += (s.start * s.start + s.start * s.end + s.end * s.end) / 3 * s.duration;
+    if (std::abs(std::sqrt(squares / p.period) - p.rms) > 0.01 * p.rms) fail(LossErrorReason::InputInvalid, "", "position: its stretches do not carry its rms current");
     SchottkyLoss l{0, capacitance_loss(part.capacitance, p)};
     for (const Position::Stretch& s : p.stretches) {
-        if (std::max(s.start, s.end) > 1e-9 * peak) fail(LossErrorReason::PositionUnsuitable, "", "it conducts against a diode's direction");
         // The forward power along a straight current, by Simpson's rule. Below the curve's first point its voltage is that point's: a little too much.
         const auto power = [&](double i) { return i <= 0 ? 0 : i * part.forward.at(std::max(i, part.forward.x.front())); };
         l.conduction += (power(-s.start) + 4 * power(-(s.start + s.end) / 2) + power(-s.end)) / 6 * s.duration / p.period;

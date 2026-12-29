@@ -136,9 +136,13 @@ std::vector<Choice> Selector::best(const std::vector<Position>& position, double
         if (m.ratedVoltage * voltageUse < blocked || m.outputCapacitance.x.back() < blocked || devices * rms * rms * m.onResistance >= worst()) continue;
         consider(e, Choice::Family::Mosfet, [&](const Position& p) { return loss(m, p, drive_).total(); });
     }
+    // What the kernel would refuse, seen beforehand: an exception for each of hundreds of diodes took half the time of a search.
+    if (!std::all_of(position.begin(), position.end(), runs_as_diode)) return out;
+    double forward = 0;
+    for (const Position& p : position) for (const auto& s : p.stretches) forward = std::max({forward, -s.start, -s.end});
     for (const auto& e : schottkys_) {
         const Schottky& d = e.part;
-        if (d.ratedVoltage * voltageUse < blocked || d.capacitance.x.back() < blocked) continue;
+        if (d.ratedVoltage * voltageUse < blocked || d.capacitance.x.back() < blocked || d.forward.x.back() < forward) continue;
         consider(e, Choice::Family::Schottky, [&](const Position& p) { return loss(d, p).total(); });
     }
     return out;

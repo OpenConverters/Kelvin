@@ -118,7 +118,8 @@ struct SchottkyLoss {
     double conduction, capacitance;
     double total() const { return conduction + capacitance; }
 };
+bool runs_as_diode(const Position& position);  // it blocks one way and its current only runs the other; else no diode suits
 MosfetLoss loss(const Mosfet& part, const Position& position, const Drive& drive);  // of both with bothWays
-SchottkyLoss loss(const Schottky& part, const Position& position);
+SchottkyLoss loss(const Schottky& part, const Position& position);  // InputInvalid if the stretches do not carry the rms current, to 1 %
 
 }  // namespace kelvin::waveform

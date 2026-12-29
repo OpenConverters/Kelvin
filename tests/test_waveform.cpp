@@ -127,7 +127,7 @@ TEST_CASE("waveform: a capacitance curve and a Schottky diode by hand", "[wavefo
     CHECK(refusal([&] { stored(c, 21); }).first == LossErrorReason::CurveRange);
     CHECK(refusal([&] { stored(Curve{{2, 10}, {1e-9, 1e-9}}, 5); }).first == LossErrorReason::CurveRange);
     const Schottky d{"D", 60, {{0, 10}, {0.3, 0.5}}, {{0, 60}, {1e-9, 1e-9}}};
-    const Position p{40, false, 1, 10e-6, {{4e-6, 40, 0, 0, false}, {6e-6, 0, -8, -4, true}}, {true, false}};
+    const Position p{40, false, std::sqrt(0.6 * 112 / 3), 10e-6, {{4e-6, 40, 0, 0, false}, {6e-6, 0, -8, -4, true}}, {true, false}};
     const SchottkyLoss l = loss(d, p);
     // 0.3 I + 0.02 I^2 over 8 to 4 A: 1.8 + 0.02 (64 + 32 + 16) / 3.
     CHECK_THAT(l.conduction, WithinRel(0.6 * (1.8 + 0.02 * 112 / 3), 1e-12));
@@ -135,6 +135,16 @@ TEST_CASE("waveform: a capacitance curve and a Schottky diode by hand", "[wavefo
     Position forwards = p;
     forwards.stretches[1].end = 1;
     CHECK(refusal([&] { loss(d, forwards); }).first == LossErrorReason::PositionUnsuitable);
+    // Half a sine of 10 A peak: by its two ends alone it would cost nothing. In 20 straight pieces it is right.
+    const double pi = std::acos(-1.0);
+    Position sine{40, false, 5, 10e-6, {{5e-6, 40, 0, 0, false}, {5e-6, 0, 0, 0, true}}, {false, false}};
+    CHECK(refusal([&] { loss(d, sine); }).first == LossErrorReason::InputInvalid);
+    sine.stretches.pop_back();
+    for (int i = 0; i < 20; ++i) sine.stretches.push_back({0.25e-6, 0, -10 * std::sin(pi * i / 20), -10 * std::sin(pi * (i + 1) / 20), true});
+    sine.hard.assign(21, false);
+    CHECK_THAT(loss(d, sine).conduction, WithinRel(0.3 * 10 / pi + 0.02 * 25, 5e-3));   // the mean and the rms of half a sine
+    sine.rms *= 1.02;
+    CHECK(refusal([&] { loss(d, sine); }).first == LossErrorReason::InputInvalid);
 }
 
 TEST_CASE("waveform: the record's values reach the kernel through a shard", "[waveform]") {
@@ -270,9 +280,14 @@ TEST_CASE("waveform: the best parts are those of a brute-force choice", "[wavefo
             diodes.push_back(d);
         }
     }
+    for (int i = 0; i < 40; ++i) {  // the best diodes of all, but their forward voltage is known up to a current that some positions exceed
+        DiodeRow d = schottky_row("D" + std::to_string(i) + " short", 200, 0.1);
+        d.curves.mut().vf_curve = points({0, 5 + static_cast<float>(i) / 2}, {1e-4f, 2e-4f + 1e-6f * static_cast<float>(i)});
+        diodes.push_back(d);
+    }
     const Selector selector(of(mosfets), of(diodes), DRIVE, 3, true);
     CHECK(selector.mosfets() < 115);
-    std::size_t asked = 0, withDiode = 0, two = 0, laterWorst = 0;
+    std::size_t asked = 0, withDiode = 0, two = 0, laterWorst = 0, beyond = 0, within = 0;
     for (int trial = 0; trial < 60; ++trial) {
         std::vector<Position> at;
         const bool both = trial % 5 == 0, backwards = trial % 2 == 1;
@@ -280,10 +295,16 @@ TEST_CASE("waveform: the best parts are those of a brute-force choice", "[wavefo
             Position p = backwards ? rectifier() : transistor();
             const double v = factor() * 0.8, i = factor() * 2;
             p.blocked *= v;
-            p.rms *= i;
             p.bothWays = both;
             if (trial % 3 == 0) p.hard = {false, false};   // no capacitance costs anything
-            for (auto& s : p.stretches) { s.voltage *= v; s.start *= i; s.end *= i; }
+            double squares = 0;
+            for (auto& s : p.stretches) {
+                s.voltage *= v;
+                s.start *= i;
+                s.end *= i * (trial % 4 == 3 ? 1.3 : 1);
+                squares += (s.start * s.start + s.start * s.end + s.end * s.end) / 3 * s.duration;
+            }
+            p.rms = std::sqrt(squares / p.period);
             at.push_back(p);
         }
         double blocked = 0;
@@ -308,12 +329,16 @@ TEST_CASE("waveform: the best parts are those of a brute-force choice", "[wavefo
             CHECK(found[i].devices == (both ? 2 : 1));
             CHECK((found[i].family == Choice::Family::Schottky) == (found[i].mpn[0] == 'D'));
             withDiode += found[i].family == Choice::Family::Schottky;
+            within += (found[i].mpn.find(" short") != std::string::npos);
             laterWorst += found[i].watts[0] < found[i].worst;
         }
+        double peak = 0;
+        for (const auto& p : at) for (const auto& s : p.stretches) peak = std::max({peak, -s.start, -s.end});
+        beyond += !both && backwards && peak > 5;
         two += both;
         ++asked;
     }
-    CHECK((asked == 60 && withDiode > 0 && two > 0 && laterWorst > 0));
+    CHECK((asked == 60 && withDiode > 0 && two > 0 && laterWorst > 0 && within > 0 && beyond > 0));
 }
 
 TEST_CASE("waveform: discontinued parts are refused, an unstated status is marked", "[waveform]") {
