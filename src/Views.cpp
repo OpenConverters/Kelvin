@@ -1378,6 +1378,16 @@ std::optional<MosfetRow> extract_mosfet(const json& env) {
     if (auto v = read_time_limit(*elec, "reverseRecoveryTime", r.mpn); v && *v >= 0.0) r.trr = *v;
     if (auto v = rating_magnitude(get_num(*elec, "totalGateChargeVgs"), p_channel); pos(v))
         r.qg_vgs = *v;
+    // What the losses of a waveform need beside these (ABT #4247): the typical value of each.
+    const auto typical = [&](const char* key, double& to) {
+        if (auto v = rating_magnitude(read_nominal(*elec, "electrical", key, r.mpn), p_channel); pos(v)) to = *v;
+    };
+    typical("internalGateResistance", r.gate_resistance);
+    typical("gateThresholdVoltage", r.vgs_threshold);
+    typical("gatePlateauVoltage", r.vgs_plateau);
+    typical("bodyDiodeForwardVoltage", r.vsd);
+    if (const json* t = obj_get(*elec, "reverseRecoveryTestConditions"); t && t->is_object())
+        if (auto v = rating_magnitude(get_num(*t, "currentSlope"), p_channel); pos(v)) r.qrr_didt = *v;
     // The Coss(Vds), Rds(on)(Tj) and gate-charge curves the loss terms read are the row's
     // measured curves below (read_named_curve: one set, with the conditions each states).
     if (vgs) r.vgs_threshold_max = *vgs;

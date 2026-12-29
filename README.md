@@ -38,6 +38,13 @@ Sibling of [Kirchhoff](../Kirchhoff) and [Heaviside](../Heaviside). Design docs 
   `minimumSampleRate`, `maximumOnResistance`, `architecture`, `inputStage` (a key that does not
   apply to the type is refused).
 
+- **By waveform (2026-12-29, C++ only):** for a caller that has the waveforms of a converter's switch,
+  `kelvin::waveform::Selector` (`src/WaveformSelect.hpp`) ranks MOSFETs and Schottky diodes by their
+  calculated loss at the worst operating point: conduction, switching, output charge, gate drive,
+  body diode and its recovery (`src/WaveformLoss.hpp`). A part with a missing value is refused, one
+  without a stated production status is marked. Shannon chooses every semiconductor with it. It has
+  no JSON form yet, and the buck positions of `lossOperatingPoint` keep their own formulas.
+
 (Analog ICs + the cross-ref ranker are further follow-ups; magnetics stay with MKF; connectors
 have no requirements emitter yet.)
 

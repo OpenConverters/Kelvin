@@ -541,6 +541,15 @@ struct MosfetRow : RowBase {
     // cross-reference reads it only against a record in the points form. NaN = not stated.
     std::vector<double> id_points_tc, id_points_a;
     double id_100c = kNaN();
+    // v35 (Alf 2026-12-29, ABT #4247): what the losses of a waveform need beside the fields above
+    // (WaveformLoss.hpp), NaN when not stated. electrical.internalGateResistance [ohm],
+    // gateThresholdVoltage and gatePlateauVoltage [V], bodyDiodeForwardVoltage [V], each resolved
+    // with PEAS::resolve_dimensional_values (nominal, or the middle of a stated range): a loss is
+    // of a typical part, where vgs_threshold_max above is a limit. qrr_didt: the current slope
+    // [A/s] at which reverseRecoveryCharge was measured
+    // (reverseRecoveryTestConditions.currentSlope); the charge depends on it. Magnitudes for a
+    // P-channel part.
+    double gate_resistance = kNaN(), vgs_threshold = kNaN(), vgs_plateau = kNaN(), vsd = kNaN(), qrr_didt = kNaN();
     // Python evidence tier: no stated (positive) Qg OR datasheet unusable. Written as
     // `!(qg_total > 0)` so an absent (NaN) Qg counts as incomplete — `qg_total <= 0` is false
     // for NaN.
