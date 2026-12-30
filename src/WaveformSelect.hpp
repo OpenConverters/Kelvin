@@ -35,7 +35,10 @@ class Selector {
     // The same position at each operating point, and the share (0 to 1] of a part's rated voltage
     // that may be used. The least loss first; fewer than `count` if fewer parts suit, none if none
     // does. LossError InputInvalid for a position that is not one.
-    std::vector<Choice> best(const std::vector<Position>& position, double voltageUse, std::size_t count) const;
+    // Offer::Diodes: for a place that has to conduct by itself, such as a clamp's.
+    enum class Offer { All, Diodes };
+    std::vector<Choice> best(const std::vector<Position>& position, double voltageUse, std::size_t count,
+                             Offer offer = Offer::All) const;
 
     std::size_t mosfets() const { return mosfets_.size(); }
     std::size_t schottkys() const { return schottkys_.size(); }

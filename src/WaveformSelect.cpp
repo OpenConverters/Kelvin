@@ -99,7 +99,7 @@ void Selector::drop_beaten() {
     mosfets_ = std::move(kept);
 }
 
-std::vector<Choice> Selector::best(const std::vector<Position>& position, double voltageUse, std::size_t count) const {
+std::vector<Choice> Selector::best(const std::vector<Position>& position, double voltageUse, std::size_t count, Offer offer) const {
     if (position.empty()) throw LossError(LossErrorReason::InputInvalid, "", "no operating point");
     if (count == 0 || count > most_) throw LossError(LossErrorReason::InputInvalid, "", "more parts asked for than the selector keeps, or none");
     if (!(voltageUse > 0 && voltageUse <= 1)) throw LossError(LossErrorReason::InputInvalid, "", "share of the rated voltage");
@@ -131,7 +131,7 @@ std::vector<Choice> Selector::best(const std::vector<Position>& position, double
     };
     // The capacitance must be known up to the blocked voltage even where it costs nothing: whoever
     // simulates the choice needs it.
-    for (const auto& e : mosfets_) {
+    if (offer == Offer::All) for (const auto& e : mosfets_) {
         const Mosfet& m = e.part;
         if (m.ratedVoltage * voltageUse < blocked || m.outputCapacitance.x.back() < blocked || devices * rms * rms * m.onResistance >= worst()) continue;
         consider(e, Choice::Family::Mosfet, [&](const Position& p) { return loss(m, p, drive_).total(); });
