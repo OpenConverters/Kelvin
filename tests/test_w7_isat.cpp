@@ -217,6 +217,39 @@ TEST_CASE("ABT #4040: the same on two L(I) curves", "[w7-isat][abt4040][crossref
     CHECK_FALSE(has_note(u, "at least"));
 }
 
+// ── ABT #1945 (Alf 2026-12-30): the criteria both curves reach decide ───────────────────────
+// Before: 74404042100 "unverified" (20 and 30 % lie past the original's curve) and so below
+// 744045008, compared at one point only. Records verbatim from TAS 675f7e1.
+TEST_CASE("ABT #1945: Isat passes on the drops both curves reach, and names the others",
+          "[w7-isat][abt1945][crossref][magnetic]") {
+    const json rows =
+        rows_by_mpn(kelvin::build_magnetic_shard(fixture("isat_1945_magnetic.ndjson")));
+    REQUIRE(rows.size() == 3);
+    const json orig = magnetic_spec(rows.at("LPS4018-103MRC"));
+    const json sub = magnetic_spec(rows.at("74404042100"));
+    const auto two = isat::compare_curves(orig, sub, 0.9);
+    REQUIRE(two.applies);
+    REQUIRE(two.rows.size() == 3);
+    CHECK(std::string(two.rows[0].verdict) == "pass");
+    CHECK(std::string(two.rows[1].verdict) == "unverified");
+    CHECK(std::string(two.rows[2].verdict) == "unverified");
+    CHECK(std::string(two.verdict) == "pass");
+
+    const json r = kelvin::crossref::cross_reference(
+        "magnetic", orig, json::array({magnetic_spec(rows.at("744045008")), sub}));
+    INFO(r.dump(1));
+    CHECK(r.at("candidates").at(0).at("mpn") == "74404042100");
+    const json& c = *cand(r, "74404042100");
+    CHECK(verdict_of(c, "saturation_current") == "pass");
+    CHECK(has_note(c, "not compared at 20, 30 % drop"));
+
+    // A drop both reach and the substitute misses still fails, whatever the unread ones.
+    std::vector<isat::CurveCriterion> fails = two.rows;
+    fails[0].verdict = "fail";
+    CHECK(std::string(isat::criteria_verdict(fails)) == "fail");
+    CHECK(isat::uncompared_criteria(fails).empty());
+}
+
 // The other way round the bound is the SUBSTITUTE's, which proves nothing the rule allows.
 TEST_CASE("ABT #4040: a substitute's curve that ends early gives no bound",
           "[w7-isat][abt4040][crossref][magnetic]") {

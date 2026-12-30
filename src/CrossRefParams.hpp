@@ -712,7 +712,10 @@ inline std::string temperature_note(const StatedPair& p) {
 // rule magnetic_saturation_from_bias_curve uses — and never extrapolated: a drop the curve
 // does not reach inside its measured range is UNVERIFIED for that criterion. Per criterion the
 // like-for-like rule of compare(): substitute >= margin x original -> PASS, else FAIL.
-// Worst: FAIL, then UNVERIFIED, then PASS.
+// Over the criteria (criteria_verdict): any FAIL fails; otherwise the criteria both curves reach
+// decide and pass, and a note names the ones not compared (Alf 2026-12-30, ABT #1945: an unread
+// 20 % and 30 % left 74404042100, better than LPS4018-103MRC at 10 %, below a part compared at one
+// point). No criterion read on both: UNVERIFIED.
 struct BiasCurve {
     std::vector<double> current, ratio;
     std::optional<double> temperature;  // degC the curve is stated at (owner 2026-11-14)
@@ -817,6 +820,28 @@ inline void prove_shortfall_past_curve_end(CurveCriterion& row, const BiasCurve&
     row.orig_at_least = true;
     row.verdict = FAIL;
 }
+inline const char* criteria_verdict(const std::vector<CurveCriterion>& rows) {
+    bool passed = false;
+    for (const auto& row : rows) {
+        if (std::string(row.verdict) == FAIL) return FAIL;
+        passed = passed || std::string(row.verdict) == PASS;
+    }
+    return passed ? PASS : UNVERIFIED;
+}
+// "; not compared at 20, 30 % drop: ..." when the axis passes on the other criteria.
+inline std::string uncompared_criteria(const std::vector<CurveCriterion>& rows) {
+    if (std::string(criteria_verdict(rows)) != PASS) return "";
+    std::string list;
+    for (const auto& row : rows) {
+        if (std::string(row.verdict) != UNVERIFIED) continue;
+        char buf[32];
+        std::snprintf(buf, sizeof buf, "%g", row.drop_pct);
+        list += (list.empty() ? "" : ", ") + std::string(buf);
+    }
+    if (list.empty()) return "";
+    return "; not compared at " + list + " % drop, which a curve does not reach: check those before "
+           "running past the compared current";
+}
 // "30 % drop 2.8 A vs at least 3.31 A; ..." (substitute vs original), for the notes.
 inline std::string curve_readings(const std::vector<CurveCriterion>& rows) {
     std::string list;
@@ -893,9 +918,6 @@ inline CurveCompare compare_curves(const nlohmann::json& orig, const nlohmann::j
             return out;
         }
     }
-    auto rank = [](const char* v) {
-        return std::string(v) == FAIL ? 2 : std::string(v) == UNVERIFIED ? 1 : 0;
-    };
     double worst_ratio = 0;
     for (double d : drops) {
         CurveCriterion row{d, curve_current_at_drop(*oc, d), curve_current_at_drop(*sc, d),
@@ -903,7 +925,6 @@ inline CurveCompare compare_curves(const nlohmann::json& orig, const nlohmann::j
         if (row.orig_at && row.sub_at)
             row.verdict = *row.sub_at >= margin * *row.orig_at ? PASS : FAIL;
         prove_shortfall_past_curve_end(row, *oc, margin);
-        if (rank(row.verdict) > rank(out.verdict)) out.verdict = row.verdict;
         if (row.orig_at && row.sub_at) {
             const double ratio = *row.sub_at / *row.orig_at;
             if (!out.decisive || ratio < worst_ratio) {
@@ -913,6 +934,7 @@ inline CurveCompare compare_curves(const nlohmann::json& orig, const nlohmann::j
         }
         out.rows.push_back(row);
     }
+    out.verdict = criteria_verdict(out.rows);
     return out;
 }
 // ── Isat read on ONE L(I) curve against the other side's stated criterion ─────────────────
@@ -928,7 +950,7 @@ inline CurveCompare compare_curves(const nlohmann::json& orig, const nlohmann::j
 // temperature is read, against stated points at room temperature or at none (a scalar that
 // states no temperature is taken as 25 degC, owner 2026-11-14, as for Vf). Per criterion
 // substitute >= margin x original -> PASS, else FAIL; a criterion the curve does not reach is
-// UNVERIFIED; worst wins, as in compare_curves. No criterion read -> not applied (the stated
+// UNVERIFIED; criteria_verdict decides, as in compare_curves. No criterion read -> not applied (the stated
 // figures are compared as before).
 struct OneCurveCompare {
     bool applies = false;
@@ -989,9 +1011,6 @@ inline OneCurveCompare compare_one_curve(const nlohmann::json& orig, const nlohm
         }
     }
     out.curve_on_substitute = sc.has_value();
-    auto rank = [](const char* v) {
-        return std::string(v) == FAIL ? 2 : std::string(v) == UNVERIFIED ? 1 : 0;
-    };
     double worst_ratio = 0;
     bool any_read = false;
     for (const auto& [d, c] : stated) {
@@ -1010,9 +1029,9 @@ inline OneCurveCompare compare_one_curve(const nlohmann::json& orig, const nlohm
                 worst_ratio = ratio;
             }
         }
-        if (rank(row.verdict) > rank(out.verdict)) out.verdict = row.verdict;
         out.rows.push_back(row);
     }
+    out.verdict = criteria_verdict(out.rows);
     out.applies = any_read;
     return out;
 }
@@ -1024,7 +1043,7 @@ inline std::string one_curve_note(const OneCurveCompare& one) {
            (one.curve_on_substitute ? "substitute's" : "original's") +
            " L(I) curve (substitute vs original: " + curve_readings(one.rows) +
            ") — the curve is read at room temperature against a figure stated at room "
-           "temperature or at none, never extrapolated";
+           "temperature or at none, never extrapolated" + uncompared_criteria(one.rows);
 }
 // The same for two curves (compare_curves).
 inline std::string two_curve_note(const CurveCompare& two) {
@@ -1032,7 +1051,8 @@ inline std::string two_curve_note(const CurveCompare& two) {
            (two.stated_criterion ? "the original's stated criterion"
                                  : "10, 20 and 30 % inductance drop") +
            " (substitute vs original: " + curve_readings(two.rows) +
-           ") — a drop outside a curve's measured range is not extrapolated and reads unverified";
+           ") — a drop outside a curve's measured range is not extrapolated and reads unverified" +
+           uncompared_criteria(two.rows);
 }
 // The decisive reading rests on the original's last measured point (ABT #4040).
 template <class Compare>
