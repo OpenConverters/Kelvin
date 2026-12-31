@@ -151,7 +151,7 @@ TEST_CASE("waveform: the record's values reach the kernel through a shard", "[wa
     const json electrical = {{"drainSourceVoltage", 100}, {"continuousDrainCurrent", 50}, {"onResistance", 0.01}, {"onResistanceVgs", 10}, {"totalGateCharge", 5e-8}, {"totalGateChargeVgs", 10},
                              {"gateSourceCharge", 1e-8}, {"gateDrainCharge", 1.5e-8}, {"internalGateResistance", {{"nominal", 1.5}}}, {"gateThresholdVoltage", {{"minimum", 1}, {"maximum", 3}}},
                              {"gatePlateauVoltage", 4}, {"gateSourceVoltageMax", 20}, {"bodyDiodeForwardVoltage", {{"nominal", 0.9}}}, {"reverseRecoveryCharge", 3e-8},
-                             {"reverseRecoveryTestConditions", {{"currentSlope", 1e8}}}};
+                             {"reverseRecoveryTestConditions", {{"currentSlope", 1e8}, {"forwardCurrent", 25}}}};
     const auto read = [](const json& e) {
         const json record = {{"semiconductor", {{"mosfet", {{"manufacturerInfo", {{"name", "ACME"}, {"reference", "X"}, {"status", "production"}, {"datasheetInfo", {{"part", {{"technology", "Si"}, {"subType", "nChannel"}}},
                              {"electrical", e}, {"thermal", {{"junctionTemperatureMax", 150}}},
@@ -166,7 +166,7 @@ TEST_CASE("waveform: the record's values reach the kernel through a shard", "[wa
     CHECK((m.reference == "X" && m.ratedVoltage == 100 && m.onResistance == 0.01 && m.onResistanceDrive == 10 && m.gateCharge == 5e-8 && m.gateChargeDrive == 10));
     CHECK((m.gateSourceCharge == 1e-8 && m.gateDrainCharge == 1.5e-8 && m.gateResistance == 1.5 && m.plateau == 4 && m.gateLimit == 20 && m.bodyDiodeVoltage == 0.9));
     CHECK(m.threshold == 2);  // the middle of its range
-    CHECK(m.recoveryCharge == 3e-8);
+    CHECK((m.recoveryCharge == 3e-8 && m.recoveryTestCurrent == 25));
     CHECK((m.outputCapacitance.x == std::vector<double>{0, 100} && m.outputCapacitance.y.size() == 2));
     for (const auto& [key, field] : std::vector<std::pair<const char*, const char*>>{{"onResistanceVgs", "rds_on_vgs"}, {"totalGateCharge", "qg_total"}, {"totalGateChargeVgs", "qg_vgs"}, {"gateSourceCharge", "qgs"},
              {"gateDrainCharge", "qgd"}, {"internalGateResistance", "gate_resistance"}, {"gateThresholdVoltage", "vgs_threshold"}, {"gatePlateauVoltage", "vgs_plateau"}, {"gateSourceVoltageMax", "vgs_max"},
@@ -253,6 +253,41 @@ TEST_CASE("waveform: only parts that no position could want are dropped", "[wave
     CHECK(kept(three, 2).mosfets() == 2);
     CHECK(kept(three, 3).mosfets() == 3);
     CHECK(kept(three, 1).refused().at("beaten") == 2);
+}
+
+TEST_CASE("waveform: a recovery charge measured at a smaller current is marked", "[waveform][recovery]") {
+    // The rectifier's body diode has 5 A when it is commutated hard.
+    const auto of_test = [](std::optional<double> current) { Mosfet m = part(); m.recoveryTestCurrent = current; return m; };
+    CHECK(recovery(of_test(5), {rectifier()}) == Recovery::WithinTest);
+    CHECK(recovery(of_test(4.9), {rectifier()}) == Recovery::AboveTest);
+    CHECK(recovery(of_test({}), {rectifier()}) == Recovery::TestCurrentNotStated);
+    // The largest current of all operating points counts.
+    Position more = rectifier();
+    more.stretches[1].start = more.stretches[1].end = -8;
+    CHECK(recovery(of_test(6), {rectifier(), more}) == Recovery::AboveTest);
+    CHECK(recovery(of_test(6), {more, rectifier()}) == Recovery::AboveTest);
+    // Nothing recovers without a hard edge, in a switch whose current goes forward, or with a stated charge of 0.
+    Position soft = rectifier();
+    soft.hard = {false, false};
+    CHECK(recovery(of_test(1), {soft}) == Recovery::None);
+    CHECK(recovery(of_test(1), {transistor()}) == Recovery::None);
+    Mosfet none = of_test(1);
+    none.recoveryCharge = 0;
+    CHECK(recovery(none, {rectifier()}) == Recovery::None);
+
+    // The selector marks its choice, and the mark changes neither the choice nor its loss.
+    MosfetRow low = mosfet_row("low", 100, 5e-3, 1), high = mosfet_row("high", 100, 8e-3, 1);
+    low.qrr_current = 2;
+    high.qrr_current = 50;
+    const Shard<DiodeRow> diodes = of(std::vector<DiodeRow>{});
+    const Selector marked(of({low, high}), diodes, DRIVE, 2, true);
+    low.qrr_current = high.qrr_current = kNaN();
+    const Selector unstated(of({low, high}), diodes, DRIVE, 2, true);
+    const auto a = marked.best({rectifier()}, 0.8, 2), b = unstated.best({rectifier()}, 0.8, 2);
+    REQUIRE((names(a) == Names{"low", "high"} && names(b) == names(a)));
+    CHECK((a[0].recovery == Recovery::AboveTest && a[1].recovery == Recovery::WithinTest));
+    CHECK((b[0].recovery == Recovery::TestCurrentNotStated && b[1].recovery == Recovery::TestCurrentNotStated));
+    CHECK((a[0].watts == b[0].watts && a[1].watts == b[1].watts));
 }
 
 TEST_CASE("waveform: the best parts are those of a brute-force choice", "[waveform]") {

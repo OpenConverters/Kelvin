@@ -24,6 +24,7 @@ struct Choice {
     int devices;        // 2: two in series, source to source
     std::vector<double> watts;  // at each operating point, of all devices
     double worst;               // the largest of them
+    Recovery recovery;          // a mark, not a rank: its recovery loss may be more than stated
 };
 
 class Selector {

@@ -300,7 +300,10 @@ constexpr char kCurveMagic[8] = {'K', 'E', 'L', 'V', 'C', 'R', 'V', '\1'};
 // v35 (Alf 2026-12-29, ABT #4247): mosfet gate resistance, threshold, plateau, body-diode voltage and
 // the current slope of the recovery charge, for the losses of a switch's waveform. v34 shards may be
 // live, so every one must be rebuilt and every engine redeployed together.
-constexpr uint32_t kFormatVersion = 35;
+// v36 (Alf 2026-12-30): mosfet forward current of the recovery charge's test, so that a converter
+// whose current is above it can be marked. Every shard must be rebuilt and every engine redeployed
+// together.
+constexpr uint32_t kFormatVersion = 36;
 
 // Identity of the code that produces rows, so a cached shard can be recognised as
 // having been built by a DIFFERENT extractor than the one running now (ABT #426).
@@ -605,6 +608,7 @@ void row_io(Ar& ar, MosfetRow& r) {
     ar.dbl(r.vgs_plateau);         // v35
     ar.dbl(r.vsd);                 // v35
     ar.dbl(r.qrr_didt);            // v35
+    ar.dbl(r.qrr_current);         // v36 (the current of the recovery charge's test)
     io_order_code_facts(ar, r);  // v34, keep last
 }
 

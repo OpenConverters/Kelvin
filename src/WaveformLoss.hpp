@@ -76,6 +76,7 @@ struct Mosfet {
     double bodyDiodeVoltage;
     std::optional<double> recoveryCharge;  // [C], only if its test's current slope is stated as well
     Curve outputCapacitance;
+    std::optional<double> recoveryTestCurrent;  // [A], the forward current of the test of recoveryCharge
 };
 struct Schottky {
     std::string reference;
@@ -120,6 +121,11 @@ struct SchottkyLoss {
 };
 bool runs_as_diode(const Position& position);  // it blocks one way and its current only runs the other; else no diode suits
 MosfetLoss loss(const Mosfet& part, const Position& position, const Drive& drive);  // of both with bothWays
+// The recovery charge is the sheet's, unscaled (Alf 2026-12-30). It grows with the current, so how
+// the current that the body diode has when it is commutated hard compares with that of the test:
+enum class Recovery { None, WithinTest, AboveTest, TestCurrentNotStated };  // None: no body diode is commutated hard, or a stated charge of 0
+const char* to_string(Recovery);
+Recovery recovery(const Mosfet& part, const std::vector<Position>& position);  // the largest current of all operating points
 SchottkyLoss loss(const Schottky& part, const Position& position);  // InputInvalid if the stretches do not carry the rms current, to 1 %
 
 }  // namespace kelvin::waveform

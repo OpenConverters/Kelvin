@@ -1,5 +1,6 @@
 #include "WaveformSelect.hpp"
 
+#include <type_traits>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -126,7 +127,8 @@ std::vector<Choice> Selector::best(const std::vector<Position>& position, double
         }
         const double most = *std::max_element(watts.begin(), watts.end());
         if (out.size() == count) out.pop_back();
-        Choice c{family, entry.part.reference, entry.manufacturer, entry.statusStated, devices, std::move(watts), most};
+        Choice c{family, entry.part.reference, entry.manufacturer, entry.statusStated, devices, std::move(watts), most, Recovery::None};
+        if constexpr (std::is_same_v<std::decay_t<decltype(entry.part)>, Mosfet>) c.recovery = recovery(entry.part, position);
         out.insert(std::upper_bound(out.begin(), out.end(), c, [](const Choice& a, const Choice& b) { return a.worst < b.worst; }), std::move(c));
     };
     // The capacitance must be known up to the blocked voltage even where it costs nothing: whoever

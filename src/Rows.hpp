@@ -550,6 +550,9 @@ struct MosfetRow : RowBase {
     // (reverseRecoveryTestConditions.currentSlope); the charge depends on it. Magnitudes for a
     // P-channel part.
     double gate_resistance = kNaN(), vgs_threshold = kNaN(), vgs_plateau = kNaN(), vsd = kNaN(), qrr_didt = kNaN();
+    // v36 (Alf 2026-12-30): the forward current [A] of that same test
+    // (reverseRecoveryTestConditions.forwardCurrent), above which the charge is larger than stated.
+    double qrr_current = kNaN();
     // Python evidence tier: no stated (positive) Qg OR datasheet unusable. Written as
     // `!(qg_total > 0)` so an absent (NaN) Qg counts as incomplete — `qg_total <= 0` is false
     // for NaN.

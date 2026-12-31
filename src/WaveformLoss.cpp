@@ -106,7 +106,10 @@ Mosfet mosfet_of(const MosfetRow& row) {
     m.plateau = positive(row.vgs_plateau, "vgs_plateau");
     m.gateLimit = positive(row.vgs_max, "vgs_max");
     m.bodyDiodeVoltage = positive(row.vsd, "vsd");
-    if (present(row.qrr) && present(row.qrr_didt)) m.recoveryCharge = row.qrr;
+    if (present(row.qrr) && present(row.qrr_didt)) {
+        m.recoveryCharge = row.qrr;
+        if (present(row.qrr_current)) m.recoveryTestCurrent = row.qrr_current;
+    }
     m.outputCapacitance = curve_of(row.curves->coss_curve, row.curves->coss_family, "coss_curve");
     // The threshold's stated range can lie about the plateau of a typical part.
     if (m.threshold >= m.plateau) fail(LossErrorReason::FieldInvalid, "vgs_plateau", "not above the threshold");
@@ -157,6 +160,33 @@ MosfetLoss loss(const Mosfet& m, const Position& p, const Drive& drive) {
     }
     if (switches) l.gate = devices * m.gateCharge / m.gateChargeDrive * drive.voltage * drive.voltage / p.period;
     return l;
+}
+
+const char* to_string(Recovery r) {
+    switch (r) {
+        case Recovery::None: return "None";
+        case Recovery::WithinTest: return "WithinTest";
+        case Recovery::AboveTest: return "AboveTest";
+        case Recovery::TestCurrentNotStated: return "TestCurrentNotStated";
+    }
+    throw std::logic_error("Recovery: value without a name");
+}
+
+Recovery recovery(const Mosfet& m, const std::vector<Position>& position) {
+    double most = 0;
+    for (const Position& p : position) {
+        if (p.bothWays) continue;
+        const std::size_t count = p.stretches.size();
+        for (std::size_t i = 0; i < count; ++i) {
+            const Position::Stretch &before = p.stretches[(i + count - 1) % count], &now = p.stretches[i];
+            if (before.on && !now.on && p.hard[i] && now.voltage > 0) most = std::max(most, -before.end);
+        }
+    }
+    if (most == 0) return Recovery::None;
+    if (!m.recoveryCharge) fail(LossErrorReason::FieldMissing, "qrr", "not stated with its test's current slope");
+    if (*m.recoveryCharge == 0) return Recovery::None;
+    if (!m.recoveryTestCurrent) return Recovery::TestCurrentNotStated;
+    return most > *m.recoveryTestCurrent ? Recovery::AboveTest : Recovery::WithinTest;
 }
 
 bool runs_as_diode(const Position& p) {
