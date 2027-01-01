@@ -239,6 +239,7 @@ if (KELVIN_BUILD_TESTS AND NOT EMSCRIPTEN AND KELVIN_TOP)
         tests/test_qarlos_3761_isat_basis.cpp
         tests/test_qarlos_4064_isolation_class.cpp
         tests/test_w7_semi.cpp
+        tests/test_w9_pairs.cpp
         tests/test_w7_bjt.cpp
         tests/test_w7_pass.cpp
         tests/test_w7_pass2.cpp
