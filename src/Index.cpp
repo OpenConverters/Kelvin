@@ -303,7 +303,10 @@ constexpr char kCurveMagic[8] = {'K', 'E', 'L', 'V', 'C', 'R', 'V', '\1'};
 // v36 (Alf 2026-12-30): mosfet forward current of the recovery charge's test, so that a converter
 // whose current is above it can be marked. Every shard must be rebuilt and every engine redeployed
 // together.
-constexpr uint32_t kFormatVersion = 36;
+// v37 (Alf 2027-01-01, ABT #2453): mosfet and bjt rows hold the second transistor of a complementary
+// package, and the mosfet curve shard its curves. Every shard must be rebuilt and every engine
+// redeployed together.
+constexpr uint32_t kFormatVersion = 37;
 
 // Identity of the code that produces rows, so a cached shard can be recognised as
 // having been built by a DIFFERENT extractor than the one running now (ABT #426).
@@ -560,7 +563,31 @@ void io_order_code_facts(Ar& ar, RowBase& r) {
 }
 
 template <class Ar>
-void row_io(Ar& ar, MosfetRow& r) {
+void transistor_io(Ar& ar, MosfetRow& r);
+template <class Ar>
+void transistor_io(Ar& ar, BjtRow& r);
+
+// v37 (ABT #2453): whether the row holds a second transistor, then that transistor's own fields.
+// transistor_io writes no such flag, so a second transistor cannot hold a third.
+template <class Ar, class Row>
+void io_other_die(Ar& ar, Row& r) {
+    bool pair = r.other_die != nullptr;
+    ar.boolean(pair);
+    if (!pair) return;
+    if constexpr (Ar::writing) {
+        if (r.other_die->other_die)
+            throw std::logic_error("kelvin: " + r.mpn + ": a second transistor holds another one");
+        Row other = *r.other_die;
+        transistor_io(ar, other);
+    } else {
+        auto other = std::make_shared<Row>();
+        transistor_io(ar, *other);
+        r.other_die = std::move(other);
+    }
+}
+
+template <class Ar>
+void transistor_io(Ar& ar, MosfetRow& r) {
     io_base(ar, r);
     ar.dbl(r.vds_rated);
     ar.dbl(r.id_continuous);
@@ -610,6 +637,12 @@ void row_io(Ar& ar, MosfetRow& r) {
     ar.dbl(r.qrr_didt);            // v35
     ar.dbl(r.qrr_current);         // v36 (the current of the recovery charge's test)
     io_order_code_facts(ar, r);  // v34, keep last
+}
+
+template <class Ar>
+void row_io(Ar& ar, MosfetRow& r) {
+    transistor_io(ar, r);
+    io_other_die(ar, r);  // v37
 }
 
 template <class Ar>
@@ -761,7 +794,7 @@ void row_io(Ar& ar, IgbtRow& r) {
 }
 
 template <class Ar>
-void row_io(Ar& ar, BjtRow& r) {
+void transistor_io(Ar& ar, BjtRow& r) {
     io_base(ar, r);
     ar.dbl(r.vceo_rated);
     ar.dbl(r.ic_continuous);
@@ -800,6 +833,12 @@ void row_io(Ar& ar, BjtRow& r) {
         }
     }
     io_order_code_facts(ar, r);  // v34, keep last
+}
+
+template <class Ar>
+void row_io(Ar& ar, BjtRow& r) {
+    transistor_io(ar, r);
+    io_other_die(ar, r);  // v37
 }
 
 template <class Ar>
@@ -1190,7 +1229,9 @@ void serialize_body(const Shard<Row>& shard, std::string& pool_blob, std::string
 }
 
 // The curve shard body: one record per row that states curves, in row order:
-// u32 row index, u32 lineno (a second check on the pairing), the family's curve set.
+// u32 row index, u32 lineno (a second check on the pairing), the family's curve set. When the
+// second transistor of a pair states curves, both of its records are written (the first one's set
+// may be empty): a second record of one row index is the second transistor's (v37).
 template <class Row>
 void serialize_curve_body(const Shard<Row>& shard, std::string& pool_blob, std::string& body,
                           uint64_t& records) {
@@ -1199,14 +1240,22 @@ void serialize_curve_body(const Shard<Row>& shard, std::string& pool_blob, std::
     records = 0;
     for (size_t i = 0; i < shard.rows.size(); ++i) {
         const auto* set = shard.rows[i].curves.stated();  // throws when the row is detached
-        if (!set) continue;
-        uint32_t idx = static_cast<uint32_t>(i);
-        uint32_t lineno = shard.rows[i].lineno;
-        war.u32(idx);
-        war.u32(lineno);
-        auto copy = *set;
-        curves_io(war, copy);
-        ++records;
+        using Set = std::decay_t<decltype(*set)>;
+        const Set* other = nullptr;
+        if constexpr (row_has_other_die<Row>)
+            if (shard.rows[i].other_die) other = shard.rows[i].other_die->curves.stated();
+        if (!set && !other) continue;
+        auto write = [&](const Set* s) {
+            uint32_t idx = static_cast<uint32_t>(i);
+            uint32_t lineno = shard.rows[i].lineno;
+            war.u32(idx);
+            war.u32(lineno);
+            Set copy = s ? *s : Set{};
+            curves_io(war, copy);
+            ++records;
+        };
+        write(set);
+        if (other) write(other);
     }
     pool_blob = pool.blob();
 }
@@ -1373,6 +1422,16 @@ std::string serialize_curve_impl(const Shard<Row>& shard) {
     return out;
 }
 
+// Change a row's second transistor, if it has one. It is replaced, not written to: copies of the
+// row share it.
+template <class Row, class Edit>
+void edit_other_die(Row& row, Edit&& edit) {
+    if (!row.other_die) return;
+    auto other = std::make_shared<Row>(*row.other_die);
+    edit(*other);
+    row.other_die = std::move(other);
+}
+
 // ---- generic deserialize ---------------------------------------------------
 // The two sizes a header states must be exactly the bytes after it. Compared by subtraction in
 // 64 bits: a sum wraps for a huge pool_size, passes, and the hash loop then reads out of bounds
@@ -1454,7 +1513,11 @@ Shard<Row> deserialize_impl(const std::string& bytes, Family expected) {
     shard.rows.resize(static_cast<size_t>(h.row_count));
     for (uint64_t i = 0; i < h.row_count; ++i) {
         row_io(rar, shard.rows[i]);
-        if constexpr (row_has_curves<Row>) shard.rows[i].curves.detach();
+        if constexpr (row_has_curves<Row>) {
+            shard.rows[i].curves.detach();
+            if constexpr (row_has_other_die<Row>)
+                edit_other_die(shard.rows[i], [](Row& other) { other.curves.detach(); });
+        }
     }
     if (rar.pos != h.rows_size)
         throw ShardError(ShardFault::TrailingBytes,
@@ -1504,8 +1567,16 @@ void attach_curve_impl(Shard<Row>& shard, const std::string& bytes) {
     using Set = std::decay_t<decltype(*shard.rows[0].curves)>;
     ReadAr rar{body_base, static_cast<size_t>(h.body_size), 0, pool_base,
                static_cast<size_t>(h.pool_size)};
-    std::vector<std::pair<uint32_t, std::shared_ptr<Set>>> recs;
-    if (h.record_count > shard.rows.size() ||
+    struct Record {
+        uint32_t idx;
+        bool other_die;
+        std::shared_ptr<Set> set;
+    };
+    std::vector<Record> recs;
+    uint64_t transistors = shard.rows.size();
+    if constexpr (row_has_other_die<Row>)
+        for (const auto& r : shard.rows) transistors += r.other_die ? 1 : 0;
+    if (h.record_count > transistors ||
         h.record_count > h.body_size / min_curve_record_bytes<Set>())
         throw ShardError(ShardFault::RowCountImpossible,
                          "kelvin: " + fam + " curve shard states " +
@@ -1518,7 +1589,11 @@ void attach_curve_impl(Shard<Row>& shard, const std::string& bytes) {
         uint32_t idx = 0, lineno = 0;
         rar.u32(idx);
         rar.u32(lineno);
-        if (idx >= shard.rows.size() || static_cast<int64_t>(idx) <= prev)
+        bool other_die = false;
+        if constexpr (row_has_other_die<Row>)
+            other_die = idx < shard.rows.size() && static_cast<int64_t>(idx) == prev &&
+                        shard.rows[idx].other_die && !recs.back().other_die;
+        if (idx >= shard.rows.size() || (static_cast<int64_t>(idx) <= prev && !other_die))
             throw ShardError(ShardFault::BadValue, "kelvin: " + fam + " curve shard record index out of order");
         if (shard.rows[idx].lineno != lineno)
             throw ShardError(ShardFault::CurvePairMismatch, "kelvin: " + fam + " curve shard record for row " +
@@ -1528,12 +1603,24 @@ void attach_curve_impl(Shard<Row>& shard, const std::string& bytes) {
         prev = idx;
         auto set = std::make_shared<Set>();
         curves_io(rar, *set);
-        recs.emplace_back(idx, std::move(set));
+        recs.push_back({idx, other_die, std::move(set)});
     }
     if (rar.pos != h.body_size)
         throw ShardError(ShardFault::TrailingBytes, "kelvin: " + fam + " curve shard has trailing bytes");
-    for (auto& r : shard.rows) r.curves.attach(nullptr);
-    for (auto& [idx, set] : recs) shard.rows[idx].curves.attach(std::move(set));
+    for (auto& r : shard.rows) {
+        r.curves.attach(nullptr);
+        if constexpr (row_has_other_die<Row>)
+            edit_other_die(r, [](Row& other) { other.curves.attach(nullptr); });
+    }
+    for (auto& rec : recs) {
+        Row& row = shard.rows[rec.idx];
+        if (!rec.other_die) {
+            row.curves.attach(std::move(rec.set));
+            continue;
+        }
+        if constexpr (row_has_other_die<Row>)
+            edit_other_die(row, [&](Row& other) { other.curves.attach(std::move(rec.set)); });
+    }
 }
 
 // ---- file helpers ----------------------------------------------------------
@@ -1606,6 +1693,18 @@ void parse_region(const std::string& path, const std::string& content, size_t be
                 // A wholly retracted record carries its reason too (Qarlos r26 31990757).
                 if (row->provenance_retracted)
                     row->retraction_reason = all_provenance_retraction_reason(env);
+                // The second transistor is of the same record: its line, span and provenance.
+                if constexpr (row_has_other_die<Row>)
+                    edit_other_die(*row, [&](Row& other) {
+                        other.lineno = row->lineno;
+                        other.src_offset = row->src_offset;
+                        other.src_length = row->src_length;
+                        other.provenance_retracted = row->provenance_retracted;
+                        other.provenance_inferred_only = row->provenance_inferred_only;
+                        other.retracted_fields = row->retracted_fields;
+                        other.retraction_reason = row->retraction_reason;
+                        unstate_retracted_ratings(other);
+                    });
                 out.rows.push_back(std::move(*row));
                 out.meta.row_count += 1;
             } else {

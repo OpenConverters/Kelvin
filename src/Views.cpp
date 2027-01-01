@@ -1135,7 +1135,47 @@ void fill_order_codes(RowBase& r, const json& mi, const std::string& mpn) {
 }
 }  // namespace
 
-std::optional<MosfetRow> extract_mosfet(const json& env) {
+namespace {
+// The two dies of a complementary package (ABT #2453): datasheetInfo.dies[] holding both
+// polarities and no package-level electrical block. first is the N / npn die, second the P / pnp
+// one. Several dies of one polarity (two parts have four dies) must state the same transistor.
+// Anything else is no pair. The polarity decides, not the electrical block: both dies of 42 BJT
+// pairs state equal blocks.
+struct DiePair {
+    const json* first = nullptr;
+    const json* second = nullptr;
+};
+std::optional<DiePair> complementary_dies(const json& di, const char* first, const char* second) {
+    if (obj_get(di, "electrical")) return std::nullopt;
+    const json* dies = obj_get(di, "dies");
+    if (!dies || !dies->is_array()) return std::nullopt;
+    const auto same = [](const json* a, const json* b) { return a && b ? *a == *b : a == b; };
+    DiePair p;
+    for (const auto& d : *dies) {
+        const auto polarity = get_str(d, "subType");
+        const json* e = obj_get(d, "electrical");
+        if (!polarity || !e || (*polarity != first && *polarity != second)) return std::nullopt;
+        const json*& side = *polarity == first ? p.first : p.second;
+        if (!side)
+            side = &d;
+        else if (*obj_get(*side, "electrical") != *e ||
+                 !same(obj_get(*side, "thermal"), obj_get(d, "thermal")))
+            return std::nullopt;
+    }
+    if (!p.first || !p.second) return std::nullopt;
+    return p;
+}
+
+// A thermal value of one die: the die's own when it states it, else the package's.
+const json* die_thermal(const json* die, const json& di, const char* key) {
+    if (die)
+        if (const json* t = obj_get(*die, "thermal"); t && obj_get(*t, key)) return t;
+    return obj_get(di, "thermal");
+}
+
+// One MOSFET row. pair_die: the die of a complementary package to read, null for every other
+// record (the package's block, or its identical dies').
+std::optional<MosfetRow> extract_mosfet_die(const json& env, const json* pair_die) {
     const json* semi = obj_get(env, "semiconductor");
     if (!semi) return std::nullopt;
     const json* m = obj_get(*semi, "mosfet");
@@ -1152,11 +1192,15 @@ std::optional<MosfetRow> extract_mosfet(const json& env) {
     // full electrical block per die, INSTEAD of a package-level block (SAS mosfet.json). The
     // row holds one value per field, so it is read from the dies only when they state the
     // SAME thing: every die's electrical block and channel identical (owner 2026-11-13) —
-    // then that die's values are the part's, per die, as for a dual diode. Dies that differ
-    // (every complementary pair, asymmetric power blocks) state no single value for the
+    // then that die's values are the part's, per die, as for a dual diode. Same-polarity dies
+    // that differ (asymmetric power blocks) state no single value for the
     // part's Vds / Id / Rds(on) and are left unread rather than given one die's numbers.
+    // A complementary pair is read one die at a time (pair_die).
     std::optional<std::string> die_channel;
-    if (!elec) {
+    if (pair_die) {
+        elec = obj_get(*pair_die, "electrical");
+        die_channel = get_str(*pair_die, "subType");
+    } else if (!elec) {
         const json* dies = obj_get(*di, "dies");
         if (!dies || !dies->is_array() || dies->size() < 2) return std::nullopt;
         const json& first = (*dies)[0];
@@ -1437,7 +1481,8 @@ std::optional<MosfetRow> extract_mosfet(const json& env) {
         }
     // Measured curves (owner rule 2026-11-14), as stated; compared by CrossRefCurveChecks.hpp.
     // A slot may state a family instead (v29, owner 2026-12-07): read_named_slot.
-    {
+    // A package-level curve names no die, so it is neither side's of a complementary pair.
+    if (!pair_die) {
         MosfetCurveSet& cs = r.curves.mut();
         read_named_slot(*di, "cissVsVds", *mpn, cs.ciss_curve, cs.ciss_family);
         read_named_slot(*di, "cossVsVds", *mpn, cs.coss_curve, cs.coss_family);
@@ -1527,16 +1572,44 @@ std::optional<MosfetRow> extract_mosfet(const json& env) {
     r.is_production = status.has_value() && *status == "production";
     r.status = status.value_or("");  // "" = not stated (v24, every family)
     r.datasheet_usable = !datasheet_unusable(get_str(*mi, "datasheetUrl").value_or(""));
-    const json* thermal = obj_get(*di, "thermal");
-    if (thermal) {
-        auto rja = read_nominal(*thermal, "thermal", "thermalResistanceJunctionAmbient", r.mpn);
+    if (const json* t = die_thermal(pair_die, *di, "thermalResistanceJunctionAmbient")) {
+        auto rja = read_nominal(*t, "thermal", "thermalResistanceJunctionAmbient", r.mpn);
         if (rja && *rja > 0) r.rth_ja = *rja;
-        auto rjc = read_nominal(*thermal, "thermal", "thermalResistanceJunctionCase", r.mpn);
-        if (rjc && *rjc > 0) r.rth_jc = *rjc;
-        auto tj = get_num(*thermal, "junctionTemperatureMax");
-        if (tj) r.tj_max = *tj;
     }
+    if (const json* t = die_thermal(pair_die, *di, "thermalResistanceJunctionCase")) {
+        auto rjc = read_nominal(*t, "thermal", "thermalResistanceJunctionCase", r.mpn);
+        if (rjc && *rjc > 0) r.rth_jc = *rjc;
+    }
+    if (const json* t = die_thermal(pair_die, *di, "junctionTemperatureMax"))
+        if (auto tj = get_num(*t, "junctionTemperatureMax")) r.tj_max = *tj;
     return r;
+}
+
+// Both rows of a complementary package: the N / npn one, holding the P / pnp one. A package with
+// one unreadable die is unreadable.
+template <class Row, class ExtractDie>
+std::optional<Row> extract_pair(const json& env, const DiePair& pair, ExtractDie&& extract_die) {
+    auto first = extract_die(env, pair.first);
+    auto second = extract_die(env, pair.second);
+    if (!first || !second) return std::nullopt;
+    first->other_die = std::make_shared<const Row>(std::move(*second));
+    return first;
+}
+
+// datasheetInfo of a semiconductor record of this kind, null when it has none.
+const json* semiconductor_datasheet(const json& env, const char* kind) {
+    const json* node = obj_get(env, "semiconductor");
+    for (const char* key : {kind, "manufacturerInfo", "datasheetInfo"})
+        if (node) node = obj_get(*node, key);
+    return node;
+}
+}  // namespace
+
+std::optional<MosfetRow> extract_mosfet(const json& env) {
+    if (const json* di = semiconductor_datasheet(env, "mosfet"))
+        if (const auto pair = complementary_dies(*di, "nChannel", "pChannel"))
+            return extract_pair<MosfetRow>(env, *pair, extract_mosfet_die);
+    return extract_mosfet_die(env, nullptr);
 }
 
 std::optional<DiodeRow> extract_diode(const json& env) {
@@ -2799,7 +2872,9 @@ std::optional<IgbtRow> extract_igbt(const json& env) {
     return r;
 }
 
-std::optional<BjtRow> extract_bjt(const json& env) {
+namespace {
+// One BJT row; pair_die as in extract_mosfet_die.
+std::optional<BjtRow> extract_bjt_die(const json& env, const json* pair_die) {
     const json empty = json::object();
     const json* semi = obj_get(env, "semiconductor");
     if (!semi) return std::nullopt;
@@ -2817,11 +2892,15 @@ std::optional<BjtRow> extract_bjt(const json& env) {
     // Read exactly as extract_mosfet reads MOSFET dies (Alf 2026-12-09; owner 2026-11-13 for
     // the MOSFET): when every die states the SAME transistor (subType and electrical block
     // identical), that die's values are the part's, per transistor, and the polarity is the
-    // dies'. Dies that differ (every complementary NPN + PNP pair, asymmetric duals) state no
+    // dies'. Same-polarity dies that differ (asymmetric duals) state no
     // single Vceo / Ic / polarity for the part and the record is left unread rather than given
     // one die's numbers. 375 BJT records are stored as dies; 230 are identical duals.
+    // A complementary pair is read one die at a time (pair_die).
     std::optional<std::string> die_polarity;
-    if (!elec) {
+    if (pair_die) {
+        elec = obj_get(*pair_die, "electrical");
+        die_polarity = get_str(*pair_die, "subType");
+    } else if (!elec) {
         const json* dies = obj_get(*di, "dies");
         if (!dies || !dies->is_array() || dies->size() < 2) return std::nullopt;
         const json& first = (*dies)[0];
@@ -2948,13 +3027,20 @@ std::optional<BjtRow> extract_bjt(const json& env) {
         else r.bias_r2_open = true;  // SAS: an omitted R2 is open (R1-only types)
     }
     // The junction limit (v24; the row had the field and never filled it), as for the IGBT.
-    if (const json* bdi = obj_get(*mi, "datasheetInfo"))
-        if (const json* th = obj_get(*bdi, "thermal"))
-            if (auto tj = get_num(*th, "junctionTemperatureMax")) r.tj_max = *tj;
+    if (const json* th = die_thermal(pair_die, *di, "junctionTemperatureMax"))
+        if (auto tj = get_num(*th, "junctionTemperatureMax")) r.tj_max = *tj;
     auto st = get_str(*mi, "status");
     r.is_production = st && *st == "production";
     r.status = st.value_or("");  // "" = not stated (v24, every family)
     return r;
+}
+}  // namespace
+
+std::optional<BjtRow> extract_bjt(const json& env) {
+    if (const json* di = semiconductor_datasheet(env, "bjt"))
+        if (const auto pair = complementary_dies(*di, "npn", "pnp"))
+            return extract_pair<BjtRow>(env, *pair, extract_bjt_die);
+    return extract_bjt_die(env, nullptr);
 }
 
 std::optional<VaristorRow> extract_varistor(const json& env) {

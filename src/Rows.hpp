@@ -553,6 +553,9 @@ struct MosfetRow : RowBase {
     // v36 (Alf 2026-12-30): the forward current [A] of that same test
     // (reverseRecoveryTestConditions.forwardCurrent), above which the charge is larger than stated.
     double qrr_current = kNaN();
+    // v37 (ABT #2453): the P-channel transistor of a complementary package, a full row of the same
+    // part; this row is then the N-channel one. Null for every other part. Never nested.
+    std::shared_ptr<const MosfetRow> other_die;
     // Python evidence tier: no stated (positive) Qg OR datasheet unusable. Written as
     // `!(qg_total > 0)` so an absent (NaN) Qg counts as incomplete — `qg_total <= 0` is false
     // for NaN.
@@ -1073,6 +1076,9 @@ struct BjtRow : RowBase {
     // v34 (ABT #3739): the basis power_dissipation is stated at. Two ratings are compared only on
     // the same stated basis (CrossRef.hpp).
     PowerBasis power_dissipation_basis = PowerBasis::Unstated;
+    // v37 (ABT #2453): the pnp transistor of a complementary package; this row is then the npn one.
+    // As MosfetRow::other_die.
+    std::shared_ptr<const BjtRow> other_die;
     bool no_thermal() const { return !present(tj_max); }
 };
 
@@ -1881,6 +1887,10 @@ struct ControllerRow : RowBase {
 };
 
 // Families whose rows carry measured curves, i.e. whose shard comes with a curve shard (v23).
+// The families whose row can hold a second transistor (v37, ABT #2453): Row::other_die.
+template <class Row> inline constexpr bool row_has_other_die = false;
+template <> inline constexpr bool row_has_other_die<MosfetRow> = true;
+template <> inline constexpr bool row_has_other_die<BjtRow> = true;
 template <class Row> inline constexpr bool row_has_curves = false;
 template <> inline constexpr bool row_has_curves<MosfetRow> = true;
 template <> inline constexpr bool row_has_curves<DiodeRow> = true;
