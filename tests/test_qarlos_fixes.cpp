@@ -6851,10 +6851,19 @@ TEST_CASE("owner 2026-11-13 N2c: a dual MOSFET with identical dies is read per d
     const json plain = n2c::row("IPG16N10S4L-61A");
     REQUIRE(plain.is_object());
     CHECK(plain["die_configuration"] == "");
-    // Dies that state different values give the part no single Vds / Id / Rds(on): the
-    // complementary AO4612 (n 56 mOhm / p 105 mOhm) and the asymmetric dual FDMC7200 stay
-    // unread rather than take one die's numbers.
-    CHECK(n2c::row("AO4612").is_null());
+    // A complementary pair keeps the values of both transistors (owner 2027-01-01, ABT #2453).
+    const json pair = n2c::row("AO4612");
+    REQUIRE(pair.is_object());
+    CHECK(pair["channel"] == "nChannel");
+    CHECK(pair["vds_rated"] == 60.0);
+    CHECK(pair["id_continuous"] == 4.5);
+    CHECK(pair["rds_on"] == 0.056);
+    CHECK(pair["other_die"]["channel"] == "pChannel");
+    CHECK(pair["other_die"]["vds_rated"] == 60.0);
+    CHECK(pair["other_die"]["id_continuous"] == 3.2);
+    CHECK(pair["other_die"]["rds_on"] == 0.105);
+    // Dies of one polarity that state different values give the part no single Vds / Id /
+    // Rds(on): the asymmetric dual FDMC7200 stays unread rather than take one die's numbers.
     CHECK(n2c::row("FDMC7200").is_null());
 }
 

@@ -252,15 +252,21 @@ TEST_CASE("MOSFET cross-reference: a case-referred Id is never compared against 
 
 // Defect 2. 375 BJT records are duals / complementary pairs stored as dies[]; extract_bjt read
 // none of them. Rule (Alf 2026-12-09): as extract_mosfet reads MOSFET dies — identical dies
-// (subType and electrical block) give the part their per-transistor values; dies that differ
-// (every complementary NPN + PNP pair) stay unread. The configuration and internal connection
+// (subType and electrical block) give the part their per-transistor values. A complementary
+// NPN + PNP pair keeps the values of both (owner 2027-01-01, ABT #2453). The configuration and internal connection
 // are carried and graded as identities, as for the MOSFET.
 TEST_CASE("BJT: a dual stored as identical dies is read, per transistor; a complementary pair "
-          "is not",
+          "with both",
           "[bjt-dies][extract][crossref][bjt]") {
     const json rows = rows_by_key(kelvin::build_bjt_shard(fixture("bjt_dual_dies.ndjson")));
-    REQUIRE(rows.size() == 4);
-    CHECK_FALSE(rows.contains("onsemi|NSVEMC2DXV5T1G"));  // complementary: one PNP, one NPN die
+    REQUIRE(rows.size() == 5);
+    const json& pair = rows.at("onsemi|NSVEMC2DXV5T1G");  // complementary: one PNP, one NPN die
+    CHECK(pair.at("polarity") == "npn");
+    CHECK(pair.at("vceo_rated") == 50.0);
+    CHECK(pair.at("ic_continuous") == 0.1);
+    CHECK(pair.at("other_die").at("polarity") == "pnp");
+    CHECK(pair.at("other_die").at("vceo_rated") == 50.0);
+    CHECK(pair.at("other_die").at("ic_continuous") == 0.1);
 
     const json& h1 = rows.at("Nexperia|NHUMH1");
     CHECK(h1.at("vceo_rated") == 80.0);
