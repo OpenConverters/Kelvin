@@ -112,6 +112,7 @@ add_library(kelvin STATIC
     src/WaveformLoss.cpp
     src/WaveformSelect.cpp
     src/WaveformCapacitor.cpp
+    src/WaveformResistor.cpp
     src/RecordFetcher.cpp
     src/KelvinApi.cpp)
 target_include_directories(kelvin PUBLIC src)
@@ -255,6 +256,7 @@ if (KELVIN_BUILD_TESTS AND NOT EMSCRIPTEN AND KELVIN_TOP)
         tests/test_w7_idlist.cpp
         tests/test_waveform.cpp
         tests/test_waveform_capacitor.cpp
+        tests/test_waveform_resistor.cpp
         tests/test_review_index.cpp
         tests/test_review_exact.cpp
         tests/test_review_engine.cpp
