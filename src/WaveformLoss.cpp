@@ -91,7 +91,7 @@ Stored stored(const Curve& c, double voltage) {
 
 Mosfet mosfet_of(const MosfetRow& row) {
     if (row.channel != "nChannel") fail(LossErrorReason::PartUnsuitable, "channel", "not n-channel");
-    single_die(row.die_configuration);
+    single_die(row.complementary_pair() ? "complementary" : row.die_configuration);
     Mosfet m;
     m.reference = row.mpn;
     m.ratedVoltage = positive(row.vds_rated, "vds_rated");

@@ -184,6 +184,25 @@ json loss_op_json(const LossOperatingPoint& op) {
 
 }  // namespace
 
+namespace {
+// The transistor of a part that meets the request: the part's own one, or of a complementary pair
+// (ABT #2453) the first that meets every limit by itself. Null when none does; the part is then
+// counted once, under the reason of the transistor of the requested polarity.
+template <class Row, class Refused>
+const Row* fitting_die(const Row& row, Refused&& refused, const std::string& other_polarity,
+                       std::map<std::string, uint64_t>& rej) {
+    const char* why = refused(row);
+    if (!why) return &row;
+    if (row.other_die) {
+        const char* why2 = refused(*row.other_die);
+        if (!why2) return row.other_die.get();
+        if (other_polarity == why) why = why2;
+    }
+    rej[why]++;
+    return nullptr;
+}
+}  // namespace
+
 json select_mosfet(const Shard<MosfetRow>& shard, const MosfetConstraints& c, MosfetTiebreaker tb,
                    size_t max_candidates, RecordFetcher* fetcher, const MfrPolicy& mfr) {
     c.validate();
@@ -191,42 +210,43 @@ json select_mosfet(const Shard<MosfetRow>& shard, const MosfetConstraints& c, Mo
     rej["unreadable_row"] = shard.meta.unreadable_row_count;
 
     std::vector<const MosfetRow*> passing;
-    for (const auto& m : shard.rows) {
-        if (!status_gate(m, c.exclude_discontinued, rej)) continue;
+    // Why a transistor does not meet the request (its rejection bucket), null when it meets all.
+    const auto refused = [&](const MosfetRow& m) -> const char* {
         if (!c.technology_allowed.empty() &&
-            c.technology_allowed.find(m.technology) == c.technology_allowed.end()) {
-            rej["technology"]++; continue;
-        }
-        if (c.channel && m.channel != *c.channel) { rej["channel_mismatch"]++; continue; }
+            c.technology_allowed.find(m.technology) == c.technology_allowed.end()) return "technology";
+        if (c.channel && m.channel != *c.channel) return "channel_mismatch";
         // A STATED multi-die configuration is separate switches in one package: it does not fill
         // a one-switch slot unless the request sets allowMultiDie (owner 2026-11-29, ABT #2508).
         // An unstated configuration is one die by the schema and passes.
-        if (!c.allow_multi_die && (m.die_configuration == "dual" ||
+        if (!c.allow_multi_die && (m.complementary_pair() || m.die_configuration == "dual" ||
                                    m.die_configuration == "complementary" ||
-                                   m.die_configuration == "array")) {
-            rej["multi_die"]++; continue;
-        }
+                                   m.die_configuration == "array")) return "multi_die";
         // An unstated Vds (NaN: a retracted rating, Views.cpp unstate_retracted_ratings) does
         // not meet a Vds floor; NaN < x is false, so it has its own bucket (ABT #2491).
-        if (m.vds_rated < c.vds_min) { rej["vds_rated_low"]++; continue; }
-        if (!present(m.vds_rated)) { rej["vds_rated_unstated"]++; continue; }
+        if (m.vds_rated < c.vds_min) return "vds_rated_low";
+        if (!present(m.vds_rated)) return "vds_rated_unstated";
         // An unstated Id (NaN: a dual whose dies state none) does not meet an Id floor — it
         // is not read as passing (NaN < x is false) nor as 0; it has its own bucket.
-        if (!present(m.id_continuous)) { rej["id_continuous_unstated"]++; continue; }
-        if (m.id_continuous < c.id_min) { rej["id_continuous_low"]++; continue; }
+        if (!present(m.id_continuous)) return "id_continuous_unstated";
+        if (m.id_continuous < c.id_min) return "id_continuous_low";
         // An unstated Rds(on) cannot be shown to meet the required ceiling (NaN > x is false).
-        if (m.rds_on > c.rds_on_max) { rej["rds_on_high"]++; continue; }
-        if (!present(m.rds_on)) { rej["rds_on_unstated"]++; continue; }
+        if (m.rds_on > c.rds_on_max) return "rds_on_high";
+        if (!present(m.rds_on)) return "rds_on_unstated";
         // A row with no stated Qg (NaN) is not rejected by a Qg ceiling: the constraint is
         // vacuous for it, and the evidence tier below ranks it as incomplete.
-        if (present(m.qg_total) && m.qg_total > c.qg_max) { rej["qg_total_high"]++; continue; }
+        if (present(m.qg_total) && m.qg_total > c.qg_max) return "qg_total_high";
         // The design's junction temperature (ABT #3693): a stated Tj max below it fails; a
         // record stating none cannot be shown to reach it (NaN < x is false, so its own bucket).
         if (c.tj_required) {
-            if (!present(m.tj_max)) { rej["tj_max_unstated"]++; continue; }
-            if (m.tj_max < *c.tj_required) { rej["tj_max_low"]++; continue; }
+            if (!present(m.tj_max)) return "tj_max_unstated";
+            if (m.tj_max < *c.tj_required) return "tj_max_low";
         }
-        passing.push_back(&m);
+        return nullptr;
+    };
+    for (const auto& m : shard.rows) {
+        if (!status_gate(m, c.exclude_discontinued, rej)) continue;
+        const MosfetRow* fit = fitting_die(m, refused, "channel_mismatch", rej);
+        if (fit) passing.push_back(fit);
     }
     if (passing.empty())
         throw NoCandidates("MosfetConstraints", emit_rejections(rej), shard.meta.source_line_count);
@@ -391,6 +411,8 @@ json select_mosfet(const Shard<MosfetRow>& shard, const MosfetConstraints& c, Mo
             cd["evidence"]["dieConfiguration"] = m->die_configuration;
         if (!m->internal_connection.empty())
             cd["evidence"]["internalConnection"] = m->internal_connection;
+        // Of a complementary pair, the transistor this candidate was chosen on.
+        if (m->complementary_pair()) cd["evidence"]["die"] = m->channel;
         if (loss_mode) {
             double p_cond = op_d * op_i * op_i * m->rds_on;
             double p_sw = m->qg_total > 0 ? 0.5 * op_v * op_i * m->qg_total * op_f / kIg : 0.0;
@@ -1248,26 +1270,29 @@ json select_bjt(const Shard<BjtRow>& shard, const BjtConstraints& c, BjtTiebreak
     std::map<std::string, uint64_t> rej;
     rej["unreadable_row"] = shard.meta.unreadable_row_count;
     std::vector<const BjtRow*> passing;
-    for (const auto& b : shard.rows) {
-        if (!status_gate(b, c.exclude_discontinued, rej)) continue;
-        if (c.polarity && b.polarity != *c.polarity) { rej["polarity_mismatch"]++; continue; }
+    // Why a transistor does not meet the request (its rejection bucket), null when it meets all.
+    const auto refused = [&](const BjtRow& b) -> const char* {
+        if (c.polarity && b.polarity != *c.polarity) return "polarity_mismatch";
         // A STATED multi-die configuration is separate transistors in one package, as for the
         // MOSFET (ABT #2508): offered only under allowMultiDie. Unstated = one die, passes.
-        if (!c.allow_multi_die && (b.die_configuration == "dual" ||
+        if (!c.allow_multi_die && (b.complementary_pair() || b.die_configuration == "dual" ||
                                    b.die_configuration == "complementary" ||
-                                   b.die_configuration == "array")) {
-            rej["multi_die"]++; continue;
-        }
+                                   b.die_configuration == "array")) return "multi_die";
         // An unstated Vceo or Ic (NaN) does not meet its floor: own buckets, as the MOSFET's.
-        if (b.vceo_rated < c.vceo_min) { rej["vceo_low"]++; continue; }
-        if (!present(b.vceo_rated)) { rej["vceo_unstated"]++; continue; }
-        if (b.ic_continuous < c.ic_min) { rej["ic_low"]++; continue; }
-        if (!present(b.ic_continuous)) { rej["ic_unstated"]++; continue; }
+        if (b.vceo_rated < c.vceo_min) return "vceo_low";
+        if (!present(b.vceo_rated)) return "vceo_unstated";
+        if (b.ic_continuous < c.ic_min) return "ic_low";
+        if (!present(b.ic_continuous)) return "ic_unstated";
         // An unstated hFE (NaN) does not meet a gain floor — not read as passing (NaN < x is
         // false) nor as 0; it has its own bucket, as the MOSFET's unstated Id.
-        if (c.hfe_min.has_value() && !present(b.hfe_min)) { rej["hfe_unstated"]++; continue; }
-        if (c.hfe_min.has_value() && b.hfe_min < *c.hfe_min) { rej["hfe_low"]++; continue; }
-        passing.push_back(&b);
+        if (c.hfe_min.has_value() && !present(b.hfe_min)) return "hfe_unstated";
+        if (c.hfe_min.has_value() && b.hfe_min < *c.hfe_min) return "hfe_low";
+        return nullptr;
+    };
+    for (const auto& b : shard.rows) {
+        if (!status_gate(b, c.exclude_discontinued, rej)) continue;
+        const BjtRow* fit = fitting_die(b, refused, "polarity_mismatch", rej);
+        if (fit) passing.push_back(fit);
     }
     if (passing.empty())
         throw NoCandidates("BjtConstraints", emit_rejections(rej), shard.meta.source_line_count);
@@ -1305,6 +1330,8 @@ json select_bjt(const Shard<BjtRow>& shard, const BjtConstraints& c, BjtTiebreak
         cd["margins"] = {{"vceo_margin", b->vceo_rated / c.vceo_min},
                          {"ic_margin", b->ic_continuous / c.ic_min},
                          {"hfe", num_or_null(b->hfe_min)}};
+        // Of a complementary pair, the transistor this candidate was chosen on.
+        if (b->complementary_pair()) cd["evidence"]["die"] = b->polarity;
         cd["sortKey"] = {{"metric", to_string(tb)}, {"value", metric(b)}};
         if (status_unverified(*b, c.exclude_discontinued)) mark_status_unverified(cd);
         cands.push_back(std::move(cd));
