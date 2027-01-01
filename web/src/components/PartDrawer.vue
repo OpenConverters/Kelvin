@@ -5,6 +5,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { record, store, togglePin, isPinned, pinColor } from '../store.js'
 import { extractCurves, specRows, familyNode, fmtSpec } from '../curves.js'
 import { familyByKey } from '../families.js'
+import { perDie } from '../crossref.js'
 import { si } from '../units.js'
 import { trackEvent } from '../telemetry.js'
 import CurveChart from './CurveChart.vue'
@@ -51,12 +52,14 @@ const groups = computed(() => {
 const headline = computed(() => {
   if (!part.value || !fam.value) return []
   return fam.value.columns
-    .filter((c) => part.value[c.f] != null)
+    .filter((c) => [part.value, part.value.other_die].some((die) => die?.[c.f] != null))
     .map((c) => ({
       label: c.label,
-      value: c.str || c.bool
-        ? String(part.value[c.f])
-        : si(part.value[c.f] * (c.scale ?? 1), c.unit),
+      value: perDie(part.value, (die) => {
+        const v = die[c.f]
+        if (v == null) return '—'
+        return c.str || c.bool ? String(v) : si(v * (c.scale ?? 1), c.unit)
+      }),
     }))
 })
 

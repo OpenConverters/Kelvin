@@ -4,6 +4,7 @@
 // the table and the overlay chart describe the same set (chart-linked results).
 import { si } from '../units.js'
 import { isPinned, pinColor } from '../store.js'
+import { perDie } from '../crossref.js'
 
 const props = defineProps({
   family: { type: Object, required: true },
@@ -21,7 +22,8 @@ function clickSort(f) {
   }
 }
 
-function cell(row, col) {
+const cell = (row, col) => perDie(row, (die) => dieCell(die, col))
+function dieCell(row, col) {
   const v = row[col.f]
   if (v == null) return '—'
   if (col.bool) return v ? '●' : '—'

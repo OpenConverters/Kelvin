@@ -1237,6 +1237,23 @@ export function otherDieRow(r) {
   return { ...part, ...other_die }
 }
 
+const DIE_LABEL = { nChannel: 'N', pChannel: 'P', npn: 'NPN', pnp: 'PNP' }
+// A figure of a part as shown: one text, or for a pair each transistor's, named by its polarity,
+// when they differ. text(row) reads it from one transistor's row.
+export function perDie(r, text) {
+  const other = r && otherDieRow(r)
+  const own = text(r)
+  if (!other || text(other) === own) return own
+  return [r, other].map((d) => `${DIE_LABEL[d.channel ?? d.polarity]} ${text(d)}`).join(' / ')
+}
+
+// The verdict of one parameter: of a pair, the worse of its two rows.
+const VERDICT_ORDER = ['pass', 'unverified', 'warn', 'fail']
+export function worstVerdict(params, name) {
+  const found = (params ?? []).filter((p) => p.name === name).map((p) => VERDICT_ORDER.indexOf(p.verdict))
+  return found.length ? VERDICT_ORDER[Math.max(...found)] : 'unverified'
+}
+
 // What the ranker compares for a row: the family's projection, and for a pair the same projection
 // of its second transistor.
 export function specOf(f, r) {

@@ -869,8 +869,15 @@ _ROW_INTERNALS = ("lineno", "line", "srcOffset", "srcLength", "orderCodes", "mat
 
 def _no_nulls(obj: dict) -> dict:
     """Omit a field rather than sending null: absent means 'not applicable here', while null
-    invites a consumer to render an empty value as if it were an answer."""
-    return {k: v for k, v in obj.items() if v is not None}
+    invites a consumer to render an empty value as if it were an answer. The second transistor
+    of a pair (`other_die`) is a set of fields of its own and is read the same way."""
+    return {k: _no_nulls(v) if k == "other_die" else v for k, v in obj.items() if v is not None}
+
+
+def _verdict_text(p: dict) -> str:
+    """One compared parameter and its verdict, with the transistor of a pair it is about."""
+    die = f" ({p['die']})" if p.get("die") else ""
+    return f"{p.get('name')}{die} {p.get('verdict')}"
 
 
 def _candidate(row: dict, specs: dict | None = None) -> dict:
@@ -1780,7 +1787,7 @@ def _candidate_brief(row: dict) -> str:
     if isinstance(row.get("penalty"), (int, float)):
         head += f", penalty {row['penalty']:.3f}"
     lines = [head]
-    concerns = [f"{p.get('name')} {p.get('verdict')}" for p in row.get("params") or []
+    concerns = [_verdict_text(p) for p in row.get("params") or []
                 if isinstance(p, dict) and p.get("verdict") in ("fail", "warn", "unverified")]
     if concerns:
         lines.append(f"      concerns: {', '.join(concerns)}")
@@ -1790,16 +1797,25 @@ def _candidate_brief(row: dict) -> str:
 
 
 def _row_digest(row: dict, numeric_fields: list[str], count: int = 4) -> str:
-    """One catalogue row as a line: identity, then the family's leading specs."""
-    specs = []
-    for name in numeric_fields:
-        if len(specs) >= count:
-            break
-        value = row.get(name)
-        if value is not None:
-            specs.append(f"{name} {_eng(value)}")
-    return (f"  {row.get('mpn')} — {row.get('manufacturer')}"
-            + (f" | {', '.join(specs)}" if specs else ""))
+    """One catalogue row as a line: identity, then the family's leading specs; of a pair of
+    transistors in one package, each one's under its polarity."""
+    def leading(die: dict) -> str:
+        specs = []
+        for name in numeric_fields:
+            if len(specs) >= count:
+                break
+            value = die.get(name)
+            if value is not None:
+                specs.append(f"{name} {_eng(value)}")
+        return ", ".join(specs)
+
+    head = f"  {row.get('mpn')} — {row.get('manufacturer')}"
+    other = row.get("other_die")
+    if other:
+        return head + "".join(f" | {die.get('channel') or die.get('polarity')}: {leading(die)}"
+                              for die in (row, other))
+    specs = leading(row)
+    return head + (f" | {specs}" if specs else "")
 
 
 # --- the cross-reference workers --------------------------------------------
@@ -3014,6 +3030,8 @@ def recommend_parts(family: str, requirements: dict, options: dict | None = None
         # A multi-die package is offered, labelled: its ratings are per die (owner 2026-11-13).
         ev = c.get("evidence") or {}
         dies = "/".join(v for v in (ev.get("dieConfiguration"), ev.get("internalConnection")) if v)
+        if ev.get("die"):  # of a pair, the transistor that meets the request
+            dies = f"{dies}, chosen on its {ev['die']} transistor" if dies else ev["die"]
         lines.append(f"  {c.get('mpn')} — {c.get('manufacturer')}"
                      + (f" [{dies}, ratings per die]" if dies else "")
                      + (f" | tightest margin {worst[0]} {worst[1]:.2f}x" if worst else "")
@@ -4399,7 +4417,7 @@ def crossref_bom_line(crossref: str, ref: str) -> CallToolResult:
         bits = [f"  {c['mpn']} ({c.get('manufacturer')})"]
         if c.get("status"):
             bits.append(f"{c['status']}/{c.get('grade')} penalty {c.get('penalty')}")
-            off = [f"{p['name']} {p['verdict']}" for p in c.get("params") or []
+            off = [_verdict_text(p) for p in c.get("params") or []
                    if p.get("verdict") != "pass"]
             if off:
                 bits.append("; ".join(off))

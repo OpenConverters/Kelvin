@@ -701,7 +701,7 @@ function priceCell(c) {
               <span v-if="c.verdict" class="chip" :class="`verdict-${c.verdict}`">{{ c.verdict }}</span>
               <span v-if="c.evidence?.family" class="chip">{{ c.evidence.family }}</span>
               <span v-if="c.evidence?.positions != null" class="chip">{{ c.evidence.positions }} pos</span>
-              <span v-if="c.evidence?.dieConfiguration" class="chip" title="multi-die package: ratings are per die">{{ c.evidence.dieConfiguration }}{{ c.evidence.internalConnection ? ` · ${c.evidence.internalConnection}` : '' }}</span>
+              <span v-if="c.evidence?.dieConfiguration" class="chip" title="multi-die package: ratings are per die">{{ c.evidence.dieConfiguration }}{{ c.evidence.internalConnection ? ` · ${c.evidence.internalConnection}` : '' }}{{ c.evidence.die ? ` · ${c.evidence.die}` : '' }}</span>
               <span v-for="b in evidenceBadges(c)" :key="b.t" class="chip warn" :title="b.title">{{ b.t }}</span>
               <span v-if="c.unverified?.length" class="chip warn" :title="(c.notes ?? []).join('; ')">UNVERIFIED: {{ c.unverified.join(', ') }}</span>
               <span v-if="c.flags?.includes('programmable')" class="chip warn" title="States only a frequency range: it must be ordered or programmed for the asked frequency">programmable</span>

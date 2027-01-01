@@ -6,7 +6,7 @@
 // utility curve over the two datasheets, never an opinion.
 import { computed, reactive, ref, watch } from 'vue'
 import { browse } from '../engine.js'
-import { runCrossRef, famFor, keyOf, XREF, xrefByKey, POOL_LIMIT } from '../crossref.js'
+import { runCrossRef, famFor, keyOf, XREF, xrefByKey, POOL_LIMIT, perDie, worstVerdict } from '../crossref.js'
 import { si } from '../units.js'
 import { store, togglePin, isPinned, pinColor } from '../store.js'
 import { trackEvent } from '../telemetry.js'
@@ -146,9 +146,10 @@ function rowOf(c) { return result.value?.rowByKey.get(c._key ?? c.mpn) }
 function dispMpn(c) { return rowOf(c)?.mpn ?? c.mpn }
 function dispMfr(c) { return rowOf(c)?.manufacturer ?? '' }
 function verdictOf(c, paramKey) {
-  return c.params?.find((p) => p.name === paramKey)?.verdict ?? 'unverified'
+  return worstVerdict(c.params, paramKey)
 }
-function cellValue(r, p) {
+const cellValue = (r, p) => perDie(r, (die) => dieValue(die, p))
+function dieValue(r, p) {
   const v = r?.[p.row]
   // Categorical columns (contact plating, …) are printed as they are stated: si()
   // would render every one of them "NaN".
