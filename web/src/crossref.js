@@ -238,6 +238,8 @@ export const XREF = [
     hardMin: [{ row: 'vds_rated', factor: 0.9 }],
     // A P-channel part never substitutes for an N-channel one: keep the pool to the original's channel.
     sameStr: ['channel'],
+    // A pair (an N- and a P-channel transistor in one package) is replaced by a pair only.
+    sameBool: ['complementary_pair'],
     // vgs_threshold_typ (v20): the |typical| threshold, never read as a maximum — the ranker
     // uses it only to prove a substitute's maximum exceeds the original's (max >= typ).
     // qg_vgs: the Vgs the Qg is stated at; two Qg values are compared only on a common basis
@@ -899,7 +901,8 @@ export const XREF = [
     // ranker. Every browse row states it (BjtRow.prebiased is a bool set from the record's
     // biasResistors block, absent = plain), so no unstated row exists for the gate to drop; a
     // shard without the field throws on the unknown filter instead of silently ungating.
-    sameBool: ['prebiased'],
+    // A pair (an NPN and a PNP in one package) is replaced by a pair only.
+    sameBool: ['prebiased', 'complementary_pair'],
     spec: (r) => ({ ...base(r), vceo: nz(r.vceo_rated), ic: nz(r.ic_continuous),
       hfe_min: nz(r.hfe_min), hfe_ic: nz(r.hfe_ic), transition_frequency: nz(r.transition_frequency),
       power_dissipation: nz(r.power_dissipation), polarity: r.polarity || null,
@@ -1226,6 +1229,21 @@ export function base(r) {
   }
 }
 
+// The second transistor of a complementary pair as a row of its own, null for every other part.
+// A browse row holds the N-channel / NPN one in its own fields and the other's in other_die.
+export function otherDieRow(r) {
+  if (!r.other_die) return null
+  const { other_die, matchedDies, ...part } = r
+  return { ...part, ...other_die }
+}
+
+// What the ranker compares for a row: the family's projection, and for a pair the same projection
+// of its second transistor.
+export function specOf(f, r) {
+  const spec = f.spec(r), other = otherDieRow(r)
+  return other ? { ...spec, other_die: f.spec(other) } : spec
+}
+
 // Collision-proof row key: two vendors can ship the same MPN string, so the
 // caller-side identity is manufacturer+mpn. It travels in `_key`, which the
 // engine echoes verbatim — NOT in `mpn` (which must stay the real part number,
@@ -1296,7 +1314,7 @@ export async function runCrossRef({ family, original, manufacturers, sameType = 
   // the same row (lineno), rather than rank it as a record stating no curve.
   if (original?.curvesOmitted) original = await withCurves(browse, family, original)
   const f = famFor(family, original)
-  const origSpec = f.spec(original)
+  const origSpec = specOf(f, original)
   if (f.primary && origSpec.value_si == null) {
     throw new Error(`${original.mpn} has no ${f.primary.label} value in the catalogue — cannot cross-reference without the primary value.`)
   }
@@ -1370,7 +1388,7 @@ export async function runCrossRef({ family, original, manufacturers, sameType = 
   const origVerified = missing.length === 0 && original.provenanceRetracted !== true
   const res = rows.length
     ? await crossReference(f.category, { ...origSpec, _key: keyOf(original) },
-        rows.map((r) => ({ ...f.spec(r), _key: keyOf(r) })),
+        rows.map((r) => ({ ...specOf(f, r), _key: keyOf(r) })),
         { original_verified: origVerified, max_results: Number(maxResults) },
         { family: f.key, linenos: rows.map((r) => r.lineno) })
     : { candidates: [] }
@@ -1380,9 +1398,15 @@ export async function runCrossRef({ family, original, manufacturers, sameType = 
   for (const c of ranked) {
     const curves = res.rowCurves?.[c._key]
     if (!curves) throw new Error(`${c._key}: the ranker returned no curves for this candidate's row`)
-    const { curvesOmitted, ...row } = rowByKey.get(c._key)
-    rowByKey.set(c._key, Object.fromEntries(Object.entries({ ...row, ...curves })
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))))
+    const withOwn = (row, own) => {
+      const { curvesOmitted, ...rest } = row
+      return Object.fromEntries(Object.entries({ ...rest, ...own })
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+    }
+    const row = rowByKey.get(c._key)
+    const { other_die: otherCurves, ...own } = curves
+    if (otherCurves) own.other_die = withOwn(row.other_die, otherCurves)
+    rowByKey.set(c._key, withOwn(row, own))
   }
   return { fam: f, origSpec, ranked, rowByKey, poolTotal,
            poolScored: rows.length, origVerified, missing,

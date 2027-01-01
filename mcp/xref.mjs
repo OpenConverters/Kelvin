@@ -125,7 +125,7 @@ const engine = {
   },
 }
 
-const { XREF, famFor, originalMissingKeys, runCrossRef, POOL_LIMIT } = await import(
+const { XREF, famFor, originalMissingKeys, runCrossRef, specOf, POOL_LIMIT } = await import(
   pathToFileURL(join(KELVIN, 'web', 'src', 'crossref.js')).href)
 
 // ── operations ──────────────────────────────────────────────────────────────
@@ -292,7 +292,7 @@ async function rank(family, original, manufacturers, targetsFromFacet, req) {
     // two sides in one vocabulary, and it must not have to re-derive the mapping.
     ranked: r.ranked.map((c) => {
       const row = r.rowByKey.get(c._key) ?? null
-      const { _key, ...specs } = row ? fam.spec(row) : {}
+      const { _key, ...specs } = row ? specOf(fam, row) : {}
       return { ...c, row, specs }
     }),
   }

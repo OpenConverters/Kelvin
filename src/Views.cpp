@@ -1592,6 +1592,7 @@ std::optional<Row> extract_pair(const json& env, const DiePair& pair, ExtractDie
     auto first = extract_die(env, pair.first);
     auto second = extract_die(env, pair.second);
     if (!first || !second) return std::nullopt;
+    second->second_of_pair = true;
     first->other_die = std::make_shared<const Row>(std::move(*second));
     return first;
 }

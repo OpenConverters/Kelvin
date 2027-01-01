@@ -556,6 +556,8 @@ struct MosfetRow : RowBase {
     // v37 (ABT #2453): the P-channel transistor of a complementary package, a full row of the same
     // part; this row is then the N-channel one. Null for every other part. Never nested.
     std::shared_ptr<const MosfetRow> other_die;
+    bool second_of_pair = false;  // this row is some row's other_die (not stored: set on reading)
+    bool complementary_pair() const { return other_die != nullptr || second_of_pair; }
     // Python evidence tier: no stated (positive) Qg OR datasheet unusable. Written as
     // `!(qg_total > 0)` so an absent (NaN) Qg counts as incomplete — `qg_total <= 0` is false
     // for NaN.
@@ -1079,6 +1081,8 @@ struct BjtRow : RowBase {
     // v37 (ABT #2453): the pnp transistor of a complementary package; this row is then the npn one.
     // As MosfetRow::other_die.
     std::shared_ptr<const BjtRow> other_die;
+    bool second_of_pair = false;
+    bool complementary_pair() const { return other_die != nullptr || second_of_pair; }
     bool no_thermal() const { return !present(tj_max); }
 };
 

@@ -14306,6 +14306,168 @@ inline json score_candidate(const std::string& cat, const json& original_stated,
     return out;
 }
 
+// ── a pair of transistors of both polarities in one package (ABT #2453) ─────────────────
+// A part with both transistors carries the N / npn one in its own fields and the P / pnp one,
+// a full spec of the same part, in "other_die".
+
+// A rejection decided on what the two parts are, before any rating is compared.
+enum class RejectCode { PairAgainstNonPair };
+inline const char* reject_code_name(RejectCode c) {
+    switch (c) {
+        case RejectCode::PairAgainstNonPair: return "pair_against_non_pair";
+    }
+    throw std::logic_error("reject_code_name: unknown code");
+}
+
+inline const json* other_die(const json& part) {
+    const auto it = part.find("other_die");
+    return it != part.end() && it->is_object() ? &*it : nullptr;
+}
+
+// The polarity of a transistor, as SAS part.subType names it.
+enum class DiePolarity { NChannel, PChannel, Npn, Pnp };
+inline DiePolarity die_polarity(const std::string& cat, const json& transistor) {
+    const std::string p = str(transistor, cat == "bjt" ? "polarity" : "channel");
+    if (p == "nChannel") return DiePolarity::NChannel;
+    if (p == "pChannel") return DiePolarity::PChannel;
+    if (p == "npn") return DiePolarity::Npn;
+    if (p == "pnp") return DiePolarity::Pnp;
+    throw std::invalid_argument("cross_reference: a transistor of the pair " +
+                                str(transistor, "mpn") + " states no polarity");
+}
+inline const char* die_polarity_name(DiePolarity p) {
+    switch (p) {
+        case DiePolarity::NChannel: return "nChannel";
+        case DiePolarity::PChannel: return "pChannel";
+        case DiePolarity::Npn: return "npn";
+        case DiePolarity::Pnp: return "pnp";
+    }
+    throw std::logic_error("die_polarity_name: unknown polarity");
+}
+inline std::string die_polarity_label(DiePolarity p) {
+    switch (p) {
+        case DiePolarity::NChannel: return "N-channel";
+        case DiePolarity::PChannel: return "P-channel";
+        case DiePolarity::Npn: return "NPN";
+        case DiePolarity::Pnp: return "PNP";
+    }
+    throw std::logic_error("die_polarity_label: unknown polarity");
+}
+
+// Rows about the package, not about one of its transistors.
+inline bool is_package_row(const std::string& name) {
+    static const std::set<std::string> k{
+        "footprint",  "height",           "mounting",         "mounting_form",
+        "lead_form",  "lifecycle",        "automotive_grade", "provenance",
+        "technology", "die_configuration", "internal_connection", "package_power_dissipation"};
+    return k.count(name) > 0;
+}
+
+// One direction for the package: ahead on one transistor and behind on the other is 'mixed'. An
+// unknown side takes away a reassuring reading, never a regression that was seen.
+inline std::string pair_direction(const std::string& a, const std::string& b) {
+    if (a == b) return a;
+    if (a == "unknown" || b == "unknown") {
+        const std::string& known = a == "unknown" ? b : a;
+        return known == "upgrade" || known == "equivalent" ? "unknown" : known;
+    }
+    if (a == "equivalent") return b;
+    if (b == "equivalent") return a;
+    return "mixed";
+}
+
+inline int grade_rank(const std::string& grade);
+
+// score_candidate for two single transistors; for two pairs, once per polarity. The pair takes the
+// worse grade and the mean penalty (a package term is the same on both sides, so it counts once).
+inline json score_part(const std::string& cat, const json& original, const json& cand,
+                       const Options& opt) {
+    const json *o2 = other_die(original), *c2 = other_die(cand);
+    if (!o2 && !c2) return score_candidate(cat, original, cand, opt);
+    if (!o2 || !c2) {
+        json out{{"mpn", str(cand, "mpn")},
+                 {"status", "no_substitute"},
+                 {"reason_code", reject_code_name(RejectCode::PairAgainstNonPair)},
+                 {"reason", "a pair of transistors of both polarities against a part that is none"},
+                 {"penalty", 1e9},
+                 {"params", json::array({json{{"name", "die_configuration"}, {"verdict", FAIL}}})},
+                 {"grade", "no_substitute"},
+                 {"direction", "downgrade"}};
+        const json& pair = o2 ? original : cand;
+        const std::string both = die_polarity_label(die_polarity(cat, pair)) + " and " +
+                                 die_polarity_label(die_polarity(cat, *other_die(pair)));
+        out["notes"] = json::array();
+        out["notes"].push_back(
+            o2 ? "the original holds one " + both + " transistor in one package and the "
+                 "substitute does not: a pair is replaced by a pair"
+               : "the substitute holds one " + both + " transistor in one package and the "
+                 "original does not: a pair replaces only a pair");
+        if (const std::string k = str(cand, "_key"); !k.empty()) out["_key"] = k;
+        return out;
+    }
+    const DiePolarity first = die_polarity(cat, original), second = die_polarity(cat, *o2);
+    if (first == second || die_polarity(cat, cand) != first || die_polarity(cat, *c2) != second)
+        throw std::invalid_argument("cross_reference: the transistors of the pairs " +
+                                    str(original, "mpn") + " and " +
+                                    str(cand, "mpn") + " are not in the same order");
+    const json a = score_candidate(cat, original, cand, opt);
+    const json b = score_candidate(cat, *o2, *c2, opt);
+    const auto text = [](const json& j, const char* key) { return j.at(key).get<std::string>(); };
+    const bool b_worse = grade_rank(text(b, "grade")) > grade_rank(text(a, "grade"));
+    const json &worse = b_worse ? b : a, &better = b_worse ? a : b;
+
+    json out = worse;  // its status, grade and reason
+    for (const auto& [key, v] : better.items()) {
+        const auto it = out.find(key);
+        if (it == out.end()) {
+            out[key] = v;
+        } else if (v.is_boolean() && it->is_boolean()) {
+            *it = it->get<bool>() || v.get<bool>();  // the flags that set a place in the list
+        }
+    }
+    out["mpn"] = a.at("mpn");
+    if (a.contains("_key")) out["_key"] = a.at("_key");
+    const bool rejected = text(out, "status") == "no_substitute";
+    if (rejected) {
+        out["reason"] = die_polarity_label(b_worse ? second : first) + ": " + text(worse, "reason");
+    } else {
+        // Two sides of one grade may still differ in status.
+        if (text(a, "status") != text(b, "status")) out["status"] = "partial";
+        out["penalty"] = 0.5 * (a.at("penalty").get<double>() + b.at("penalty").get<double>());
+        out["direction"] = pair_direction(text(a, "direction"), text(b, "direction"));
+    }
+
+    const json &pa = a.at("params"), &pb = b.at("params");
+    const auto holds = [](const json& list, const json& v) {
+        return std::find(list.begin(), list.end(), v) != list.end();
+    };
+    const auto shared = [&](const json& row) {
+        return is_package_row(row.at("name").get<std::string>()) && holds(pa, row) && holds(pb, row);
+    };
+    json params = json::array();
+    for (const json& row : pa) {
+        params.push_back(row);
+        if (!shared(row)) params.back()["die"] = die_polarity_name(first);
+    }
+    for (const json& row : pb) {
+        if (shared(row)) continue;
+        params.push_back(row);
+        params.back()["die"] = die_polarity_name(second);
+    }
+    out["params"] = std::move(params);
+
+    const json na = a.value("notes", json::array()), nb = b.value("notes", json::array());
+    json notes = json::array();
+    for (const json& n : na)
+        notes.push_back(holds(nb, n) ? n
+                                     : json(die_polarity_label(first) + ": " + n.get<std::string>()));
+    for (const json& n : nb)
+        if (!holds(na, n))
+            notes.push_back(die_polarity_label(second) + ": " + n.get<std::string>());
+    if (!notes.empty()) out["notes"] = std::move(notes);
+    return out;
+}
+
 // Rank a candidate list for an original. Returns {category, original_verified,
 // candidates:[...]} sorted best-first (lowest penalty); no_substitute rows sink.
 //: Categories the ranker has rules for. Any other would be compared on nothing
@@ -14377,7 +14539,11 @@ inline PrimaryRatingTier primary_rating_tier(const std::string& category, const 
             continue;
         const std::string v = p.at("verdict").get<std::string>();
         if (v != UNVERIFIED && v != FAIL) continue;
-        if (!original_states_rating(category, original, name)) continue;
+        // A row of a pair is read from the transistor it names.
+        const json* stated = &original;
+        if (const json* o2 = other_die(original); o2 && p.contains("die"))
+            if (p.at("die") == die_polarity_name(die_polarity(category, *o2))) stated = o2;
+        if (!original_states_rating(category, *stated, name)) continue;
         if (v == FAIL) return PrimaryRatingTier::Failed;
         tier = PrimaryRatingTier::Unverified;
     }
@@ -14422,7 +14588,7 @@ inline json cross_reference(const std::string& category, const json& original,
                                     category + "'");
     std::vector<json> scored;
     scored.reserve(candidates.size());
-    for (const auto& c : candidates) scored.push_back(score_candidate(category, original, c, opt));
+    for (const auto& c : candidates) scored.push_back(score_part(category, original, c, opt));
     // Order: viable candidates before rejects, then exact-value candidates before
     // different-value alternatives (resistors and off-nominal zeners, "value_differs"),
     // then the grade, then penalty (owner 2026-12-23: grade first, then score; a minor_review

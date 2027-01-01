@@ -582,6 +582,7 @@ void io_other_die(Ar& ar, Row& r) {
     } else {
         auto other = std::make_shared<Row>();
         transistor_io(ar, *other);
+        other->second_of_pair = true;
         r.other_die = std::move(other);
     }
 }

@@ -80,6 +80,10 @@ private:
     bool (*value_)(const Row&) = nullptr;
 };
 
+// The stated polarity of a transistor row.
+inline const std::string& die_polarity_of(const MosfetRow& r) { return r.channel; }
+inline const std::string& die_polarity_of(const BjtRow& r) { return r.polarity; }
+
 template <class Row>
 struct FieldTable {
     std::vector<std::pair<const char*, double Row::*>> nums;
@@ -120,7 +124,9 @@ inline const FieldTable<MosfetRow>& fields<MosfetRow>() {
          {"internal_connection", &MosfetRow::internal_connection},
          {"qualification", &MosfetRow::qualification}},
         {{"is_production", &MosfetRow::is_production},
-         {"datasheet_usable", &MosfetRow::datasheet_usable}},
+         {"datasheet_usable", &MosfetRow::datasheet_usable},
+         // an N- and a P-channel transistor in one package (v37, ABT #2453)
+         {"complementary_pair", +[](const MosfetRow& r) { return r.complementary_pair(); }}},
         {}};
     return t;
 }
@@ -305,6 +311,7 @@ inline const FieldTable<BjtRow>& fields<BjtRow>() {
          {"die_configuration", &BjtRow::die_configuration},  // v29 (duals read from dies)
          {"internal_connection", &BjtRow::internal_connection}},  // v29
         {{"is_production", &BjtRow::is_production},
+         {"complementary_pair", +[](const BjtRow& r) { return r.complementary_pair(); }},  // v37
          {"prebiased", &BjtRow::prebiased},         // v25
          {"bias_r2_open", &BjtRow::bias_r2_open},   // v25
          {"darlington", &BjtRow::darlington},       // v30 (ABT #3032)
@@ -1143,6 +1150,24 @@ bool matches(const Row& row, const FieldTable<Row>& t, const Query<Row>& q, cons
     return true;
 }
 
+// The transistors of a part, each against EVERY filter (ABT #2453): a pair is a hit when one of its
+// two meets them all, never when each meets some of them. fn is called once per matching one.
+template <class Row, class Fn>
+void for_matching_dies(const Row& row, const FieldTable<Row>& t, const Query<Row>& q,
+                       const Skip& skip, Fn&& fn) {
+    if (matches(row, t, q, skip)) fn(row);
+    if constexpr (row_has_other_die<Row>)
+        if (row.other_die && matches(*row.other_die, t, q, skip)) fn(*row.other_die);
+}
+// The first of them, null when the part is no hit. Every other part is its own one.
+template <class Row>
+const Row* matching_die(const Row& row, const FieldTable<Row>& t, const Query<Row>& q,
+                        const Skip& skip) {
+    const Row* first = nullptr;
+    for_matching_dies(row, t, q, skip, [&](const Row& die) { if (!first) first = &die; });
+    return first;
+}
+
 // value->count, emitted as [[value,count]...] sorted count desc then value asc, capped at top
 // with the number of omitted DISTINCT values reported (never silently truncated).
 inline json facet_json(const std::map<std::string, uint64_t>& counts, size_t top) {
@@ -1179,41 +1204,66 @@ inline uint64_t splitmix64(uint64_t x) {
 }  // namespace detail
 
 // ---- the browse engine ------------------------------------------------------------------------
+// The row at a lineno (shard rows are in lineno order; browse's default order relies on it).
+// Throws InvalidOptions when the shard has no such row.
+template <class Row>
+const Row& row_at_lineno(const Shard<Row>& shard, const json& lineno) {
+    if (!lineno.is_number_unsigned())
+        throw InvalidOptions(InvalidReason::InvalidValue,
+                             "cross-reference curves: " + lineno.dump() + " is not a row lineno");
+    const auto ln = lineno.get<uint64_t>();
+    const auto& rows = shard.rows;
+    auto it = std::lower_bound(rows.begin(), rows.end(), ln,
+                               [](const Row& r, uint64_t v) { return r.lineno < v; });
+    if (it == rows.end() || it->lineno != ln)
+        throw InvalidOptions(InvalidReason::InvalidValue,
+                             "cross-reference curves: no " +
+                             std::string(family_name(shard.meta.family)) + " row at lineno " +
+                             std::to_string(ln));
+    return *it;
+}
+
+// The part a matched transistor belongs to.
+template <class Row>
+const Row& part_of(const Shard<Row>& shard, const Row& die) {
+    if constexpr (row_has_other_die<Row>)
+        if (die.second_of_pair) return row_at_lineno(shard, json(die.lineno));
+    return die;
+}
+
 template <class Row>
 json browse_rows(const Shard<Row>& shard, const json& query) {
     const FieldTable<Row>& t = fields<Row>();
     detail::Query<Row> q = detail::parse_query<Row>(query);
 
-    std::vector<size_t> matched;
+    std::vector<const Row*> matched;  // of a pair, the transistor that meets the filters
     matched.reserve(shard.rows.size() / 4 + 16);
-    for (size_t i = 0; i < shard.rows.size(); ++i)
-        if (detail::matches(shard.rows[i], t, q, detail::Skip{})) matched.push_back(i);
+    for (const auto& r : shard.rows)
+        if (const Row* die = detail::matching_die(r, t, q, detail::Skip{})) matched.push_back(die);
 
     using SK = typename detail::Query<Row>::SortKey;
     if (q.sort_key == SK::Near) {
         // Keys computed once per matched row; NaN = no log distance (absent / non-positive).
-        std::vector<std::pair<double, size_t>> keyed;
+        std::vector<std::pair<double, const Row*>> keyed;
         keyed.reserve(matched.size());
         const double ln0 = std::log(q.sort_near);
-        for (size_t i : matched) {
-            const double v = shard.rows[i].*(t.nums[q.sort_num].second);
+        for (const Row* r : matched) {
+            const double v = r->*(t.nums[q.sort_num].second);
             keyed.emplace_back(v > 0 ? std::fabs(std::log(v) - ln0)
                                      : std::numeric_limits<double>::quiet_NaN(),
-                               i);
+                               r);
         }
-        const auto& rows = shard.rows;
         std::stable_sort(keyed.begin(), keyed.end(), [&](const auto& a, const auto& b) {
             const bool na = std::isnan(a.first), nb = std::isnan(b.first);
             if (na != nb) return nb;
             if (!na && a.first != b.first) return a.first < b.first;
-            return rows[a.second].lineno < rows[b.second].lineno;
+            return a.second->lineno < b.second->lineno;
         });
         for (size_t k = 0; k < keyed.size(); ++k) matched[k] = keyed[k].second;
     } else if (q.sort_key != SK::Lineno || q.sort_desc) {
-        const auto& rows = shard.rows;
-        std::stable_sort(matched.begin(), matched.end(), [&](size_t a, size_t b) {
-            const Row& ra = rows[a];
-            const Row& rb = rows[b];
+        std::stable_sort(matched.begin(), matched.end(), [&](const Row* a, const Row* b) {
+            const Row& ra = *a;
+            const Row& rb = *b;
             int cmp = 0;
             if (q.sort_key == SK::Num) {
                 double va = ra.*(t.nums[q.sort_num].second);
@@ -1240,9 +1290,28 @@ json browse_rows(const Shard<Row>& shard, const json& query) {
         });
     }
 
+    // The fields of one transistor: of a pair, each has its own set.
+    const auto transistor_json = [&](const Row& r, json& o) {
+        for (const auto& [name, mem] : t.nums) {
+            double v = r.*mem;
+            if (std::isnan(v)) o[name] = nullptr;
+            else o[name] = v;
+        }
+        for (const auto& [name, mem] : t.strs) o[name] = r.*mem;
+        for (const auto& [name, value] : t.bools) o[name] = value(r);
+        for (const auto& [name, mem] : t.lists) o[name] = r.*mem;
+        scalar_extra_json(r, o);
+        if constexpr (row_has_curves<Row>) {
+            // v23: curves only when asked for (they need the curve shard; a detached row
+            // throws CurvesNotLoaded here). Otherwise the row says they were left off.
+            if (q.curves) curve_row_json(r, o);
+            else o["curvesOmitted"] = true;
+        }
+    };
+
     json rows = json::array();
     for (size_t k = q.offset; k < matched.size() && rows.size() < q.limit; ++k) {
-        const Row& r = shard.rows[matched[k]];
+        const Row& r = part_of(shard, *matched[k]);
         json o{{"mpn", r.mpn},
                {"manufacturer", r.manufacturer},
                {"lineno", r.lineno},
@@ -1289,21 +1358,18 @@ json browse_rows(const Shard<Row>& shard, const json& query) {
         // non-production status, which is_production cannot. Not "status": that name is the
         // cross-reference verdict in the MCP contract.
         o["lifecycleStatus"] = r.status.empty() ? json(nullptr) : json(r.status);
-        for (const auto& [name, mem] : t.nums) {
-            double v = r.*mem;
-            if (std::isnan(v)) o[name] = nullptr;
-            else o[name] = v;
-        }
-        for (const auto& [name, mem] : t.strs) o[name] = r.*mem;
-        for (const auto& [name, value] : t.bools) o[name] = value(r);
-        for (const auto& [name, mem] : t.lists) o[name] = r.*mem;
-        scalar_extra_json(r, o);
-        if constexpr (row_has_curves<Row>) {
-            // v23: curves only when asked for (they need the curve shard; a detached row
-            // throws CurvesNotLoaded here). Otherwise the row says they were left off.
-            if (q.curves) curve_row_json(r, o);
-            else o["curvesOmitted"] = true;
-        }
+        transistor_json(r, o);
+        if constexpr (row_has_other_die<Row>)
+            if (r.other_die) {  // the row's own fields are the N / npn transistor's
+                json other = json::object();
+                transistor_json(*r.other_die, other);
+                o["other_die"] = std::move(other);
+                json hit = json::array();
+                detail::for_matching_dies(r, t, q, detail::Skip{}, [&](const Row& die) {
+                    hit.push_back(die_polarity_of(die));
+                });
+                o["matchedDies"] = std::move(hit);
+            }
         rows.push_back(std::move(o));
     }
 
@@ -1317,19 +1383,25 @@ json browse_rows(const Shard<Row>& shard, const json& query) {
         {  // manufacturer facet (counted over all other filters)
             std::map<std::string, uint64_t> counts;
             for (const auto& r : shard.rows)
-                if (detail::matches(r, t, q, detail::Skip{3, 0})) ++counts[r.manufacturer];
+                if (detail::matching_die(r, t, q, detail::Skip{3, 0})) ++counts[r.manufacturer];
             facets["manufacturer"] = detail::facet_json(counts, q.facet_top);
         }
         for (size_t i = 0; i < t.strs.size(); ++i) {
             std::map<std::string, uint64_t> counts;
-            for (const auto& r : shard.rows)
-                if (detail::matches(r, t, q, detail::Skip{1, i})) ++counts[r.*(t.strs[i].second)];
+            const auto mem = t.strs[i].second;
+            for (const auto& r : shard.rows) {
+                const Row* counted = nullptr;  // one value of both transistors counts once
+                detail::for_matching_dies(r, t, q, detail::Skip{1, i}, [&](const Row& die) {
+                    if (!counted || die.*mem != counted->*mem) ++counts[die.*mem];
+                    counted = &die;
+                });
+            }
             facets[t.strs[i].first] = detail::facet_json(counts, q.facet_top);
         }
         for (size_t i = 0; i < t.lists.size(); ++i) {
             std::map<std::string, uint64_t> counts;
             for (const auto& r : shard.rows)
-                if (detail::matches(r, t, q, detail::Skip{2, i}))
+                if (detail::matching_die(r, t, q, detail::Skip{2, i}))
                     for (const auto& v : r.*(t.lists[i].second)) ++counts[v];
             facets[t.lists[i].first] = detail::facet_json(counts, q.facet_top);
         }
@@ -1341,12 +1413,15 @@ json browse_rows(const Shard<Row>& shard, const json& query) {
             double hi = -std::numeric_limits<double>::infinity();
             uint64_t present = 0;
             for (const auto& r : shard.rows) {
-                if (!detail::matches(r, t, q, detail::Skip{0, i})) continue;
-                double v = r.*(t.nums[i].second);
-                if (std::isnan(v)) continue;
-                ++present;
-                if (v < lo) lo = v;
-                if (v > hi) hi = v;
+                bool stated = false;
+                detail::for_matching_dies(r, t, q, detail::Skip{0, i}, [&](const Row& die) {
+                    const double v = die.*(t.nums[i].second);
+                    if (std::isnan(v)) return;
+                    stated = true;
+                    if (v < lo) lo = v;
+                    if (v > hi) hi = v;
+                });
+                if (stated) ++present;
             }
             json entry{{"present", present}};
             if (present > 0) {
@@ -1364,8 +1439,8 @@ json browse_rows(const Shard<Row>& shard, const json& query) {
         double lo = std::numeric_limits<double>::infinity();
         double hi = -std::numeric_limits<double>::infinity();
         uint64_t absent = 0, present = 0;
-        for (size_t idx : matched) {
-            double v = shard.rows[idx].*mem;
+        for (const Row* r : matched) {
+            double v = r->*mem;
             if (std::isnan(v) || (q.histogram_log && v <= 0)) { ++absent; continue; }
             ++present;
             if (v < lo) lo = v;
@@ -1381,8 +1456,8 @@ json browse_rows(const Shard<Row>& shard, const json& query) {
             if (e1 <= e0) e1 = e0 + 1e-9;  // all-equal values: one degenerate bucket
             size_t n = q.histogram_buckets;
             std::vector<uint64_t> counts(n, 0);
-            for (size_t idx : matched) {
-                double v = shard.rows[idx].*mem;
+            for (const Row* r : matched) {
+                double v = r->*mem;
                 if (std::isnan(v) || (q.histogram_log && v <= 0)) continue;
                 double e = q.histogram_log ? std::log10(v) : v;
                 size_t b = static_cast<size_t>((e - e0) / (e1 - e0) * n);
@@ -1400,25 +1475,6 @@ json browse_rows(const Shard<Row>& shard, const json& query) {
         out["histogram"] = std::move(hist);
     }
     return out;
-}
-
-// The row at a lineno (shard rows are in lineno order; browse's default order relies on it).
-// Throws InvalidOptions when the shard has no such row.
-template <class Row>
-const Row& row_at_lineno(const Shard<Row>& shard, const json& lineno) {
-    if (!lineno.is_number_unsigned())
-        throw InvalidOptions(InvalidReason::InvalidValue,
-                             "cross-reference curves: " + lineno.dump() + " is not a row lineno");
-    const auto ln = lineno.get<uint64_t>();
-    const auto& rows = shard.rows;
-    auto it = std::lower_bound(rows.begin(), rows.end(), ln,
-                               [](const Row& r, uint64_t v) { return r.lineno < v; });
-    if (it == rows.end() || it->lineno != ln)
-        throw InvalidOptions(InvalidReason::InvalidValue,
-                             "cross-reference curves: no " +
-                             std::string(family_name(shard.meta.family)) + " row at lineno " +
-                             std::to_string(ln));
-    return *it;
 }
 
 // The cross-reference candidates' measured curves, attached from the loaded curve shard instead
@@ -1449,18 +1505,25 @@ void attach_candidate_curves(const Shard<Row>& shard, json& candidates, const js
                                      "cross-reference curves: candidate " + std::to_string(i) +
                                      " is not the row at lineno " + std::to_string(row.lineno) +
                                      " (" + row.mpn + ")");
-            json curves = json::object();
-            curve_row_json(row, curves);
-            for (auto cv = curves.begin(); cv != curves.end(); ++cv) {
-                auto slot = c.find(cv.key());
-                if (slot == c.end()) continue;  // the family's projection does not carry it
-                if (!slot->is_null())
-                    throw InvalidOptions(InvalidReason::InvalidValue,
-                                         "cross-reference curves: candidate " + row.mpn +
-                                         " already carries a value for '" + cv.key() +
-                                         "' — its spec must be built from a row without curves");
-                *slot = std::move(cv.value());
-            }
+            const auto attach = [](const Row& of, json& spec) {
+                json curves = json::object();
+                curve_row_json(of, curves);
+                for (auto cv = curves.begin(); cv != curves.end(); ++cv) {
+                    auto slot = spec.find(cv.key());
+                    if (slot == spec.end()) continue;  // the family's projection does not carry it
+                    if (!slot->is_null())
+                        throw InvalidOptions(InvalidReason::InvalidValue,
+                                             "cross-reference curves: candidate " + of.mpn +
+                                             " already carries a value for '" + cv.key() +
+                                             "' — its spec must be built from a row without curves");
+                    *slot = std::move(cv.value());
+                }
+            };
+            attach(row, c);
+            if constexpr (row_has_other_die<Row>)
+                if (const auto other = c.find("other_die");
+                    row.other_die && other != c.end() && other->is_object())
+                    attach(*row.other_die, *other);
         }
     }
 }
@@ -1471,7 +1534,15 @@ template <class Row>
 json row_curves_json(const Shard<Row>& shard, const json& lineno) {
     const Row& row = row_at_lineno(shard, lineno);
     json o = json::object();
-    if constexpr (row_has_curves<Row>) curve_row_json(row, o);
+    if constexpr (row_has_curves<Row>) {
+        curve_row_json(row, o);
+        if constexpr (row_has_other_die<Row>)
+            if (row.other_die) {
+                json other = json::object();
+                curve_row_json(*row.other_die, other);
+                o["other_die"] = std::move(other);
+            }
+    }
     return o;
 }
 
