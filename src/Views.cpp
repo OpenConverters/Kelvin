@@ -786,14 +786,16 @@ CurvePts read_ripple_table(const json* c, std::initializer_list<const char*> x_u
 // footprint standing 9.53 mm tall (ABT #2032).
 // `upright_disc`: the body is a disc standing on its leads (see the diameter fold below).
 // `diameter_at`: which bound of a tolerated diameter is the body's (a varistor's: MAXIMUM).
+// `pitch_is_lead_pitch`: mechanical.pitch is the lead pitch (CAS); a connector's is its contacts'.
 void fill_dimensions(RowBase& r, const json& di, const json& part, bool lies_flat = false,
                      bool upright_disc = false,
-                     PEAS::DimensionalValues diameter_at = PEAS::DimensionalValues::NOMINAL) {
+                     PEAS::DimensionalValues diameter_at = PEAS::DimensionalValues::NOMINAL,
+                     bool pitch_is_lead_pitch = false) {
     // Mount type first: `thickness` below needs it, because the same T label names a
     // different axis on a chip than on a leaded body. Three schemas spell the SAME fact
     // three ways: `mechanical.assemblyType` (semiconductors, magnetics),
-    // `mechanical.shape.assembly` (CAS capacitors — THT / SMT / Snap-In, stated on every
-    // record) and `mechanical.mountingStyle` (CONAS connectors). Reading only the first
+    // `mechanical.shape.assembly` (CAS capacitors not yet on assemblyType: THT / SMT / Snap-In)
+    // and `mechanical.mountingStyle` (CONAS connectors). Reading only the first
     // left the mount unknown for the whole capacitor and connector catalogues, so the
     // mount gate never fired there even though the record said outright which one the
     // part is.
@@ -814,12 +816,12 @@ void fill_dimensions(RowBase& r, const json& di, const json& part, bool lies_fla
         if (auto v = resolve_field(src, "width"); pos(v)) r.width_m = *v;
         if (auto v = resolve_field(src, "height"); pos(v)) r.height_m = *v;
         std::optional<double> dia = resolve_field(src, "diameter", diameter_at);
-        // Lead pitch of a leaded body: CAS states it as mechanical.dimensions.pitch (only
-        // in the nested drawing — a connector's mechanical.pitch is its CONTACT pitch, its
-        // own axis). Else the record's own drilled two-hole landPattern states it as the
+        // Lead pitch of a leaded body: CAS states it as mechanical.pitch, or in the former
+        // group mechanical.dimensions. A connector's mechanical.pitch is its CONTACT pitch, its
+        // own axis. Else the record's own drilled two-hole landPattern states it as the
         // distance between the two hole centres. Neither -> NaN, never a typical value.
-        if (nested)
-            if (auto v = resolve_field(*nested, "pitch"); pos(v)) r.lead_pitch_m = *v;
+        if (nested || pitch_is_lead_pitch)
+            if (auto v = resolve_field(src, "pitch"); pos(v)) r.lead_pitch_m = *v;
         if (!present(r.lead_pitch_m))
             if (const json* lp = obj_get(*mech, "landPattern"))
                 if (const json* pads = obj_get(*lp, "pads"); pads && pads->is_array() &&
@@ -2170,6 +2172,36 @@ FieldRetraction retracted_only_fields(const json& env) {
     return out;
 }
 
+// What the terminal form is read from: how the record says the part is fixed, and its shapeType
+// in lower case ("" = not stated). Both CAS layouts: assemblyType / terminalStyle / shapeType on
+// mechanical, or the former group mechanical.shape {assembly, shapeType}.
+enum class CapacitorAssembly { Other, ThroughHole, SnapIn, Screw };
+struct CapacitorBody {
+    CapacitorAssembly assembly = CapacitorAssembly::Other;
+    std::string shape_type;
+};
+CapacitorBody capacitor_body(const json& di) {
+    CapacitorBody b;
+    const json* mech = obj_get(di, "mechanical");
+    if (!mech) return b;
+    const json* shape = obj_get(*mech, "shape");
+    b.shape_type = get_str(shape ? *shape : *mech, "shapeType").value_or("");
+    for (auto& c : b.shape_type)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (shape) {
+        const std::string a = get_str(*shape, "assembly").value_or("");
+        if (a == "Snap-In") b.assembly = CapacitorAssembly::SnapIn;
+        else if (a == "Screw Type") b.assembly = CapacitorAssembly::Screw;
+        else if (a == "THT") b.assembly = CapacitorAssembly::ThroughHole;
+    } else {
+        const std::string a = get_str(*mech, "assemblyType").value_or("");
+        if (get_str(*mech, "terminalStyle") == "snapIn") b.assembly = CapacitorAssembly::SnapIn;
+        else if (a == "screw") b.assembly = CapacitorAssembly::Screw;
+        else if (a == "tht") b.assembly = CapacitorAssembly::ThroughHole;
+    }
+    return b;
+}
+
 std::optional<CapacitorRow> extract_capacitor(const json& env) {
     const json* cap = obj_get(env, "capacitor");
     if (!cap) return std::nullopt;
@@ -2219,21 +2251,16 @@ std::optional<CapacitorRow> extract_capacitor(const json& env) {
     // (ABT #2032). Read as an upright can, A50IQ4150AA60K (28 mm long, 10 mm diameter) became
     // a 10 x 10 mm footprint standing 28 mm tall and C114K222K1X5CA lost its 4.06 mm length
     // (Qarlos 2026-11-09, seeds 21413128 / 21622586). CAS has no axial flag; the record says
-    // it in mechanical.shape.shapeType ("Axial", "Axial Leaded", "Axial Hermetic", "Axial
+    // it in its shapeType ("Axial", "Axial Leaded", "Axial Hermetic", "Axial
     // Cylindrical", "Axial-lead", ...), so a shapeType naming "axial" is the evidence. Any
     // other shape keeps the upright-can fold.
     // A shapeType naming "disc" ("Disc", "Radial Disc") is the same kind of evidence for an
     // upright disc: footprint diameter x thickness, height the diameter (fill_dimensions).
-    bool axial = false, disc = false;
-    if (const json* mech = obj_get(*di, "mechanical"))
-        if (const json* shape = obj_get(*mech, "shape"))
-            if (auto st = get_str(*shape, "shapeType")) {
-                std::string l = *st;
-                for (auto& c : l) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-                axial = l.find("axial") != std::string::npos;
-                disc = !axial && l.find("disc") != std::string::npos;
-            }
-    fill_dimensions(r, *di, *part, /*lies_flat=*/axial, /*upright_disc=*/disc);
+    const CapacitorBody body = capacitor_body(*di);
+    const bool axial = body.shape_type.find("axial") != std::string::npos;
+    const bool disc = !axial && body.shape_type.find("disc") != std::string::npos;
+    fill_dimensions(r, *di, *part, /*lies_flat=*/axial, /*upright_disc=*/disc,
+                    PEAS::DimensionalValues::NOMINAL, /*pitch_is_lead_pitch=*/true);
     r.capacitance = *cap_nom;
     if (pos(v_rated)) r.v_rated = *v_rated;
     if (pos(v_rated_ac)) r.v_rated_ac = *v_rated_ac;
@@ -2314,41 +2341,29 @@ std::optional<CapacitorRow> extract_capacitor(const json& env) {
     // Leaded", "Axial Hermetic", "Radial", "Radial Boxed", "Radial Disc", "Radial Molded",
     // "Resin dipped & radial leaded type", ...). A shapeType naming neither ("Box", "SMD
     // Chip", "Single-ended") leaves it "" — never guessed from the series or the technology.
-    if (const json* mech = obj_get(*di, "mechanical"))
-        if (const json* shape = obj_get(*mech, "shape"))
-            if (auto st = get_str(*shape, "shapeType")) {
-                std::string l = *st;
-                for (auto& c : l) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-                const bool ax = l.find("axial") != std::string::npos;
-                const bool rad = l.find("radial") != std::string::npos;
-                if (ax != rad) r.lead_form = ax ? "axial" : "radial";
-            }
+    {
+        const bool rad = body.shape_type.find("radial") != std::string::npos;
+        if (axial != rad) r.lead_form = axial ? "axial" : "radial";
+    }
     // The terminal form (ABT #3339 / #3406), from the two slots that state it. The assembly names
     // snap-in and screw outright; "THT" is a board process that vendors also write for both
     // (shapeType "Snap-in": 6,084 records, "Screw...": 3,809), so there the shapeType decides, and
     // a THT body is wire-leaded only when its shape says axial or radial. Two slots naming two
     // different forms, or an SMT part, leave it NotStated.
-    if (const json* mech = obj_get(*di, "mechanical"))
-        if (const json* shape = obj_get(*mech, "shape")) {
-            auto lower = [&](const char* key) {
-                std::string l = get_str(*shape, key).value_or("");
-                for (auto& c : l) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-                return l;
-            };
-            const std::string assembly = lower("assembly"), type = lower("shapeType");
-            const bool snap_shape = type.find("snap") != std::string::npos;
-            const bool screw_shape = type.find("screw") != std::string::npos;
-            const bool lead_shape = type.find("axial") != std::string::npos ||
-                                    type.find("radial") != std::string::npos;
-            if (assembly == "snap-in" && !screw_shape)
-                r.terminal_form = TerminalForm::SnapIn;
-            else if (assembly == "screw type" && !snap_shape)
-                r.terminal_form = TerminalForm::Screw;
-            else if (assembly == "tht" && snap_shape != screw_shape)
-                r.terminal_form = snap_shape ? TerminalForm::SnapIn : TerminalForm::Screw;
-            else if (assembly == "tht" && !snap_shape && lead_shape)
-                r.terminal_form = TerminalForm::Leaded;
-        }
+    {
+        const std::string& type = body.shape_type;
+        const bool snap_shape = type.find("snap") != std::string::npos;
+        const bool screw_shape = type.find("screw") != std::string::npos;
+        const bool lead_shape = axial || type.find("radial") != std::string::npos;
+        if (body.assembly == CapacitorAssembly::SnapIn && !screw_shape)
+            r.terminal_form = TerminalForm::SnapIn;
+        else if (body.assembly == CapacitorAssembly::Screw && !snap_shape)
+            r.terminal_form = TerminalForm::Screw;
+        else if (body.assembly == CapacitorAssembly::ThroughHole && snap_shape != screw_shape)
+            r.terminal_form = snap_shape ? TerminalForm::SnapIn : TerminalForm::Screw;
+        else if (body.assembly == CapacitorAssembly::ThroughHole && !snap_shape && lead_shape)
+            r.terminal_form = TerminalForm::Leaded;
+    }
     // The automotive qualification (ABT #3392), mapped here once to the fixed values documented on
     // CapacitorRow::qualification. The application is a comma-separated list of the vendor's own
     // words (12 values over 28,689 records): Nichicon "AEC-Q200", Samsung "Automotive, AEC-Q200" /
