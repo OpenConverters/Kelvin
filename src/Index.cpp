@@ -1635,8 +1635,14 @@ std::string read_file(const std::string& path) {
     std::string buf;
     buf.resize(static_cast<size_t>(sz));
     // A file shortened between the two reads would otherwise come back padded with NUL bytes.
-    if (sz > 0 && (!f.read(&buf[0], sz) || f.gcount() != sz))
-        throw DataError(path, 0, "short read: " + std::to_string(f.gcount()) + " of " +
+    // In blocks: one read of a whole multi-GB file fails on the WSL mount of a Windows drive
+    // (read() returns ENOMEM, ABT #4003).
+    constexpr std::streamoff block = std::streamoff{64} << 20;
+    std::streamoff done = 0;
+    while (done < sz && f.read(&buf[static_cast<size_t>(done)], std::min(block, sz - done)))
+        done += f.gcount();
+    if (done != sz)
+        throw DataError(path, 0, "short read: " + std::to_string(done + f.gcount()) + " of " +
                                      std::to_string(sz) + " bytes");
     return buf;
 }

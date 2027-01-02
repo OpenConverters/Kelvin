@@ -48,13 +48,28 @@ bool get_bool(const json& o, const char* key, bool dflt) {
 }
 
 // ---- measured curves (owner rule 2026-11-14: Kelvin compares ALL existing graphs) ----------
-// The unit a curve label states: the text in its last brackets ("Gate charge [nC]" -> "nC").
-// nullopt when it has none. Every caller compares it WHOLE: a substring test reads "[kOhm]" as
-// ohm, 1000x low (ABT #3942).
+// One unit, one name: the spellings the catalogue uses for a unit, whole, to the name every
+// reader below compares with (ABT #4409: three readers each knew a part of these, and a ripple
+// table in "[\u00b0C]" or "[A rms]" was dropped without a word). "C" is not here: it is the coulomb
+// on a charge axis and the degree Celsius on a ripple table's, which its reader says itself. A
+// ripple current is an rms value, so "A rms" is its ampere.
+std::string unit_name(const std::string& spelling) {
+    static const std::unordered_map<std::string, const char*> k = {
+        {"\u00b0C", "degC"},   {"Ohm", "ohm"},         {"\u03a9", "ohm"},
+        {"\u2126", "ohm"},     {"mOhm", "mohm"},       {"m\u03a9", "mohm"},
+        {"m\u2126", "mohm"},   {"\u00b5A", "uA"},      {"\u03bcA", "uA"},
+        {"A rms", "A"}};
+    const auto it = k.find(spelling);
+    return it == k.end() ? spelling : it->second;
+}
+
+// The unit a curve label states: the text in its last brackets ("Gate charge [nC]" -> "nC"),
+// by its one name. nullopt when it has none. Every caller compares it WHOLE: a substring test
+// reads "[kOhm]" as ohm, 1000x low (ABT #3942).
 std::optional<std::string> bracket_unit(const std::string& label) {
     const auto lb = label.rfind('['), rb = label.rfind(']');
     if (lb == std::string::npos || rb == std::string::npos || rb < lb) return std::nullopt;
-    return label.substr(lb + 1, rb - lb - 1);
+    return unit_name(label.substr(lb + 1, rb - lb - 1));
 }
 bool states_unit(const std::string& label, std::initializer_list<const char*> units) {
     const auto u = bracket_unit(label);
@@ -2479,10 +2494,10 @@ std::optional<CapacitorRow> extract_capacitor(const json& env) {
     // extrapolation — and only from a curve whose labels, when present, say Hz and ohm.
     // The whole curve is kept too (v22, owner 2026-11-14): the ranker compares two ESR curves
     // on their overlap and reads one at the other side's stated ESR frequency.
-    r.curves.mut().esr_curve = read_curve_xy(obj_get(*elec, "esrPoints"), "Hz", {"Ohm", "\u03a9"},
+    r.curves.mut().esr_curve = read_curve_xy(obj_get(*elec, "esrPoints"), "Hz", {"ohm"},
                                 /*positive_y=*/true);
     r.curves.mut().bias_curve = read_bias_curve(obj_get(*elec, "capacitanceBiasPoints"));
-    r.curves.mut().z_curve = read_curve_xy(obj_get(*elec, "impedancePoints"), "Hz", {"Ohm", "\u03a9"},
+    r.curves.mut().z_curve = read_curve_xy(obj_get(*elec, "impedancePoints"), "Hz", {"ohm"},
                               /*positive_y=*/true);
     r.curves.mut().cf_curve = leading_positive(read_curve_xy(obj_get(*elec, "capacitanceFrequencyPoints"),
                                                 "Hz", {"F"}, /*positive_y=*/false));
@@ -2512,7 +2527,7 @@ std::optional<CapacitorRow> extract_capacitor(const json& env) {
     read_distributor_prices(obj_get(*cap, "distributorsInfo"), r.mpn, r.price_quotes,
                             r.price_breaks);
     if (!present(r.esr)) {
-        if (auto v = curve_at(obj_get(*elec, "esrPoints"), 1e5, {"Hz"}, {"Ohm", "\u03a9"}); v) {
+        if (auto v = curve_at(obj_get(*elec, "esrPoints"), 1e5, {"Hz"}, {"ohm"}); v) {
             r.esr = *v;
             r.esr_frequency = 1e5;
             r.esr_from_curve = true;
