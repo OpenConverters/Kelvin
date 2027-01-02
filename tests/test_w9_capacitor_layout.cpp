@@ -63,8 +63,10 @@ TEST_CASE("A capacitor reads the same in both CAS mechanical layouts", "[w9-cap-
             CHECK(new_mount == "chassis");
         else
             CHECK(kelvin::crossref::normalize_mount(new_mount) == kelvin::crossref::normalize_mount(old_mount));
-        a.erase("mount");
-        b.erase("mount");
+        for (const char* k : {"mount", "srcOffset", "srcLength"}) {  // the last two: place in the file
+            a.erase(k);
+            b.erase(k);
+        }
         CHECK(a == b);
     }
 }

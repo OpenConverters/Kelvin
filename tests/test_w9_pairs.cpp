@@ -29,7 +29,8 @@ json page(const kelvin::Shard<Row>& s, const json& filters, bool curves = false)
 }
 template <class Row>
 json row_of(const kelvin::Shard<Row>& s, const std::string& mpn) {
-    for (const json& r : page(s, json::object()).at("rows"))
+    const json all = page(s, json::object());
+    for (const json& r : all.at("rows"))
         if (r.at("mpn") == mpn) return r;
     FAIL("no row " << mpn);
     return {};
