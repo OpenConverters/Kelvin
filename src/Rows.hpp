@@ -1890,11 +1890,11 @@ struct ControllerRow : RowBase {
     double fsw_max_khz() const { return 1e12; }
 };
 
-// Families whose rows carry measured curves, i.e. whose shard comes with a curve shard (v23).
 // The families whose row can hold a second transistor (v37, ABT #2453): Row::other_die.
 template <class Row> inline constexpr bool row_has_other_die = false;
 template <> inline constexpr bool row_has_other_die<MosfetRow> = true;
 template <> inline constexpr bool row_has_other_die<BjtRow> = true;
+// Families whose rows carry measured curves, i.e. whose shard comes with a curve shard (v23).
 template <class Row> inline constexpr bool row_has_curves = false;
 template <> inline constexpr bool row_has_curves<MosfetRow> = true;
 template <> inline constexpr bool row_has_curves<DiodeRow> = true;
